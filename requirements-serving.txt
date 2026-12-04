@@ -1,0 +1,14 @@
+# Model-free packages used by the public Render viewer.
+# sentence-transformers/torch are intentionally absent: embeddings and cached
+# recommendations are prepared before deployment and stored in PostgreSQL.
+pandas
+numpy
+scikit-learn
+fastapi
+uvicorn[standard]
+python-dotenv
+sqlalchemy
+psycopg2-binary
+pgvector
+python-multipart
+psutil

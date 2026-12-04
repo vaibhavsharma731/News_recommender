@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: newsrec-viewer
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: pip install --upgrade pip && pip install -r requirements-serving.txt
+    startCommand: uvicorn api.production_server:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /
+    envVars:
+      - key: NEWSREC_NEURAL
+        value: "0"
+      - key: NEWSREC_WARM_LIVE_INDEXES
+        value: "0"
+      - key: DATABASE_URL
+        sync: false
