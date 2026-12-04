@@ -279,6 +279,7 @@ def boost_parts(
     bm25_rank: int = None,
     dense_rank: int = None,
     rerank_score: float = None,
+    *, recency_multiplier: float = None,
 ) -> dict:
     """Every domain boost applied to one candidate, plus their product and agreement adjustment.
 
@@ -290,8 +291,8 @@ def boost_parts(
     if source_row is not None:
         if str(cand_row.get("id")) in linked_set(source_row):
             parts["editorial"] = 1.40
-        src_sec = str(source_row.get("section") or "").strip().lower()
-        cand_sec = str(cand_row.get("section") or "").strip().lower()
+        src_sec = config.canonical_slug(source_row.get("section"))
+        cand_sec = config.canonical_slug(cand_row.get("section"))
         if src_sec and src_sec == cand_sec:
             # Explicit three-way lookup: umbrella → 1.020, focused → 1.100,
             # unknown future section → conservative umbrella-equivalent (1.020).
@@ -309,8 +310,8 @@ def boost_parts(
                 _sec_boost = getattr(config, "SECTION_BOOST_UMBRELLA", 1.020)
                 _sub_boost = getattr(config, "SUBSECTION_BOOST_UMBRELLA", 1.020)
             parts["section"] = _sec_boost
-            src_sub = str(source_row.get("subsection") or "").strip().lower()
-            cand_sub = str(cand_row.get("subsection") or "").strip().lower()
+            src_sub = config.canonical_slug(source_row.get("subsection"))
+            cand_sub = config.canonical_slug(cand_row.get("subsection"))
             if src_sub and src_sub == cand_sub:
                 parts["subsection"] = _sub_boost
 
@@ -323,11 +324,12 @@ def boost_parts(
             math.log1p(views) / math.log1p(max_views))
 
     # Recency: relative to the SOURCE article's date
-    parts["recency"] = config.recency_boost(
+    parts["recency"] = recency_multiplier if recency_multiplier is not None else config.recency_boost(
         cand_row.get("date"),
         config.recency_ref_date(source_row.get("date") if source_row is not None else None, max_date),
         cand_row.get("section"),
         bool(cand_row.get("is_live", False)),
+        subsection=cand_row.get("subsection"),
     )
 
     domain_mult = 1.0

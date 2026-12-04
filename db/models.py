@@ -12,6 +12,7 @@ from sqlalchemy import (
     ForeignKey,
     UniqueConstraint,
     Index,
+    ARRAY,
     func
 )
 from sqlalchemy.orm import relationship
@@ -41,6 +42,11 @@ class Article(Base):
     page_views = Column(Integer, default=0)
     unique_users = Column(Integer, default=0)
     linked_ids = Column(Text, nullable=True)    # JSON string of editor "Also Read" article IDs
+    story_identifiers = Column(ARRAY(Text), nullable=True, default=list)
+    story_terms = Column(ARRAY(Text), nullable=True, default=list)
+    story_terms_text = Column(Text, nullable=True)
+    story_events = Column(ARRAY(Text), nullable=True, default=list)
+    story_election_years = Column(ARRAY(Text), nullable=True, default=list)
     text_embed = Column(Text, nullable=True)    # Preprocessed text passed to embedding model
     text_bm25 = Column(Text, nullable=True)     # Weighted text for BM25 keyword matching
     text_rerank = Column(Text, nullable=True)   # Truncated lead text for Cross-Encoder reranker
@@ -95,6 +101,10 @@ class Article(Base):
             "is_truncated": bool(self.is_truncated),
             "recipe_version": self.recipe_version or "",
             "has_embedding": self.embedding is not None,
+            "story_identifiers": self.story_identifiers or [],
+            "story_terms_list": self.story_terms or [],
+            "story_events": self.story_events or [],
+            "story_election_years": self.story_election_years or [],
             "created_at": self.created_at.isoformat() if self.created_at else "",
         }
         if include_embedding and self.embedding is not None:
@@ -159,7 +169,8 @@ class IngestionJob(Base):
     id = Column(String(64), primary_key=True)
     filename = Column(String(255), nullable=False)
     pipeline_version = Column(String(32), nullable=True)
-    pipeline_type = Column(String(32), default="precomputed", nullable=True) # precomputed | live
+    pipeline_type = Column(String(32), default="cached", nullable=True) # cached | live
+    reverse_strategy = Column(String(16), default="cached", nullable=True)
     status = Column(String(50), default="pending")  # pending, processing, completed, failed
     total_articles = Column(Integer, default=0)      # articles in THIS upload
     processed_articles = Column(Integer, default=0)
@@ -187,7 +198,8 @@ class IngestionJob(Base):
             "id": self.id,
             "filename": self.filename,
             "pipeline_version": self.pipeline_version or "",
-            "pipeline_type": self.pipeline_type or "precomputed",
+            "pipeline_type": self.pipeline_type or "cached",
+            "reverse_strategy": self.reverse_strategy or "cached",
             "status": self.status,
             "total_articles": self.total_articles,
             "processed_articles": self.processed_articles,
@@ -208,13 +220,13 @@ class Dataset(Base):
     """
     __tablename__ = "datasets"
 
-    id = Column(String(64), primary_key=True)               # e.g. "default", "ds_experiment_1"
+    id = Column(String(64), primary_key=True)
     name = Column(String(120), nullable=False)              # Human-readable display label
     schema_name = Column(String(63), nullable=False, unique=True) # Valid PostgreSQL schema name
-    pipeline_type = Column(String(32), default="precomputed", nullable=False) # "precomputed" | "live"
+    pipeline_type = Column(String(32), default="cached", nullable=False) # "cached" | "live"
     description = Column(Text, nullable=True)
     pipeline_version = Column(String(32), nullable=True)
-    is_protected = Column(Boolean, default=False)           # True for default/production dataset
+    is_protected = Column(Boolean, default=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
@@ -223,7 +235,7 @@ class Dataset(Base):
             "id": self.id,
             "name": self.name,
             "schema_name": self.schema_name,
-            "pipeline_type": self.pipeline_type or "precomputed",
+            "pipeline_type": self.pipeline_type or "cached",
             "description": self.description or "",
             "pipeline_version": self.pipeline_version or "",
             "is_protected": bool(self.is_protected),

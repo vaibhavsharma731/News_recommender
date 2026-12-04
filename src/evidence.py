@@ -474,10 +474,10 @@ def compute_context_facts(source_row: dict, cand_row: dict) -> dict:
             pass
 
     return {
-        "same_section": bool(sec_s and sec_s.lower() == sec_c.lower()),
+        "same_section": bool(sec_s and config.canonical_slug(sec_s) == config.canonical_slug(sec_c)),
         "source_section": sec_s,
         "cand_section": sec_c,
-        "same_subsection": bool(subsec_s and subsec_s.lower() == subsec_c.lower()),
+        "same_subsection": bool(subsec_s and config.canonical_slug(subsec_s) == config.canonical_slug(subsec_c)),
         "source_subsection": subsec_s,
         "cand_subsection": subsec_c,
         "source_date": date_s_str,

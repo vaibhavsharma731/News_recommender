@@ -11,6 +11,7 @@ Design principles:
 from __future__ import annotations
 
 import os
+import sys
 import threading
 import time
 from dataclasses import dataclass, field, asdict
@@ -19,12 +20,6 @@ from typing import Optional
 import psutil
 
 # Optional GPU support
-try:
-    import torch
-    _TORCH_OK = True
-except ImportError:
-    _TORCH_OK = False
-
 try:
     import pynvml
     pynvml.nvmlInit()
@@ -107,11 +102,13 @@ def take_snapshot() -> ResourceSnapshot:
         pass  # process lookup failure — return what we have
 
     # GPU via torch.cuda
-    if _TORCH_OK and torch.cuda.is_available():
+    # Monitoring a database-only session must not initialize the neural stack.
+    cuda = getattr(sys.modules.get("torch"), "cuda", None)
+    if cuda is not None and cuda.is_available():
         snap.gpu_available = True
         try:
-            snap.gpu_mem_used_mb = round(torch.cuda.memory_allocated() / 1024 / 1024, 2)
-            snap.gpu_mem_total_mb = round(torch.cuda.get_device_properties(0).total_memory / 1024 / 1024, 2)
+            snap.gpu_mem_used_mb = round(cuda.memory_allocated() / 1024 / 1024, 2)
+            snap.gpu_mem_total_mb = round(cuda.get_device_properties(0).total_memory / 1024 / 1024, 2)
         except Exception:
             pass
 

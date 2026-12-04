@@ -7,8 +7,10 @@ import sys, os
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 import json
+import uuid
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 
 # ---------------------------------------------------------------------------
@@ -17,8 +19,24 @@ from fastapi.testclient import TestClient
 os.environ.setdefault("NEWSREC_NEURAL", "0")  # skip heavy model downloads
 
 from api.server import app
+from db.connection import SessionLocal
+from db.dataset_repository import DatasetRepository
 
 client = TestClient(app, raise_server_exceptions=True)
+
+
+@pytest.fixture(scope="module")
+def cached_test_dataset():
+    dataset_id = f"test_cached_e2e_{uuid.uuid4().hex[:8]}"
+    with SessionLocal() as db:
+        DatasetRepository.create_dataset(
+            db, name="Cached E2E", dataset_id=dataset_id, pipeline_type="cached"
+        )
+    yield dataset_id
+    with SessionLocal() as db:
+        DatasetRepository.delete_dataset(db, dataset_id)
+        db.execute(text("DELETE FROM public.execution_records WHERE dataset_id=:dataset_id"), {"dataset_id": dataset_id})
+        db.commit()
 
 
 # ===========================================================================
@@ -84,6 +102,7 @@ class TestSection1:
 # SECTION 2 — Manual Article Ingestion
 # ===========================================================================
 
+@pytest.mark.usefixtures("models_on")
 class TestSection2:
     """POST /api/db/articles/manual endpoint."""
 
@@ -108,22 +127,23 @@ class TestSection2:
         "reverse_push": False,
     }
 
-    def test_manual_article_endpoint_exists(self):
+    def test_manual_article_endpoint_exists(self, cached_test_dataset):
         """The endpoint returns 200 with status=success."""
-        resp = client.post("/api/db/articles/manual", json=self.ARTICLE)
+        resp = client.post("/api/db/articles/manual", json={**self.ARTICLE, "dataset": cached_test_dataset})
         assert resp.status_code == 200, f"Expected 200, got {resp.status_code}: {resp.text}"
         data = resp.json()
         assert data.get("status") == "success", f"Unexpected status: {data}"
 
-    def test_manual_article_has_id(self):
+    def test_manual_article_has_id(self, cached_test_dataset):
         """Response contains a non-empty article_id."""
-        resp = client.post("/api/db/articles/manual", json=self.ARTICLE)
+        resp = client.post("/api/db/articles/manual", json={**self.ARTICLE, "dataset": cached_test_dataset})
         data = resp.json()
         assert data.get("article_id"), f"article_id missing or empty: {data}"
 
-    def test_manual_article_validation(self):
+    def test_manual_article_validation(self, cached_test_dataset):
         """Missing title returns 422."""
         bad = dict(self.ARTICLE)
+        bad["dataset"] = cached_test_dataset
         del bad["title"]
         resp = client.post("/api/db/articles/manual", json=bad)
         assert resp.status_code == 422

@@ -1,6 +1,6 @@
 /**
- * editor.js — Complete Two-Pipeline Studio Controller.
- * Sub-Tab 1: Precomputation Pipeline Studio (with Cross-Encoder reranking & top-10 precomputation)
+ * editor.js — Cached and Live Pipeline Studio Controller.
+ * Sub-Tab 1: Cached Precomputation Pipeline (Cross-Encoder reranking & saved top-10)
  * Sub-Tab 2: Live Computation Pipeline Studio (Table-separated, BGE-dense embedding only, zero Cross-Encoder)
  */
 const Editor = (() => {
@@ -13,7 +13,7 @@ const Editor = (() => {
   let liveTicker = null;
   const liveRuns = {};                 // jobId -> activity/stuck tracking
   const precompLogged = new Set();
-  let currentStudio = 'precomputed';
+  let currentStudio = 'cached';
 
   const escHtml = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -23,7 +23,7 @@ const Editor = (() => {
 
   function cacheDom() {
     // Top Tabs
-    dom.btnTabPrecomp = document.getElementById('tab-btn-precomputed');
+    dom.btnTabCached = document.getElementById('tab-btn-cached');
     dom.btnTabLive = document.getElementById('tab-btn-live');
     dom.panelPrecomp = document.getElementById('editor-panel-precomputed');
     dom.panelLive = document.getElementById('editor-panel-live');
@@ -36,6 +36,9 @@ const Editor = (() => {
     dom.btnCloneCorpus = document.getElementById('btn-show-clone-dataset');
     dom.btnDeletePrecompRun = document.getElementById('btn-delete-precomp-dataset');
     dom.btnRefreshPrecomp = document.getElementById('btn-refresh-datasets');
+    dom.workerUrl = document.getElementById('precomp-worker-url');
+    dom.btnConnectWorker = document.getElementById('btn-connect-worker');
+    dom.workerStatus = document.getElementById('precomp-worker-status');
 
     dom.createPrecompCard = document.getElementById('create-dataset-form-card');
     dom.createPrecompForm = document.getElementById('create-dataset-form');
@@ -161,18 +164,16 @@ const Editor = (() => {
 
   function bindEvents() {
     // 1. Studio Sub-Tab Switcher
-    if (dom.btnTabPrecomp) {
-      dom.btnTabPrecomp.addEventListener('click', () => switchStudio('precomputed'));
-    }
     if (dom.btnTabLive) {
       dom.btnTabLive.addEventListener('click', () => switchStudio('live'));
     }
+
+    dom.btnTabCached?.addEventListener('click', () => switchStudio('cached'));
 
     // 2. Precomputed Dataset Selector Switch
     if (dom.precompDsSelect) {
       dom.precompDsSelect.addEventListener('change', async (e) => {
         const dsId = e.target.value;
-        State.set({ activeDataset: dsId });
         showToast(`Switched active precompute run to: ${dsId}`, 'info');
         await refreshPrecompDbHealth();
         loadInspectorArticles();
@@ -237,6 +238,7 @@ const Editor = (() => {
         showToast('Precomputed runs refreshed.', 'info');
       });
     }
+    dom.btnConnectWorker?.addEventListener('click', handleConnectWorker);
 
     // 7. Create Live Dataset Toggle & Submit
     if (dom.btnNewLiveDs && dom.createLiveCard) {
@@ -383,22 +385,42 @@ const Editor = (() => {
     }
     if (dom.switchBtn) {
       dom.switchBtn.addEventListener('click', () => {
-        if (window.setAppRole) window.setAppRole('reader');
+        window.openReaderRecommendations(dom.switchBtn.dataset.completedDataset);
       });
     }
   }
 
-  function switchStudio(type) {
+  async function switchStudio(type) {
+    if (precompPollInterval && type !== currentStudio) {
+      showToast('Wait for the current precompute job before switching workspaces. Run timing comparisons sequentially.', 'warn');
+      return;
+    }
     currentStudio = type;
-    const isPrecomp = type === 'precomputed';
-    if (dom.btnTabPrecomp) dom.btnTabPrecomp.classList.toggle('active', isPrecomp);
-    if (dom.btnTabLive) dom.btnTabLive.classList.toggle('active', !isPrecomp);
-    if (dom.panelPrecomp) dom.panelPrecomp.classList.toggle('hidden', !isPrecomp);
-    if (dom.panelLive) dom.panelLive.classList.toggle('hidden', isPrecomp);
-
+    const isPrecomp = type !== 'live';
+    dom.btnTabCached?.classList.toggle('active', type === 'cached');
+    dom.btnTabLive?.classList.toggle('active', type === 'live');
+    dom.panelPrecomp?.classList.toggle('hidden', !isPrecomp);
+    dom.panelLive?.classList.toggle('hidden', isPrecomp);
     if (isPrecomp) {
+      document.getElementById('precompute-workspace-note').textContent =
+        'Cached precomputation: create a run, then upload matching batches in order. Persisted shortlists keep reverse updates bounded.';
+      if (dom.precompDsSelect) dom.precompDsSelect.innerHTML = '';
+      if (dom.precompSchemaBadge) dom.precompSchemaBadge.textContent = 'No dataset selected';
+      if (dom.precompStatsInline) dom.precompStatsInline.textContent = '';
+      for (const id of ['db-total-articles', 'db-total-vectors', 'db-total-recs', 'summary-uploads', 'summary-articles', 'summary-refreshed', 'summary-failed']) {
+        const el = document.getElementById(id); if (el) el.textContent = '0';
+      }
+      if (dom.visualizer) dom.visualizer.classList.add('hidden');
+      if (dom.completion) dom.completion.classList.add('hidden');
+      if (dom.inspectorSelect) dom.inspectorSelect.innerHTML = '';
+      if (dom.inspectorCandidatesList) dom.inspectorCandidatesList.innerHTML = '';
+      if (dom.createPrecompCard) dom.createPrecompCard.style.display = 'none';
+      if (dom.cloneCorpusCard) dom.cloneCorpusCard.style.display = 'none';
+      if (dom.recentJobsBody) dom.recentJobsBody.innerHTML = '';
+      await loadPrecomputedDatasets();
       refreshPrecompDbHealth();
       loadRecentPrecompJobs();
+      loadInspectorArticles();
     } else {
       refreshLiveDbHealth();
       loadRecentLiveJobs();
@@ -408,17 +430,29 @@ const Editor = (() => {
   // ─── Dataset Loading & Switching ──────────────────────────────────────────
   async function loadPrecomputedDatasets() {
     try {
-      const res = await Api.listDatasets('precomputed');
-      const datasets = res.datasets || [];
-      const currentVal = dom.precompDsSelect?.value || State.get().activeDataset || 'default';
+      const response = await Api.listDatasets('cached');
+      const datasets = response.datasets || [];
+      const currentVal = dom.precompDsSelect?.value || datasets[0]?.id || '';
 
       if (dom.precompDsSelect) {
         dom.precompDsSelect.innerHTML = datasets.map(d => `
           <option value="${escHtml(d.id)}" ${d.id === currentVal ? 'selected' : ''}>
             ${escHtml(d.name)} (${escHtml(d.schema_name)})${d.is_protected ? ' [Protected]' : ''}
           </option>
-        `).join('');
+        `).join('') || '<option value="">Create a dataset for this pipeline</option>';
       }
+      const hasDataset = datasets.length > 0;
+      if (!hasDataset) {
+        if (dom.precompSchemaBadge) dom.precompSchemaBadge.textContent = 'No dataset selected';
+        if (dom.precompStatsInline) dom.precompStatsInline.textContent = '';
+        if (dom.recentJobsBody) dom.recentJobsBody.innerHTML = '<tr><td colspan="7">Create a dataset for this pipeline to begin.</td></tr>';
+        for (const id of ['db-total-articles', 'db-total-vectors', 'db-total-recs', 'summary-uploads', 'summary-articles', 'summary-refreshed', 'summary-failed']) {
+          const el = document.getElementById(id); if (el) el.textContent = '0';
+        }
+      }
+      if (dom.precompDemoBtn) dom.precompDemoBtn.disabled = !hasDataset;
+      if (dom.manualSubmitBtn) dom.manualSubmitBtn.disabled = !hasDataset;
+      if (dom.precompUploadBtn) dom.precompUploadBtn.disabled = !hasDataset || !selectedPrecompFile;
 
       if (dom.cloneSourceSelect) {
         dom.cloneSourceSelect.innerHTML = datasets.map(d => `
@@ -426,20 +460,7 @@ const Editor = (() => {
         `).join('');
       }
 
-      // Also sync reader precomputed selectors and comparison dropdowns
-      const precompSelectors = [
-        document.getElementById('reader-precomp-dataset-select'),
-        document.getElementById('similar-precomp-dataset-select'),
-      ];
-      const precompOpts = datasets.map(d => `
-        <option value="${escHtml(d.id)}" ${d.id === currentVal ? 'selected' : ''}>
-          ${escHtml(d.name)}${d.is_protected ? ' [Protected]' : ''}
-        </option>
-      `).join('');
-      precompSelectors.forEach(sel => {
-        if (sel) sel.innerHTML = precompOpts;
-      });
-      if (window.updatePrecompStatsBadge) window.updatePrecompStatsBadge(currentVal);
+      window.setReaderDatasets('cached', datasets);
 
       if (window.Compare && typeof window.Compare.populateDatasets === 'function') {
         window.Compare.populateDatasets();
@@ -467,26 +488,7 @@ const Editor = (() => {
         }
       }
 
-      // Also sync reader live selectors (allow picking default production OR any live dataset)
-      const liveSelectors = [
-        document.getElementById('reader-live-dataset-select'),
-        document.getElementById('hybrid-lab-dataset-select'),
-      ];
-      const defaultLiveOpt = `<option value="default">Default (Production Database - 4,193 articles)</option>`;
-      const customLiveOpts = datasets.map(d => `
-        <option value="${escHtml(d.id)}">
-          ${escHtml(d.name)} (${escHtml(d.schema_name)})
-        </option>
-      `).join('');
-      const liveOpts = defaultLiveOpt + customLiveOpts;
-      liveSelectors.forEach(sel => {
-        if (sel) {
-          const prev = sel.value;
-          sel.innerHTML = liveOpts;
-          if (prev && sel.querySelector(`option[value="${prev}"]`)) sel.value = prev;
-        }
-      });
-      if (window.updateLiveStatsBadge) window.updateLiveStatsBadge(liveSelectors[0]?.value || 'default');
+      window.setReaderDatasets('live', datasets);
 
       if (window.Compare && typeof window.Compare.populateDatasets === 'function') {
         window.Compare.populateDatasets();
@@ -498,7 +500,8 @@ const Editor = (() => {
 
   async function refreshPrecompDbHealth() {
     try {
-      const targetDs = dom.precompDsSelect?.value || State.get().activeDataset || 'default';
+      const targetDs = dom.precompDsSelect?.value;
+      if (!targetDs) return;
       const data = await Api.dbHealth(targetDs);
 
       const pgBadge = document.getElementById('pg-status-badge');
@@ -509,7 +512,8 @@ const Editor = (() => {
 
       if (pgBadge) {
         pgBadge.className = data.connected ? 'stat-badge ready' : 'stat-badge error';
-        pgBadge.innerHTML = data.connected ? `🟢 Connected (${data.schema || 'public'})` : '🔴 Disconnected';
+        pgBadge.textContent = data.connected ? 'Connected' : 'Disconnected';
+        pgBadge.title = data.schema || 'public';
       }
       if (vecBadge) {
         vecBadge.className = data.pgvector_ready ? 'stat-badge ready' : 'stat-badge warning';
@@ -564,17 +568,29 @@ const Editor = (() => {
     const name = document.getElementById('new-ds-name')?.value.trim();
     const customId = document.getElementById('new-ds-id')?.value.trim();
     const desc = document.getElementById('new-ds-desc')?.value.trim();
+    const remoteModelUrl = document.getElementById('new-ds-worker-url')?.value.trim();
     if (!name) return;
 
     try {
       showToast(`Creating isolated precompute run "${name}"...`, 'info');
-      const res = await Api.createDataset({ name, description: desc, datasetId: customId || undefined, pipelineType: 'precomputed' });
+      const res = await Api.createDataset({
+        name,
+        description: desc,
+        datasetId: customId || undefined,
+        pipelineType: 'cached',
+        remoteModelUrl: remoteModelUrl || undefined,
+      });
       showToast(`Precomputed run "${res.dataset.name}" created!`, 'success');
+      if (remoteModelUrl && dom.workerUrl) dom.workerUrl.value = remoteModelUrl;
+      if (res.model_status && dom.workerStatus) {
+        dom.workerStatus.textContent = `Connected · ${res.model_status.remote_device || 'remote'}`;
+        dom.workerStatus.className = 'worker-status-ready';
+        window.refreshModelStatus?.();
+      }
       if (dom.createPrecompCard) dom.createPrecompCard.style.display = 'none';
       if (dom.createPrecompForm) dom.createPrecompForm.reset();
       await loadPrecomputedDatasets();
       if (dom.precompDsSelect) dom.precompDsSelect.value = res.dataset.id;
-      State.set({ activeDataset: res.dataset.id });
       await refreshPrecompDbHealth();
       loadInspectorArticles();
       loadRecentPrecompJobs();
@@ -583,12 +599,42 @@ const Editor = (() => {
     }
   }
 
+  async function handleConnectWorker() {
+    const url = dom.workerUrl?.value.trim();
+    if (!url) {
+      showToast('Paste the current Kaggle/Cloudflare worker URL first.', 'warn');
+      return;
+    }
+    dom.btnConnectWorker.disabled = true;
+    if (dom.workerStatus) {
+      dom.workerStatus.textContent = 'Testing worker…';
+      dom.workerStatus.className = '';
+    }
+    try {
+      const result = await Api.configureRemoteWorker(url);
+      if (dom.workerStatus) {
+        dom.workerStatus.textContent = `Connected · ${result.remote_device || 'remote'}`;
+        dom.workerStatus.className = 'worker-status-ready';
+      }
+      window.refreshModelStatus?.();
+      showToast('Kaggle worker verified. Model activation is starting.', 'success');
+    } catch (err) {
+      if (dom.workerStatus) {
+        dom.workerStatus.textContent = 'Connection failed';
+        dom.workerStatus.className = 'worker-status-error';
+      }
+      showToast(err.message, 'error');
+    } finally {
+      dom.btnConnectWorker.disabled = false;
+    }
+  }
+
   async function handleCloneCorpus() {
     const targetId = dom.precompDsSelect?.value;
-    const sourceId = dom.cloneSourceSelect?.value || 'default';
+    const sourceId = dom.cloneSourceSelect?.value;
     const withEmbeddings = dom.cloneWithEmbeddings?.checked ?? true;
-    if (!targetId || targetId === 'default') {
-      showToast('Please select an isolated experimental run as target (cannot clone into default).', 'warn');
+    if (!targetId || !sourceId) {
+      showToast('Select both a source and target cached dataset.', 'warn');
       return;
     }
 
@@ -606,10 +652,7 @@ const Editor = (() => {
 
   async function handleDeletePrecompDataset() {
     const dsId = dom.precompDsSelect?.value;
-    if (!dsId || dsId === 'default') {
-      showToast('The default precomputed dataset is protected and cannot be deleted.', 'warn');
-      return;
-    }
+    if (!dsId) return;
     if (!confirm(`Are you sure you want to permanently delete precomputed run "${dsId}" and drop all its tables?`)) {
       return;
     }
@@ -618,9 +661,7 @@ const Editor = (() => {
       showToast(`Deleting run "${dsId}"...`, 'info');
       await Api.deleteDataset(dsId);
       showToast(`Run "${dsId}" deleted.`, 'success');
-      State.set({ activeDataset: 'default' });
       await loadPrecomputedDatasets();
-      if (dom.precompDsSelect) dom.precompDsSelect.value = 'default';
       await refreshPrecompDbHealth();
       loadInspectorArticles();
       loadRecentPrecompJobs();
@@ -680,7 +721,7 @@ const Editor = (() => {
       dom.precompPreview.classList.remove('hidden');
     }
     if (dom.precompUploadBtn) {
-      dom.precompUploadBtn.disabled = false;
+      dom.precompUploadBtn.disabled = !dom.precompDsSelect?.value;
       dom.precompUploadBtn.textContent = `Run Ingestion on ${file.name.slice(0, 18)}...`;
     }
   }
@@ -689,14 +730,15 @@ const Editor = (() => {
     if (!selectedPrecompFile) return;
     if (dom.precompUploadBtn) dom.precompUploadBtn.disabled = true;
     if (dom.precompDemoBtn) dom.precompDemoBtn.disabled = true;
-    const targetDs = dom.precompDsSelect?.value || State.get().activeDataset || 'default';
-    showToast(`Uploading CSV to precompute run "${targetDs}"...`, 'info');
+    const targetDs = dom.precompDsSelect?.value;
+      if (!targetDs) return;
+    showToast(`Uploading CSV to cached run "${targetDs}" with shortlist reverse updates...`, 'info');
 
     try {
       const res = await Api.uploadCsv(selectedPrecompFile, targetDs);
       activePrecompJobId = res.job_id;
       showToast(`Pipeline started: ${res.job_id} in ${targetDs}`, 'success');
-      startPrecompPipelineMonitor(res.job_id);
+      startPrecompPipelineMonitor(res.job_id, targetDs);
     } catch (err) {
       showToast(`Upload failed: ${err.message}`, 'error');
       if (dom.precompUploadBtn) dom.precompUploadBtn.disabled = false;
@@ -710,14 +752,15 @@ const Editor = (() => {
       dom.precompDemoBtn.textContent = 'Starting Demo Pipeline...';
     }
     if (dom.precompUploadBtn) dom.precompUploadBtn.disabled = true;
-    const targetDs = dom.precompDsSelect?.value || State.get().activeDataset || 'default';
+    const targetDs = dom.precompDsSelect?.value;
+      if (!targetDs) return;
     showToast(`Starting sample dataset ingestion (100 demo) into "${targetDs}"...`, 'info');
 
     try {
       const res = await Api.ingestDefault(100, targetDs);
       activePrecompJobId = res.job_id;
       showToast(`Demo pipeline active: ${res.job_id}`, 'success');
-      startPrecompPipelineMonitor(res.job_id);
+      startPrecompPipelineMonitor(res.job_id, targetDs);
     } catch (err) {
       showToast(`Error: ${err.message}`, 'error');
       if (dom.precompDemoBtn) {
@@ -737,7 +780,8 @@ const Editor = (() => {
     if (dom.manualSubmitBtn) dom.manualSubmitBtn.disabled = true;
 
     try {
-      const targetDs = dom.precompDsSelect?.value || State.get().activeDataset || 'default';
+      const targetDs = dom.precompDsSelect?.value;
+      if (!targetDs) return;
       const payload = {
         title: document.getElementById('manual-title').value.trim(),
         section: document.getElementById('manual-section').value,
@@ -754,6 +798,7 @@ const Editor = (() => {
       };
 
       const res = await Api.addManualArticle(payload);
+      window.refreshReaderAfterIngest?.("cached", targetDs);
       dom.manualAlert.className = 'alert alert-success';
       dom.manualAlert.innerHTML = `
         <div style="font-weight:700;margin-bottom:4px;">🎉 Article Ingested &amp; Precomputed Successfully!</div>
@@ -896,6 +941,7 @@ const Editor = (() => {
       };
 
       const res = await Api.addManualLiveArticle(payload);
+      window.refreshReaderAfterIngest?.("live", targetDs);
       dom.manualLiveAlert.className = 'alert alert-success';
       dom.manualLiveAlert.innerHTML = `
         <div style="font-weight:700;margin-bottom:4px;">⚡ Article Ingested &amp; Embedded Successfully!</div>
@@ -950,7 +996,7 @@ const Editor = (() => {
   }
 
   // ─── Pipeline Monitors ────────────────────────────────────────────────────
-  function startPrecompPipelineMonitor(jobId) {
+  function startPrecompPipelineMonitor(jobId, dataset) {
     if (dom.visualizer) dom.visualizer.classList.remove('hidden');
     if (dom.completion) dom.completion.classList.add('hidden');
     if (dom.logWindow) dom.logWindow.innerHTML = '';
@@ -960,10 +1006,30 @@ const Editor = (() => {
     appendPrecompLog(`[Pipeline Started] Task ${jobId} initiated in PostgreSQL.`);
 
     if (precompPollInterval) clearInterval(precompPollInterval);
-
-    precompPollInterval = setInterval(async () => {
+    const controls = document.getElementById('cached-job-controls');
+    const cancel = document.getElementById('cancel-cached-upload');
+    const deviceDetail = document.getElementById('cached-device-detail');
+    controls.hidden = currentStudio !== 'cached';
+    deviceDetail.textContent = 'Awaiting device status';
+    controls.querySelectorAll('[data-device]').forEach(el => el.classList.remove('active'));
+    cancel.disabled = false;
+    cancel.onclick = async () => {
+      cancel.disabled = true;
       try {
-        const job = await Api.jobStatus(jobId);
+        await Api.cancelJob(jobId, dataset);
+      } catch (err) {
+        cancel.disabled = false;
+        showToast(err.message, 'error');
+      }
+    };
+    const started = performance.now();
+    let polling = false;
+    precompPollInterval = setInterval(async () => {
+      if (polling) return;
+      polling = true;
+      try {
+        const job = await Api.jobStatus(jobId, dataset);
+        if (jobId !== activePrecompJobId) return;
         if (dom.progressPct) dom.progressPct.textContent = `${job.progress_percent}%`;
         if (dom.progressFill) dom.progressFill.style.width = `${job.progress_percent}%`;
 
@@ -971,7 +1037,19 @@ const Editor = (() => {
         const stage = rawMsg.startsWith('STAGE:') ? rawMsg.slice(6).split('|')[0] : 'PARSE';
         const cleanMsg = rawMsg.includes('|') ? rawMsg.split('|')[1] : rawMsg;
 
-        if (dom.statusMsg) dom.statusMsg.textContent = cleanMsg;
+        const finished = ['completed', 'failed', 'cancelled'].includes(job.status);
+        controls.hidden = job.reverse_strategy !== 'cached' || finished;
+        controls.querySelectorAll('[data-device]').forEach(el =>
+          el.classList.toggle('active', el.dataset.device === job.inference_device));
+        deviceDetail.textContent = ({cpu: 'CPU inference', gpu: 'GPU inference',
+          remote_unknown: 'Remote inference ? device unreported', unknown: 'Device unreported',
+          idle: 'Between model calls'})[job.inference_device] || 'Awaiting device status';
+        if (job.error === 'Cancellation requested') {
+          cancel.disabled = true;
+          deviceDetail.textContent = 'Stopping after current operation?';
+        }
+        const elapsed = finished ? job.duration_seconds : (performance.now() - started) / 1000;
+        if (dom.statusMsg) dom.statusMsg.textContent = `${cleanMsg} · Elapsed ${formatDuration(elapsed)}`;
         if (!precompLogged.has(cleanMsg)) {
           precompLogged.add(cleanMsg);
           appendPrecompLog(cleanMsg);
@@ -983,8 +1061,9 @@ const Editor = (() => {
           clearInterval(precompPollInterval);
           precompPollInterval = null;
           setAllNodesDone();
+          if (dom.switchBtn) dom.switchBtn.dataset.completedDataset = dataset;
           const refreshed = job.refreshed_articles || 0;
-          appendPrecompLog('🎉 [Success] All articles and top 10 recommendations stored in PostgreSQL.');
+          appendPrecompLog(`Completed in ${formatDuration(job.duration_seconds)}. ${cleanMsg}`);
           if (refreshed > 0) {
             appendPrecompLog(`🔄 [Reverse Update] Refreshed recommendations for ${refreshed} existing article(s).`);
           }
@@ -1001,32 +1080,50 @@ const Editor = (() => {
                   <span><strong>📄 File:</strong> ${escHtml(fileName)}</span>
                   <span>&middot;</span>
                   <span><strong>📅 Uploaded:</strong> ${whenStr}</span>
+                  <span><strong>Finished:</strong> ${formatWhen(job.updated_at)}</span>
                   <span>&middot;</span>
                   <span class="badge" style="background:rgba(99,102,241,0.15);color:#818cf8;border:1px solid rgba(99,102,241,0.3);padding:3px 8px;font-weight:700;">
                     ⏱️ Time Taken: ${durStr}
                   </span>
                 </div>
                 <div style="font-size:0.83rem;color:var(--text-secondary);">
-                  Indexed ${job.total_articles} articles in PostgreSQL with 384d vectors and top-10 precomputed recommendations. Refreshed ${refreshed} archive stories.
+                  ${escHtml(cleanMsg)}
                 </div>
               `;
             }
           }
 
+          window.refreshReaderAfterIngest?.('cached', dataset);
           showToast('Precomputed Run Finished! Recommendations are ready.', 'success');
           await refreshPrecompDbHealth();
           loadInspectorArticles();
           loadRecentPrecompJobs();
-          if (dom.precompUploadBtn && selectedPrecompFile) dom.precompUploadBtn.disabled = false;
+        } else if (job.status === 'cancelled') {
+          clearInterval(precompPollInterval);
+          precompPollInterval = null;
+          showToast('Upload cancelled and rolled back.', 'info');
+          loadRecentPrecompJobs();
         } else if (job.status === 'failed') {
           clearInterval(precompPollInterval);
           precompPollInterval = null;
           appendPrecompLog(`❌ [Failed] ${job.error || 'Pipeline encountered an error.'}`);
           showToast(`Pipeline failed: ${job.error}`, 'error');
+          loadRecentPrecompJobs();
+        }
+        if (finished) {
           if (dom.precompUploadBtn && selectedPrecompFile) dom.precompUploadBtn.disabled = false;
+          if (dom.precompDemoBtn) {
+            dom.precompDemoBtn.disabled = false;
+            dom.precompDemoBtn.textContent = '⚡ Ingest Sample (100 Demo)';
+          }
         }
       } catch (e) {
+        controls.querySelectorAll('[data-device]').forEach(el => el.classList.remove('active'));
+        deviceDetail.textContent = 'Device status unavailable';
+        if (dom.statusMsg) dom.statusMsg.textContent = `Waiting for job status. ${e.message}`;
         console.warn('Precomp poll error:', e);
+      } finally {
+        polling = false;
       }
     }, 1200);
   }
@@ -1183,7 +1280,7 @@ const Editor = (() => {
 
           await refreshLiveDbHealth();
           loadRecentLiveJobs();
-          if (window.updateLiveStatsBadge) window.updateLiveStatsBadge(dataset || dom.liveDsSelect?.value);
+          window.refreshReaderAfterIngest?.('live', dataset);
 
         } else {
           const failHtml = `<span style="color:#ef4444;">❌ Failed: ${escHtml(job.error || 'Job failed')}</span>`;
@@ -1376,7 +1473,7 @@ const Editor = (() => {
     const time = new Date().toLocaleTimeString();
     const line = document.createElement('div');
     line.className = 'log-entry';
-    line.innerHTML = `<span class="log-time">[${time}]</span> <span>${msg}</span>`;
+    line.innerHTML = `<span class="log-time">[${time}]</span> <span>${escHtml(msg)}</span>`;
     dom.logWindow.appendChild(line);
     dom.logWindow.scrollTop = dom.logWindow.scrollHeight;
   }
@@ -1391,6 +1488,7 @@ const Editor = (() => {
       year: 'numeric',
       hour: '2-digit',
       minute: '2-digit',
+      second: '2-digit',
       hour12: true,
     });
   }
@@ -1408,12 +1506,34 @@ const Editor = (() => {
   }
 
   // ─── Recent Jobs Loaders ──────────────────────────────────────────────────
+  function archiveRefreshDisplay(job) {
+    const refreshed = job.refreshed_articles ?? 0;
+    const corpus = job.stage_timings?.corpus_size;
+    const batch = job.total_articles;
+    if (job.reverse_strategy === 'cached' && job.status === 'completed' &&
+        Number.isInteger(corpus) && Number.isInteger(batch) && corpus >= batch) {
+      // The reverse pass excludes every ID in the cleaned batch, including re-uploads.
+      const archive = corpus - batch;
+      if (archive === 0) return { percent: '', label: 'No older articles outside this batch' };
+      const percent = (100 * refreshed / archive).toFixed(1);
+      return { percent: `${percent}%`, label: `${refreshed.toLocaleString()} of ${archive.toLocaleString()} older articles refreshed` };
+    }
+    return { percent: '', label: `${refreshed} articles refreshed` };
+  }
+
   async function loadRecentPrecompJobs() {
     if (!dom.recentJobsBody) return;
     try {
-      const targetDs = dom.precompDsSelect?.value || State.get().activeDataset || 'default';
-      const data = await Api.recentJobs(targetDs, 'precomputed');
+      const targetDs = dom.precompDsSelect?.value;
+      if (!targetDs) return;
+      const data = await Api.recentJobs(targetDs, 'cached');
+      if (targetDs !== dom.precompDsSelect?.value) return;
       const jobs = data.jobs || [];
+      const active = jobs.find(j => j.reverse_strategy === 'cached' && ['pending', 'processing'].includes(j.status));
+      if (active && !precompPollInterval) {
+        activePrecompJobId = active.id;
+        startPrecompPipelineMonitor(active.id, targetDs);
+      }
       const summary = data.summary || {};
 
       const summaryEls = {
@@ -1437,6 +1557,9 @@ const Editor = (() => {
         const refreshed = job.refreshed_articles || 0;
         const articlesCell = job.status === 'completed' ? `${job.total_articles}` : `${job.processed_articles}/${job.total_articles || '?'}`;
         const durationStr = formatDuration(job.duration_seconds);
+        const reverseMs = job.stage_timings?.reverse_ms;
+        const reverseTime = reverseMs == null ? 'Not recorded' : formatDuration(reverseMs / 1000);
+        const archiveRefresh = archiveRefreshDisplay(job);
         const uploadDate = formatWhen(job.created_at);
         const fileName = job.filename || 'Direct Batch Upload';
 
@@ -1444,20 +1567,30 @@ const Editor = (() => {
           <tr>
             <td>
               <div style="font-weight:600;font-size:0.79rem;color:var(--text-primary);white-space:nowrap;">${uploadDate}</div>
+              ${job.status === 'completed' ? `<div>Finished ${formatWhen(job.updated_at)}</div>` : ''}
             </td>
             <td>
               <div class="job-file" style="font-weight:700;color:var(--text-primary);display:flex;align-items:center;gap:6px;">
                 <span>📄</span> ${escHtml(fileName)}
               </div>
               <div class="job-id" style="font-size:0.7rem;color:var(--text-muted);font-family:var(--font-mono);">${escHtml(job.id)}</div>
+              <div style="font-size:0.7rem;color:var(--text-secondary);margin-top:2px;">Cached shortlist reverse</div>
             </td>
             <td><strong>${articlesCell}</strong></td>
             <td>
               <span class="badge" style="background:rgba(99,102,241,0.12);color:#818cf8;border:1px solid rgba(99,102,241,0.25);font-weight:700;font-size:0.78rem;padding:3px 8px;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;">
                 <span>⏱️</span> ${durationStr}
               </span>
+              <div style="font-size:0.7rem;color:var(--text-secondary);margin-top:4px;">
+                Forward: ${job.stage_timings?.rerank_ms == null ? 'not recorded' : formatDuration(job.stage_timings.rerank_ms / 1000)}<br>
+                ${job.stage_timings?.reverse_scored_pairs == null ? '' : `Pairs: ${job.stage_timings.reverse_scored_pairs} scored / ${job.stage_timings.reverse_reused_pairs || 0} reused`}
+              </div>
             </td>
-            <td><span class="job-refresh-count ${refreshed > 0 ? '' : 'zero'}">${refreshed > 0 ? refreshed : '—'}</span></td>
+            <td>
+              <strong style="white-space:nowrap">${reverseTime}${archiveRefresh.percent ? ` · ${archiveRefresh.percent}` : ''}</strong>
+              ${job.reverse_estimate_seconds == null ? '' : `<div>Estimate: ${formatDuration(job.reverse_estimate_seconds)}</div>`}
+              <div class="job-refresh-count ${refreshed > 0 ? '' : 'zero'}">${archiveRefresh.label}</div>
+            </td>
             <td><span class="stat-badge ${badgeClass}">${job.status}</span></td>
             <td>
               <button type="button" class="btn btn-secondary btn-inspect-job-mon" data-id="${job.id}" style="font-size:0.72rem;padding:3px 8px;">
@@ -1559,7 +1692,8 @@ const Editor = (() => {
   async function loadInspectorArticles() {
     if (!dom.inspectorSelect) return;
     try {
-      const targetDs = dom.precompDsSelect?.value || State.get().activeDataset || 'default';
+      const targetDs = dom.precompDsSelect?.value;
+      if (!targetDs) return;
       const placeholder = document.createElement('option');
       placeholder.value = '';
       placeholder.textContent = `-- Choose an article to inspect precomputed recs --`;
@@ -1595,7 +1729,8 @@ const Editor = (() => {
     if (dom.inspectorActions) dom.inspectorActions.style.display = 'none';
 
     try {
-      const targetDs = dom.precompDsSelect?.value || State.get().activeDataset || 'default';
+      const targetDs = dom.precompDsSelect?.value;
+      if (!targetDs) return;
       const res = await Api.precomputedRecs(articleId, 10, targetDs);
       const recs = res.recommendations || [];
       const sourceArt = res.source_article || null;

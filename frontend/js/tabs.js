@@ -1,9 +1,8 @@
 /**
  * tabs.js — Tab switching and recommendation flows.
  *
- * "Similar Articles" renders a scrolling FEED of "halo" widgets: each widget has
- * ONE source story in the centre with its recommendations arranged around it
- * (top / left / right / bottom). Widgets load lazily as you scroll.
+ * "Similar Articles" renders a scrolling feed of editorial trays. Each tray has
+ * one source story beside its saved recommendations and loads lazily on scroll.
  * "Semantic Search" stays a query → results grid.
  *
  * Every widget carries a source chip so it is obvious whether the answer came
@@ -15,16 +14,26 @@
  */
 
 const Tabs = (() => {
-  let allArticlesCache = [];
+  let feedArticles = [];
+  let feedVersion = 0;
   let feedObserver = null;   // lazy-loads a widget's recommendations near viewport
   let scrollObserver = null; // loads the NEXT batch when the bottom sentinel shows
   let feedQueue = [];        // source articles still waiting to be rendered
   let feedRendered = 0;      // how many halo widgets are currently in the DOM
   let pinnedArticleForFeed = null; // article pinned to the top of feed (e.g. from Discover Random or Story Finder)
+  let feedPage = 0;
+  let feedTotal = 0;
+  let feedHasMore = true;
+  let feedLoading = false;
+  let similarControls = null;
+  let similarFilters = {section: '', subsection: '', dateFrom: '', dateTo: '', sort: 'confidence'};
+  let searchControls = null;
+  let searchDataset = '';
+  let searchFilters = {section: '', subsection: '', dateFrom: '', dateTo: '', sort: 'relevance'};
+  let searchVersion = 0;
 
   const FEED_CHUNK = 15;     // widgets appended per batch as you scroll
-  const FEED_PAGE  = 100;    // API page size when pulling the full article list
-  const SLOT_ORDER = ['top', 'bottom', 'left', 'right'];  // assignment order
+  const FEED_PAGE  = 30;     // bounded server page; widgets render in smaller chunks
 
   /** Escape API/DB strings before they touch innerHTML (article titles are free text). */
   const escHtml = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
@@ -43,18 +52,13 @@ const Tabs = (() => {
       panel.classList.toggle('active', panel.id === `tab-${tabName}`);
     });
 
-    State.set({ activeTab: tabName });
+    const live = tabName === 'hybrid-lab';
+    State.set({activeTab: tabName, activeDataset: live ? State.get().activeLiveDataset : State.get().activePrecompDataset});
+    document.getElementById('reader-view').dataset.tab = tabName;
+    window.shuffleRandomizer?.();
 
     if (tabName === 'similar') {
-      const targetDs = State.get().activePrecompDataset || 'default';
-      State.set({ activeDataset: targetDs });
       buildFeed();
-    } else if (tabName === 'hybrid-lab') {
-      const targetDs = State.get().activeLiveDataset || 'default';
-      State.set({ activeDataset: targetDs });
-      if (typeof HybridLab !== 'undefined' && typeof HybridLab.onTabActivated === 'function') {
-        HybridLab.onTabActivated();
-      }
     } else if (tabName === 'compare') {
       // Compare tab is self-contained; no extra activation needed beyond switching the panel.
       // Compare.init() already ran at startup.
@@ -69,11 +73,15 @@ const Tabs = (() => {
   // ─── SIMILAR ARTICLES FEED ──────────────────────────────────────────────────
 
   /** A coloured chip telling the reader where a result came from. */
-  function sourceChip(source) {
+  function sourceChip(source, earlierVersion) {
+    if (source === 'postgresql_precomputed') {
+      const title = earlierVersion ? 'Saved with an earlier scoring version' : 'Published recommendations from the selected cached dataset';
+      return `<span class="source-chip source-chip-pre" title="${title}">Cached · Saved in PostgreSQL</span>`;
+    }
     const pre = source === 'postgresql';
     const label = pre ? '⚡ Precomputed' : '🛰️ Live';
     const title = pre
-      ? 'Served from the precomputed PostgreSQL table (sub-5ms)'
+      ? (earlierVersion ? 'Saved with an earlier scoring version' : 'Saved recommendations from PostgreSQL')
       : 'Computed live by the in-memory retrieval + rerank engine';
     return `<span class="source-chip source-chip-${pre ? 'pre' : 'live'}" title="${title}">${label}</span>`;
   }
@@ -87,23 +95,24 @@ const Tabs = (() => {
    * recommendations, so widgets whose recommendations are the strongest
    * (70%, 80% …) appear before weak ones (10%, 20% …).
    */
-  async function loadAllArticles(force = false) {
-    if (allArticlesCache.length && !force) return allArticlesCache;
-
-    const acc = [];
-    let page = 1;
-    let total = Infinity;
-    while (acc.length < total && page <= 500) {
-      const data = await Api.articles({ page, perPage: FEED_PAGE, sort: 'confidence' });
-      total = data.total || 0;
-      const arts = data.articles || [];
-      if (!arts.length) break;
-      acc.push(...arts);
-      if (arts.length < FEED_PAGE) break;   // last page reached
-      page += 1;
+  async function loadNextFeedPage(token = feedVersion) {
+    if (feedLoading || !feedHasMore) return;
+    const dataset = State.get().activePrecompDataset;
+    if (!dataset) { feedHasMore = false; return; }
+    feedLoading = true;
+    try {
+      const page = feedPage + 1;
+      const data = await Api.articles({dataset, page, perPage: FEED_PAGE, ...similarFilters});
+      if (token !== feedVersion || dataset !== State.get().activePrecompDataset) return;
+      const articles = data.articles || [];
+      feedPage = page;
+      feedTotal = data.total || 0;
+      feedArticles.push(...articles);
+      feedQueue.push(...articles);
+      feedHasMore = feedArticles.length < feedTotal && articles.length > 0;
+    } finally {
+      if (token === feedVersion) feedLoading = false;
     }
-    allArticlesCache = acc;
-    return allArticlesCache;
   }
 
   const skelTile = () => '<div class="skeleton orbit-tile orbit-tile-skel"></div>';
@@ -118,26 +127,25 @@ const Tabs = (() => {
     });
   }
 
-  /** Build a halo widget: centre story + 4 empty recommendation slots. */
+  /** Build an editorial tray for one source story and its recommendations. */
   function buildFeedWidget(article) {
     const widget = document.createElement('article');
     widget.className = 'feed-widget';
     widget.dataset.id = article.id;
     widget._article = article;
 
-    const color = sectionColor(article.section);
     const emoji = sectionEmoji(article.section);
-    const thumb = article.image
-      ? `<img src="${article.image}" alt="" loading="lazy" onerror="this.parentElement.innerHTML='<div class=\\'orbit-main-fallback\\'>${emoji}</div>'" />`
-      : `<div class="orbit-main-fallback">${emoji}</div>`;
-    const liveBadge = article.is_live ? '<span class="badge badge-live">🔴 LIVE</span>' : '';
+    const thumb = `<span class="tray-media-fallback" aria-hidden="true">${escHtml(emoji)}</span>${article.image
+      ? `<img src="${escHtml(article.image)}" alt="" loading="lazy" onerror="this.remove()" />`
+      : ''}`;
     const readLink = article.url
-      ? `<a class="feed-read-link" href="${article.url}" target="_blank" rel="noopener">📖 Read story</a>`
+      ? `<a class="feed-read-link" href="${escHtml(article.url)}" target="_blank" rel="noopener">Read source story</a>`
       : '';
+    const description = article.snippet || article.description || '';
 
     widget.innerHTML = `
       <div class="feed-widget-head">
-        <span class="feed-recs-title">✦ Around this story</span>
+        <span class="feed-recs-title">Editorial recommendation tray</span>
         <span class="feed-head-right">
           <button type="button" class="feed-mmr-btn active" data-action="toggle-mmr" title="Toggle MMR diversity on/off (instant 0ms)">
             <span class="mmr-icon">🔀</span> <span class="mmr-label">MMR: ON</span>
@@ -146,26 +154,29 @@ const Tabs = (() => {
           <span class="feed-source-slot" data-slot="source"></span>
         </span>
       </div>
-      <div class="orbit-stage">
-        <div class="orbit-slot orbit-slot-top" data-slot="top">${skelTile()}</div>
-        <div class="orbit-mid">
-          <div class="orbit-slot orbit-slot-left" data-slot="left">${skelTile()}</div>
-          <div class="orbit-main">
-            <div class="orbit-main-thumb">${thumb}</div>
-            <div class="orbit-main-body">
-              <div class="orbit-main-section" style="color:${color}">${(article.section || 'General').toUpperCase()} ${liveBadge}</div>
-              <h3 class="orbit-main-title">${article.title}</h3>
-              <div class="orbit-main-meta">
-                <span>📅 ${article.date || 'Recent'}</span>
-                ${article.created_at ? `<span class="feed-upload" title="Uploaded to the system ${uploadStamp(article.created_at)}">🕘 ${uploadStamp(article.created_at)}</span>` : ''}
-                ${readLink}
-              </div>
+      <section class="recommendation-tray">
+        <header class="tray-header">
+          <span class="tray-kicker">In focus · cached</span>
+          <h3 class="tray-source-title">${escHtml(article.title || 'Untitled story')}</h3>
+        </header>
+        <div class="tray-grid">
+          <div class="tray-source-copy">
+            <span class="tray-source-meta">${escHtml([article.date, article.section].filter(Boolean).join(' · ') || 'Recent')}</span>
+            <p>${escHtml(description)}</p>
+            <div class="tray-source-actions">
+              ${article.created_at ? `<span title="Uploaded ${escHtml(uploadStamp(article.created_at))}">Added ${escHtml(uploadStamp(article.created_at))}</span>` : ''}
+              ${readLink}
             </div>
           </div>
-          <div class="orbit-slot orbit-slot-right" data-slot="right">${skelTile()}</div>
+          <div class="tray-source-media">${thumb}</div>
+          <div class="tray-recommendations" data-slot="recommendations" aria-label="Recommended stories">
+            <div class="tray-row tray-row-loading skeleton"></div>
+            <div class="tray-row tray-row-loading skeleton"></div>
+            <div class="tray-row tray-row-loading skeleton"></div>
+          </div>
         </div>
-        <div class="orbit-slot orbit-slot-bottom" data-slot="bottom">${skelTile()}</div>
-      </div>`;
+        <footer class="tray-footer" data-slot="tray-footer">Loading saved recommendations…</footer>
+      </section>`;
 
     const mmrBtn = widget.querySelector('[data-action="toggle-mmr"]');
     if (mmrBtn) {
@@ -180,6 +191,30 @@ const Tabs = (() => {
     }
 
     return widget;
+  }
+
+  function buildTrayRecommendation(rec, useMmr = true, sourceArticle = null) {
+    const art = Object.assign({}, rec.article || rec);
+    const rank = useMmr ? (rec.rank || art.rank || 1) : (rec.rank_raw || art.rank_raw || rec.rank || 1);
+    const score = Number.isFinite(rec.score) ? `${Math.round(rec.score * 100)}%` : '';
+    const row = document.createElement('article');
+    row.className = 'tray-row';
+    const title = art.url
+      ? `<a href="${escHtml(art.url)}" target="_blank" rel="noopener">${escHtml(art.title || 'Untitled story')}</a>`
+      : `<strong>${escHtml(art.title || 'Untitled story')}</strong>`;
+    row.innerHTML = `
+      <span class="tray-rank">${escHtml(rank)}</span>
+      <span class="tray-row-copy">
+        ${title}
+        <small>${escHtml([art.date, art.section, score].filter(Boolean).join(' · '))}</small>
+      </span>
+      <button type="button" class="tray-why" title="Open ranking evidence">Why</button>`;
+    row.querySelector('.tray-why')?.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      window.Evaluator?.showModal(rec, sourceArticle, art);
+    });
+    return row;
   }
 
   /** One recommendation tile that sits around the centre story. */
@@ -353,7 +388,7 @@ const Tabs = (() => {
   /** Technique 4: a separate "Trending in <section>" block for a thin related list. */
   function renderFallback(widget, fallback) {
     widget.querySelectorAll('.feed-fallback').forEach((el) => el.remove());
-    const stage = widget.querySelector('.orbit-stage');
+    const stage = widget.querySelector('.recommendation-tray');
     const items = (fallback && fallback.items) || [];
     if (!stage || !items.length) return;
 
@@ -375,7 +410,7 @@ const Tabs = (() => {
     stage.insertAdjacentElement('afterend', box);
   }
 
-  /** Distribute the returned recommendations around the centre. */
+  /** Fill the tray's right column with the selected recommendation count. */
   function renderWidgetRecs(widget, data, useMmr) {
     widget._cachedData = data;
     if (data && data.source_article) {
@@ -400,7 +435,7 @@ const Tabs = (() => {
     }
 
     const chipSlot = widget.querySelector('[data-slot="source"]');
-    if (chipSlot) chipSlot.innerHTML = sourceChip(data.source);
+    if (chipSlot) chipSlot.innerHTML = sourceChip(data.source, data.requires_recompute);
 
     // Average confidence across this story's recommendations — the value the feed
     // is ordered by, shown so readers can see why a widget ranks where it does.
@@ -417,22 +452,21 @@ const Tabs = (() => {
       }
     }
 
-    const slots = {
-      top:    widget.querySelector('[data-slot="top"]'),
-      bottom: widget.querySelector('[data-slot="bottom"]'),
-      left:   widget.querySelector('[data-slot="left"]'),
-      right:  widget.querySelector('[data-slot="right"]'),
-    };
-    Object.values(slots).forEach(s => { if (s) s.innerHTML = ''; });
+    const list = widget.querySelector('[data-slot="recommendations"]');
+    if (list) list.innerHTML = '';
 
     let recs = (data.recommendations || [])
       .filter(r => String((r.article || r).id) !== String(widget.dataset.id))
       .slice();
 
+    widget.querySelectorAll('.feed-recs-empty').forEach(el => el.remove());
     if (!recs.length) {
-      const stage = widget.querySelector('.orbit-stage');
-      if (stage) stage.insertAdjacentHTML('beforeend',
-        '<div class="feed-recs-empty">No close matches found for this story.</div>');
+      const saved = data.source === 'postgresql' || data.source === 'postgresql_precomputed';
+      if (list) list.innerHTML = saved
+        ? '<div class="feed-recs-empty">No saved recommendations for this story.</div>'
+        : '<div class="feed-recs-empty">No close matches found for this story.</div>';
+      const footer = widget.querySelector('[data-slot="tray-footer"]');
+      if (footer) footer.textContent = '0 related stories';
       renderFallback(widget, data.fallback);
       return;
     }
@@ -449,16 +483,12 @@ const Tabs = (() => {
       });
     }
 
-    // Spread the recommendations around the centre using the plan above.
-    const plan = planHaloSlots(recs.length);
-    let assign = 0;
-    SLOT_ORDER.forEach(name => {
-      const slot = slots[name];
-      if (!slot) return;
-      for (let k = 0; k < plan[name] && assign < recs.length; k++) {
-        slot.appendChild(buildOrbitTile(recs[assign++], useMmr, widget._article));
-      }
+    const requested = State.get().topK;
+    recs.slice(0, requested).forEach((rec) => {
+      list?.appendChild(buildTrayRecommendation(rec, useMmr, widget._article));
     });
+    const footer = widget.querySelector('[data-slot="tray-footer"]');
+    if (footer) footer.textContent = `${Math.min(recs.length, requested)} related stories · ${useMmr ? 'diversified order' : 'raw relevance order'}`;
 
     renderFallback(widget, data.fallback);
   }
@@ -469,30 +499,22 @@ const Tabs = (() => {
     widget.dataset.loaded = 'true';
 
     const articleId = widget.dataset.id;
-    const { topK, method, useBoosts, diversify, modelVersion } = State.get();
+    const { topK, diversify } = State.get();
     try {
-      // No section is sent on purpose: keeping the default similar-article request
-      // means method=hybrid+rerank is served from the precomputed table. The source
-      // list itself is filtered by category client-side.
-      const precompDs = State.get().activePrecompDataset || State.get().activeDataset || 'default';
-      const data = await Api.recommend({
-        articleId,
-        topK,
-        method,
-        dataset: precompDs,
-        useBoosts,
-        diversify,
-        modelVersion: modelVersion || '384d',
-      });
+      // Cached datasets publish a bounded list. Even an empty list should be
+      // shown as saved, without falling back to a newly computed ranking.
+      const precompDs = State.get().activePrecompDataset || State.get().activeDataset;
+      const data = await Api.precomputedRecs(articleId, topK, precompDs, diversify);
       renderWidgetRecs(widget, data);
     } catch (err) {
-      const stage = widget.querySelector('.orbit-stage');
+      const stage = widget.querySelector('.recommendation-tray');
       if (stage) {
-        stage.querySelectorAll('.orbit-slot').forEach(s => { s.innerHTML = ''; });
+        const list = stage.querySelector('[data-slot="recommendations"]');
+        if (list) list.innerHTML = '';
         const empty = document.createElement('div');
         empty.className = 'feed-recs-empty';
         empty.textContent = `⚠️ ${err.message}`;
-        stage.appendChild(empty);
+        list?.appendChild(empty);
       }
     }
   }
@@ -517,11 +539,7 @@ const Tabs = (() => {
     return Array(n).fill(`
       <div class="feed-widget feed-widget-skeleton">
         <div class="skeleton" style="height:18px;width:190px;border-radius:8px;margin-bottom:16px"></div>
-        <div style="display:grid;grid-template-columns:1fr auto 1fr;gap:14px;align-items:center">
-          <div class="skeleton orbit-tile-skel" style="width:168px"></div>
-          <div class="skeleton" style="height:250px;width:310px;border-radius:16px"></div>
-          <div class="skeleton orbit-tile-skel" style="width:168px"></div>
-        </div>
+        <div class="skeleton" style="height:350px;width:100%;border-radius:12px"></div>
       </div>`).join('');
   }
 
@@ -546,9 +564,15 @@ const Tabs = (() => {
   }
 
   /** Append the next batch of halo widgets (infinite scroll). */
-  function appendFeedChunk() {
+  async function appendFeedChunk() {
     const feed = document.getElementById('article-feed');
     if (!feed) return;
+    const token = feedVersion;
+    if (!feedQueue.length && feedHasMore) {
+      setSentinel('more');
+      await loadNextFeedPage(token);
+    }
+    if (token !== feedVersion) return;
     if (!feedQueue.length) { markFeedEnd(); return; }
 
     const batch = feedQueue.splice(0, FEED_CHUNK);
@@ -563,14 +587,14 @@ const Tabs = (() => {
     feedRendered += batch.length;
 
     observeWidgets(added);
-    if (feedQueue.length) setSentinel('more');
+    if (feedQueue.length || feedHasMore) setSentinel('more');
     else markFeedEnd();
   }
 
   /** Watch the bottom sentinel and pull the next batch when it scrolls into view. */
   function observeSentinel() {
     const sentinel = document.getElementById('article-feed-sentinel');
-    if (!sentinel || !feedQueue.length) return;
+    if (!sentinel || (!feedQueue.length && !feedHasMore)) return;
     if (scrollObserver) scrollObserver.disconnect();
     scrollObserver = new IntersectionObserver((entries) => {
       if (entries.some(e => e.isIntersecting)) appendFeedChunk();
@@ -580,21 +604,28 @@ const Tabs = (() => {
 
   /** (Re)build the whole feed from the current controls/state — unlimited. */
   async function buildFeed() {
+    const token = ++feedVersion;
     const feed = document.getElementById('article-feed');
     if (!feed) return;
 
     if (feedObserver) { feedObserver.disconnect(); feedObserver = null; }
     if (scrollObserver) { scrollObserver.disconnect(); scrollObserver = null; }
     feedQueue = [];
+    feedArticles = [];
+    feedPage = 0;
+    feedTotal = 0;
+    feedHasMore = true;
+    feedLoading = false;
     feedRendered = 0;
 
     feed.innerHTML = skeletonFeed(2);
     setSentinel('more');
 
-    let articles;
     try {
-      articles = await loadAllArticles(false);
+      await loadNextFeedPage(token);
+      if (token !== feedVersion) return;
     } catch (err) {
+      if (token !== feedVersion) return;
       feed.innerHTML = `
         <div class="empty-state">
           <div class="empty-icon">⚠️</div>
@@ -606,20 +637,16 @@ const Tabs = (() => {
     }
 
     const banner = document.getElementById('reader-empty-banner');
-    if (!articles.length) {
+    if (!feedArticles.length) {
       if (banner) banner.classList.remove('hidden');
-      feed.innerHTML = '';
+      feed.innerHTML = '<div class="empty-state"><div class="empty-icon">ðŸ“°</div><h3>No source articles found</h3><p>Clear or broaden the discovery filters.</p></div>';
       markFeedEnd();
       return;
     } else {
       if (banner) banner.classList.add('hidden');
     }
 
-    const { activeSection } = State.get();
-    let list = articles;
-    if (activeSection) {
-      list = articles.filter(a => (a.section || '') === activeSection);
-    }
+    let list = feedArticles;
     // No cap — every matching story is queued and rendered as the reader scrolls.
 
     if (!list.length && !pinnedArticleForFeed) {
@@ -640,7 +667,7 @@ const Tabs = (() => {
 
     feed.innerHTML = '';
     feedQueue = list.slice();
-    appendFeedChunk();
+    await appendFeedChunk();
     observeSentinel();
 
     if (pinnedArticleForFeed) {
@@ -657,7 +684,7 @@ const Tabs = (() => {
 
   // Kept for backward compatibility: app.js calls this after ingestion / role switch.
   async function populateArticlePicker() {
-    allArticlesCache = [];
+    feedArticles = [];
     return buildFeed();
   }
 
@@ -684,18 +711,27 @@ const Tabs = (() => {
     if (emptyState) emptyState.classList.add('hidden');
     if (resultsGrid) showSpinner(resultsGrid, 4);
 
-    const { topK, method, useBoosts, diversify, activeSection } = State.get();
+    if (!searchDataset || (searchControls && !searchControls.isValid())) return;
+    const token = ++searchVersion;
+    const { topK, useBoosts, diversify } = State.get();
+    const method = document.getElementById('search-method-select')?.value || 'hybrid+rerank';
 
     const startTime = performance.now();
     try {
       const data = await Api.recommend({
         query,
+        dataset: searchDataset,
         topK,
         method,
         useBoosts,
         diversify,
-        section: activeSection || null,
+        section: searchFilters.section || null,
+        subsection: searchFilters.subsection || null,
+        dateFrom: searchFilters.dateFrom || null,
+        dateTo: searchFilters.dateTo || null,
+        resultSort: searchFilters.sort || 'relevance',
       });
+      if (token !== searchVersion) return;
 
       const elapsedMs = Math.round(performance.now() - startTime);
       data.latency_ms = elapsedMs;
@@ -714,12 +750,13 @@ const Tabs = (() => {
         }
       }
     } catch (err) {
+      if (token !== searchVersion) return;
       if (resultsGrid) {
         resultsGrid.innerHTML = `
           <div class="empty-state" style="grid-column: 1 / -1">
             <div class="empty-icon">⚠️</div>
             <h3>Search request failed</h3>
-            <p>${err.message}</p>
+            <p>${escHtml(err.message)}</p>
           </div>`;
       }
     }
@@ -773,6 +810,8 @@ const Tabs = (() => {
 
     let selectedIndex = -1;
     let currentMatches = [];
+    let finderRequest = 0;
+    let finderTimer = null;
 
     function renderMatches(matches) {
       currentMatches = matches;
@@ -783,11 +822,12 @@ const Tabs = (() => {
         return;
       }
       dropdown.innerHTML = matches.map((art, idx) => {
-        const sec = (art.section || 'General').toUpperCase();
+        const sec = escHtml((art.section || 'General').toUpperCase());
+        const safeTitle = escHtml(art.title || 'Untitled article');
         return `
-          <div class="story-finder-item" data-idx="${idx}" data-id="${art.id}">
+          <div class="story-finder-item" data-idx="${idx}" data-id="${escHtml(art.id)}">
             <div class="story-finder-item-content">
-              <div class="story-finder-item-title" title="${art.title}">${art.title}</div>
+              <div class="story-finder-item-title" title="${safeTitle}">${safeTitle}</div>
               <div class="story-finder-item-meta">
                 <span class="story-finder-item-sec">${sec}</span>
                 ${art.date ? `<span>📅 ${art.date}</span>` : ''}
@@ -800,28 +840,30 @@ const Tabs = (() => {
     }
 
     async function searchTitles(query) {
-      const q = (query || '').trim().toLowerCase();
-      const articles = await loadAllArticles(false);
-      if (!articles || !articles.length) return;
-
-      if (!q) {
-        // Show top 12 recommended stories when clicking without typing
-        renderMatches(articles.slice(0, 12));
-        return;
+      const token = ++finderRequest;
+      const q = (query || '').trim();
+      dropdown.innerHTML = '<div class="story-finder-item-empty">Searching selected database…</div>';
+      dropdown.classList.remove('hidden');
+      try {
+        const data = await Api.articles({
+          dataset: State.get().activePrecompDataset,
+          page: 1,
+          perPage: q ? 15 : 12,
+          search: q,
+          ...similarFilters,
+        });
+        if (token !== finderRequest) return;
+        renderMatches(data.articles || []);
+      } catch (error) {
+        if (token === finderRequest) {
+          dropdown.innerHTML = `<div class="story-finder-item-empty">${escHtml(error.message)}</div>`;
+        }
       }
-
-      const qTerms = q.split(/\s+/).filter(Boolean);
-      const matches = articles.filter(a => {
-        const titleLow = (a.title || '').toLowerCase();
-        const secLow = (a.section || '').toLowerCase();
-        return qTerms.every(term => titleLow.includes(term) || secLow.includes(term));
-      }).slice(0, 15);
-
-      renderMatches(matches);
     }
 
     input.addEventListener('focus', () => {
-      searchTitles(input.value);
+      clearTimeout(finderTimer);
+      finderTimer = setTimeout(() => searchTitles(input.value), 160);
     });
 
     input.addEventListener('input', () => {
@@ -829,7 +871,8 @@ const Tabs = (() => {
         if (input.value) clearBtn.classList.remove('hidden');
         else clearBtn.classList.add('hidden');
       }
-      searchTitles(input.value);
+      clearTimeout(finderTimer);
+      finderTimer = setTimeout(() => searchTitles(input.value), 160);
     });
 
     dropdown.addEventListener('click', (e) => {
@@ -899,7 +942,7 @@ const Tabs = (() => {
     if (typeof window.checkReaderDatabaseState === 'function') {
       await window.checkReaderDatabaseState();
     }
-    allArticlesCache = [];
+    feedArticles = [];
     buildFeed();
   }
 
@@ -908,23 +951,17 @@ const Tabs = (() => {
   }
 
   function selectCategory(sec) {
-    State.set({ activeSection: sec });
-    const pillContainer = document.getElementById('reader-category-pills');
-    if (pillContainer) {
-      pillContainer.querySelectorAll('.cat-pill').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.section === sec);
-      });
+    if (similarControls) similarControls.set({section: sec, subsection: ''});
+    else {
+      similarFilters = {...similarFilters, section: sec, subsection: ''};
+      syncSimilarSection(sec);
+      buildFeed();
     }
-    const sectionFilter = document.getElementById('section-filter');
-    if (sectionFilter && sectionFilter.value !== sec) {
-      sectionFilter.value = sec;
-    }
-    buildFeed();
   }
 
   function populateCategoryPills(sections) {
     const container = document.getElementById('reader-category-pills');
-    if (!container || !sections || !sections.length) return;
+    if (!container || !sections) return;
     container.innerHTML = '';
 
     // 'All Stories' pill
@@ -956,7 +993,63 @@ const Tabs = (() => {
   }
 
   // ─── INITIALIZATION ─────────────────────────────────────────────────────────
+  function syncSimilarSection(section) {
+    State.set({activeSection: section, similarFilters: {...similarFilters}});
+    document.querySelectorAll('#reader-category-pills .cat-pill').forEach(button => {
+      button.classList.toggle('active', button.dataset.section === section);
+    });
+    const sidebar = document.getElementById('section-filter');
+    if (sidebar && [...sidebar.options].some(option => option.value === section)) sidebar.value = section;
+  }
+
+  async function setSimilarDataset(id, force = false) {
+    if (!similarControls) return;
+    await similarControls.setDataset(id, {preserve: !force && Boolean(id), notify: true});
+  }
+
+  async function initSearchDiscovery() {
+    const select = document.getElementById('search-dataset-select');
+    const container = document.getElementById('search-discovery-filters');
+    if (!select || !container) return;
+    searchControls = createDiscoveryFilters(container, filters => {
+      searchFilters = filters;
+      State.set({searchFilters: {...filters}, searchDataset});
+      ++searchVersion;
+    }, {sortMode: 'semantic', defaultSort: 'relevance'});
+    try {
+      const response = await Api.listDatasets();
+      const datasets = (response.datasets || []).filter(item => ['cached', 'live'].includes(item.pipeline_type));
+      select.replaceChildren(...datasets.map(item => new Option(`${item.name} [${item.pipeline_type}]`, item.id)));
+      if (!datasets.length) select.add(new Option('No datasets available', ''));
+      select.disabled = !datasets.length;
+      const preferred = State.get().searchDataset || State.get().activePrecompDataset;
+      searchDataset = datasets.some(item => item.id === preferred) ? preferred : (datasets[0]?.id || '');
+      select.value = searchDataset;
+      await searchControls.setDataset(searchDataset);
+    } catch (error) {
+      select.replaceChildren(new Option(`Datasets unavailable: ${error.message}`, ''));
+      select.disabled = true;
+    }
+    select.addEventListener('change', async () => {
+      searchDataset = select.value;
+      ++searchVersion;
+      await searchControls.setDataset(searchDataset);
+      document.getElementById('search-results-container')?.classList.add('hidden');
+      document.getElementById('search-empty')?.classList.add('hidden');
+    });
+  }
+
   function init() {
+    const similarContainer = document.getElementById('similar-discovery-filters');
+    if (similarContainer) {
+      similarControls = createDiscoveryFilters(similarContainer, filters => {
+        similarFilters = filters;
+        syncSimilarSection(filters.section);
+        if (State.get().activePrecompDataset) buildFeed();
+      }, {defaultSort: 'confidence', allowConfidence: true});
+      similarControls.setDataset(State.get().activePrecompDataset || '');
+    }
+    initSearchDiscovery();
     const nav = document.getElementById('tabs-nav');
     if (nav) {
       nav.addEventListener('click', (e) => {
@@ -1005,16 +1098,21 @@ const Tabs = (() => {
   }
 
   function clearArticlesCache() {
-    allArticlesCache = [];
+    feedVersion++;
+    pinnedArticleForFeed = null;
+    document.getElementById('story-finder-input').value = '';
+    document.getElementById('story-finder-dropdown').classList.add('hidden');
+    feedArticles = [];
   }
 
   return {
     init, switchTab, performSearch, populateArticlePicker, buildFeed, reloadCurrentTab,
     populateCategoryPills, selectCategory, applyModelSwitch, selectArticle, clearArticlesCache,
+    setSimilarDataset,
     // Exposed so a widget can be rendered directly (the editor preview and the
     // render checks build one halo without booting the whole feed).
     buildFeedWidget, renderWidgetRecs,
-    get _allArticlesCache() { return allArticlesCache; },
+    get _allArticlesCache() { return feedArticles; },
   };
 })();
 

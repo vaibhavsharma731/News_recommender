@@ -120,6 +120,25 @@ WEIGHT_DENSE = 0.30         # semantic embedding (bge-small-en-v1.5 384d)
 LIVE_WEIGHT_DENSE = 0.60    # semantic dense vector percentile (60%)
 LIVE_WEIGHT_BM25 = 0.40     # lexical BM25 self-normalized score (40%)
 
+# Live PostgreSQL vector retrieval.  A bounded in-query probe selects exact
+# cosine KNN only for genuinely small filtered pools; broad pools stay on HNSW.
+# These settings affect request-time retrieval only and intentionally do not
+# participate in the cached-pipeline version hash.
+# The current 505k-row corpus measured a stable exact scan at ~52-69 ms for
+# ~10k rows, while a cross-topic filtered HNSW query had multi-second cold-tail
+# latency.  Keep the cutoff just above that observed section size.
+LIVE_EXACT_KNN_MAX_ROWS = 12000
+LIVE_HNSW_EF_SEARCH = 200
+# On a 20k-row filtered pool, 20k scan tuples improved measured recall@20
+# from 0.90 to 0.95 while keeping warm retrieval near 27 ms.
+LIVE_HNSW_MAX_SCAN_TUPLES = 20000
+
+# Live story retrieval budgets are independent of visible top_k. Thresholds in
+# src/story_signals.py are provisional until graded on newsroom judgments.
+LIVE_BRANCH_LIMIT = 50
+LIVE_CANDIDATE_LIMIT = 80
+LIVE_ARCHIVE_HALF_LIFE_DAYS = 730.0
+
 # Live-only recency injection: when method="hybrid", articles published within this
 # many days of the source article (and in the same section) are added to the candidate
 # pool even if BM25 and Dense did not retrieve them. This guarantees recency boost
@@ -151,50 +170,11 @@ SECTION_BOOST_UMBRELLA = 1.020    # 2% dampened boost for catch-all / heterogene
 SUBSECTION_BOOST_FOCUSED = 1.050  # 5% boost for matching subsection in focused beats
 SUBSECTION_BOOST_UMBRELLA = 1.020 # 2% dampened boost for matching subsection in umbrella beats
 
-# Section Classifications for Asymmetric Boosting (Strategy E — full 56-section audit 2026-11-07)
-# Every distinct section in the PostgreSQL articles table is listed in exactly one set.
-# Unknown future sections fall back to UMBRELLA (1.020) multipliers — the safer conservative default.
-UMBRELLA_SECTIONS = {
-    # Primary geographic catch-alls (heterogeneous topic mix — section match is weak signal)
-    "cities", "india", "world", "miscellaneous",
-    # Standalone city sections (same logic as cities subsections)
-    "delhi", "mumbai", "chandigarh", "pune",
-    # National news alias / synonym
-    "india-news",
-    # Generic multi-beat news formats and daily digests
-    "news-today", "news-archive", "news-video", "3-things",
-    # Multi-category video and multimedia feeds
-    "video-detail",
-    # Sponsored / multi-topic commercial content
-    "brand-story", "in-collaboration",
-}
-FOCUSED_SECTIONS = {
-    # Sports
-    "sports", "sports-gallery",
-    # Entertainment & Cinema
-    "entertainment", "bollywood", "movies", "entertainment-gallery", "casually-obsessed",
-    # Lifestyle, Health, Food & Parenting
-    "lifestyle", "lifestyle-gallery", "health-wellness", "health-and-wellness",
-    "food", "parenting", "love-matters", "love-matters-with-leeza-mangaldas",
-    # Legal & Justice
-    "legal-news", "legal",
-    # Education, Exams & Knowledge
-    "explained", "education", "upsc-current-affairs", "research",
-    # Politics & Governance
-    "political-pulse", "delhi-confidential",
-    # Business & Economy
-    "business",
-    # Technology & Science
-    "technology",
-    # Opinion, Analysis & Dialogue
-    "opinion", "fresh-take", "idea-exchange", "express-exclusive",
-    # Culture, Features & Long-form
-    "books-and-literature", "travel", "long-reads", "eye", "express-sunday-eye",
-    "express-investigations", "people", "horoscope", "puzzles-and-games",
-    "e-p-unny-cartoons-gallery",
-    # Trending & Viral (deliberate editorial vertical — kept as Focused)
-    "trending",
-}
+# Canonical editorial identities, audited across every registered dataset.
+from src.taxonomy import TAXONOMY, canonical_slug, classify as classify_section, fingerprint as taxonomy_fingerprint
+
+UMBRELLA_SECTIONS = {slug for slug, rule in TAXONOMY.items() if rule["coherence"] == "umbrella"}
+FOCUSED_SECTIONS = {slug for slug, rule in TAXONOMY.items() if rule["coherence"] == "focused"}
 POPULARITY_BOOST_MULT = 1.015 # Log-scaled virality nudge
 RECENCY_MAX_BOOST_MULT = 1.040 # Max recency boost (source-relative decay)
 
@@ -206,68 +186,12 @@ RECENCY_MAX_BOOST_MULT = 1.040 # Max recency boost (source-relative decay)
 # - City / Regional / National hard news: 2.5 days (60h)
 # - World / Entertainment: 3.0 days (72h)
 # - Business / Technology / Political Analysis: 4.0 days
-# - Legal & Courts: 5.0 days
-# - In-depth / Flagship (Explained, Opinion, UPSC, Education, Lifestyle): 7.0 days
+# - Legal, Education & Careers: 5.0 days
+# - In-depth / Flagship (Explained, Opinion, UPSC, Lifestyle): 7.0 days
 # - Books & Literary: 10.0 days
-SECTION_HALF_LIVES = {
-    # Real-time / Live Coverage
-    "live_blog": 0.25,                  # 6 hours
-    "trending": 1.0,                    # 24 hours (social buzz, viral)
-    "news-today": 1.0,
-    "puzzles-and-games": 1.0,
+SECTION_HALF_LIVES = {slug: rule["half_life"] for slug, rule in TAXONOMY.items()}
+SECTION_HALF_LIVES["default"] = 3.0
 
-    # Fast-moving Sports
-    "sports": 1.5,                      # 36 hours (match results & post-game)
-
-    # Daily Hard News & Regional Coverage
-    "cities": 2.5,                      # 60 hours (civic, local crime, municipal policies)
-    "delhi": 2.5,
-    "mumbai": 2.5,
-    "chandigarh": 2.5,
-    "pune": 2.5,
-    "india": 2.5,                       # National developments & governance
-
-    # Broad Interest & Beats
-    "world": 3.0,                       # Geopolitics, global summits & conflicts
-    "entertainment": 3.0,               # Reviews, weekend box-office, cinema
-    "horoscope": 2.0,                   # Daily/weekly astrology
-
-    # Analytical, Economic & Specialized Beats
-    "business": 4.0,                    # Earnings, RBI policy, macroeconomics, markets
-    "technology": 4.0,                  # Tech launches, AI trends, gadgets
-    "political-pulse": 4.0,             # Political insider reporting & party analysis
-    "delhi-confidential": 4.0,
-
-    # Legal & Judicial (high reference duration across hearings)
-    "legal-news": 5.0,                  # Supreme Court & HC verdicts, bail orders, PILs
-    "legal": 5.0,
-    "brand-story": 5.0,                 # Sponsored editorial campaigns
-    "in-collaboration": 5.0,
-
-    # The Indian Express Flagships & In-Depth / Evergreen
-    "explained": 7.0,                   # IE Flagship: Contextual backgrounders, evergreen explainers
-    "opinion": 7.0,                     # Editorial columns, intellectual debates, policy essays
-    "editorials": 7.0,
-    "columns": 7.0,
-    "idea-exchange": 7.0,
-    "express-exclusive": 7.0,           # Investigative journalism & exclusive scoops
-    "long-reads": 7.0,
-    "eye": 7.0,
-    "express-sunday-eye": 7.0,
-    "education": 7.0,                   # Exams, results, admissions guides
-    "upsc-current-affairs": 7.0,        # UPSC study material & current affairs analysis
-    "upsc-essentials": 7.0,
-    "lifestyle": 7.0,                   # Health, wellness, relationships, food
-    "health-wellness": 7.0,
-    "health-and-wellness": 7.0,
-    "fitness": 7.0,
-
-    # Long-form / Evergreen Literary
-    "books-and-literature": 10.0,       # Book reviews, author discussions
-
-    # General fallback for unclassified articles
-    "default": 3.0                      # 3 days for standard reporting
-}
 
 BOOST_MODE = "source_date_recency"  # MEASURED: recency relative to source article date, not corpus max
 
@@ -282,18 +206,14 @@ def _has_date(value) -> bool:
         return False
 
 
-def section_half_life(section: str) -> float:
-    """Section decay in days; tolerant of hyphen / underscore / case variants."""
-    sec = str(section or "").lower().strip()
-    return (
-        SECTION_HALF_LIVES.get(sec)
-        or SECTION_HALF_LIVES.get(sec.replace("_", "-"))
-        or SECTION_HALF_LIVES.get(sec.replace("-", "_"))
-        or SECTION_HALF_LIVES.get("default", 3.0)
-    )
+def section_half_life(section: str, subsection: str = None) -> float:
+    """Specific known subsection -> canonical section -> conservative fallback."""
+    sub = canonical_slug(subsection)
+    sec = canonical_slug(section)
+    return SECTION_HALF_LIVES.get(sub, SECTION_HALF_LIVES.get(sec, SECTION_HALF_LIVES["default"]))
 
 
-def recency_boost(cand_date, ref_date, section: str, is_live: bool = False) -> float:
+def recency_boost(cand_date, ref_date, section: str, is_live: bool = False, subsection: str = None) -> float:
     """
     Recency multiplier for one candidate, relative to ``ref_date``.
 
@@ -310,7 +230,7 @@ def recency_boost(cand_date, ref_date, section: str, is_live: bool = False) -> f
     if not _has_date(cand_date) or not _has_date(ref_date):
         return 1.0
     days_old = max(0.0, (ref_date - cand_date).total_seconds() / 86400.0)
-    half_life = section_half_life("live_blog" if is_live else section)
+    half_life = section_half_life("live_blog" if is_live else section, None if is_live else subsection)
     return 1.0 + (RECENCY_MAX_BOOST_MULT - 1.0) * (0.5 ** (days_old / half_life))
 
 
@@ -361,7 +281,10 @@ def get_pipeline_version() -> str:
     Any change here auto-triggers full recompute on next ingestion.
     """
     import hashlib
+    import json
     tokens = [
+        f"taxonomy={taxonomy_fingerprint()}",
+        f"half_lives={hashlib.sha256(json.dumps(SECTION_HALF_LIVES, sort_keys=True).encode()).hexdigest()}",
         f"embed_model={EMBEDDING_MODEL}",
         f"embed_rev={EMBEDDING_REVISION}",
         f"embed_dim={EMBEDDING_DIM}",

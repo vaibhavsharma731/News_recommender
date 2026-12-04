@@ -6,6 +6,7 @@ Editor and PostgreSQL API routes:
 - Instant precomputed recommendations endpoint
 """
 import os
+import json
 import uuid
 import threading
 from pathlib import Path
@@ -17,17 +18,20 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 
 import config
+from api.model_routes import require_models
 import time
 from db.connection import get_db, check_db_health, init_db, resolve_schema, set_search_path
-from db.models import Article
+from db.models import Article, IngestionJob
+from db import job_cancel
 from db.repository import ArticleRepository
+from db.dataset_repository import DatasetRepository
 from db.monitoring_repository import MonitoringRepository
 from monitoring.resource_monitor import take_snapshot
 from db.pipeline import (
     run_ingestion_pipeline,
     _load_full_corpus,
     _precompute_for_article,
-    _reverse_push_for_old,
+    _reverse_push_cached,
 )
 from src.data_loader import clean_dataframe, clean_dataframe_live
 from src.model_registry import get_embedder
@@ -187,7 +191,7 @@ def _require_idle(db: Session, dataset_id: str = "default") -> None:
             if diff_sec > 600:  # 10 minutes without progress
                 is_stale = True
 
-        if is_stale:
+        if is_stale and active.reverse_strategy != "cached":
             active.status = "failed"
             active.error = "Auto-failed stale job: no progress recorded for > 10 minutes."
             active.message = "Job timed out or interrupted."
@@ -201,15 +205,35 @@ def _require_idle(db: Session, dataset_id: str = "default") -> None:
 
 def _launch(db: Session, job_id: str, filename: str, csv_source: Path, dataset_id: str = "default", **kwargs) -> None:
     """Record the job, then run the (long) ingestion pipeline off the request thread."""
+    _precompute_strategy(db, dataset_id)
     schema = resolve_schema(db, dataset_id)
     set_search_path(db, schema)
-    ArticleRepository.create_job(db, job_id=job_id, filename=filename, pipeline_type="precomputed")
+    # Concurrent uploads can both pass the initial idle check while streaming.
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:schema))"), {"schema": schema})
+    _require_idle(db, dataset_id)
+    ArticleRepository.create_job(
+        db, job_id=job_id, filename=filename, pipeline_type="cached",
+        reverse_strategy="cached",
+    )
     threading.Thread(
         target=run_ingestion_pipeline,
         args=(csv_source, job_id),
         kwargs={**kwargs, "dataset_id": dataset_id},
         daemon=True,
     ).start()
+
+
+def _precompute_strategy(db: Session, dataset_id: str) -> str:
+    try:
+        return DatasetRepository.precompute_strategy(db, dataset_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+def _require_live_dataset(db: Session, dataset_id: str) -> None:
+    identity = DatasetRepository.get_dataset_identity(db, dataset_id)
+    if not identity or identity["pipeline_type"] != "live":
+        raise HTTPException(status_code=422, detail="Select a live dataset for this operation.")
 
 
 def _reload_live_engine(dataset_id: str = "default") -> None:
@@ -247,7 +271,7 @@ def trigger_db_init():
     return {"status": "success", "message": "PostgreSQL tables and extensions verified and ready."}
 
 
-@router.post("/upload-csv")
+@router.post("/upload-csv", dependencies=[Depends(require_models)])
 async def upload_csv(
     file: UploadFile = File(...),
     dataset: Optional[str] = Query("default"),
@@ -259,6 +283,7 @@ async def upload_csv(
     targeted at the selected isolated dataset.
     """
     target_ds = dataset or "default"
+    _precompute_strategy(db, target_ds)
     _require_idle(db, dataset_id=target_ds)  # before writing 50 MB, not after
 
     safe_filename = Path(file.filename or "articles.csv").name
@@ -285,6 +310,7 @@ async def upload_csv(
         "job_id": job_id,
         "filename": safe_filename,
         "dataset": target_ds,
+        "reverse_strategy": "cached",
         "status": "processing",
         "message": f"File validated and uploaded to dataset '{target_ds}'. Ingestion pipeline running in background."
     }
@@ -415,7 +441,7 @@ def _run_live_preprocessing_worker(dataset_id: str, job_id: str, batch_size: int
         db.close()
 
 
-@router.post("/preprocess-live")
+@router.post("/preprocess-live", dependencies=[Depends(require_models)])
 def preprocess_live(payload: LivePreprocessPayload, db: Session = Depends(get_db)):
     """
     Pipeline B: Fast Live Preprocessing
@@ -423,6 +449,7 @@ def preprocess_live(payload: LivePreprocessPayload, db: Session = Depends(get_db
     WITHOUT running expensive Cross-Encoder reranking or generating full-archive recommendation tables.
     """
     target_ds = (payload.dataset or "default").strip()
+    _require_live_dataset(db, target_ds)
     _require_idle(db, dataset_id=target_ds)
     job_id = f"job_live_{uuid.uuid4().hex[:6]}"
     schema = resolve_schema(db, target_ds)
@@ -609,7 +636,7 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
         db.close()
 
 
-@router.post("/upload-live-csv")
+@router.post("/upload-live-csv", dependencies=[Depends(require_models)])
 async def upload_live_csv(
     file: UploadFile = File(...),
     dataset: Optional[str] = Query("default"),
@@ -622,6 +649,7 @@ async def upload_live_csv(
     Completely skips Cross-Encoder reranking and recommendation table generation.
     """
     target_ds = dataset or "default"
+    _require_live_dataset(db, target_ds)
     _require_idle(db, dataset_id=target_ds)
 
     safe_filename = Path(file.filename or "articles.csv").name
@@ -665,26 +693,32 @@ async def upload_live_csv(
 
 
 
-@router.post("/ingest-default")
+@router.post("/ingest-default", dependencies=[Depends(require_models)])
 def ingest_default_dataset(
     limit: Optional[int] = Query(None, description="Max rows to process (e.g. 100 for fast demo)"),
+    dataset: Optional[str] = Query("default"),
     db: Session = Depends(get_db)
 ):
     """
     One-click ingestion of the existing sample dataset into PostgreSQL.
     """
-    _require_idle(db)
+    target_ds = dataset or "default"
+    _precompute_strategy(db, target_ds)
+    _require_idle(db, dataset_id=target_ds)
 
     default_csv = Path(__file__).resolve().parent.parent / "data" / "articles_clean_train_80.csv"
     if not default_csv.exists():
         raise HTTPException(status_code=404, detail="Default dataset file not found on server.")
 
     job_id = f"job_demo_{uuid.uuid4().hex[:6]}"
-    _launch(db, job_id, "articles_clean_train_80.csv", default_csv, limit=limit)
+    _launch(db, job_id, "articles_clean_train_80.csv", default_csv, limit=limit,
+            dataset_id=target_ds)
 
     return {
         "job_id": job_id,
         "filename": "articles_clean_train_80.csv",
+        "dataset": target_ds,
+        "reverse_strategy": "cached",
         "status": "processing",
         "message": f"Started ingestion of sample dataset into PostgreSQL (limit={limit or 'all'})."
     }
@@ -700,13 +734,13 @@ def get_job_status(job_id: str, dataset: Optional[str] = Query(None), db: Sessio
         set_search_path(db, schema)
         job = ArticleRepository.get_job(db, job_id)
         if job:
-            return job.to_dict()
+            return {**job.to_dict(), "inference_device": job_cancel.device(job.id)}
 
     # 2. Check public schema
     set_search_path(db, "public")
     job = ArticleRepository.get_job(db, job_id)
     if job:
-        return job.to_dict()
+        return {**job.to_dict(), "inference_device": job_cancel.device(job.id)}
 
     # 3. Check all other registered dataset schemas
     try:
@@ -717,7 +751,7 @@ def get_job_status(job_id: str, dataset: Optional[str] = Query(None), db: Sessio
             set_search_path(db, str(sch))
             job = ArticleRepository.get_job(db, job_id)
             if job:
-                return job.to_dict()
+                return {**job.to_dict(), "inference_device": job_cancel.device(job.id)}
     except Exception:
         pass
 
@@ -729,7 +763,13 @@ def cancel_job(job_id: str, dataset: Optional[str] = Query(None), db: Session = 
     """Cancel or reset a running/stuck ingestion job."""
     def try_cancel(sch: str):
         set_search_path(db, sch)
-        j = ArticleRepository.get_job(db, job_id)
+        j = db.query(IngestionJob).filter_by(id=job_id).with_for_update().first()
+        if j and j.reverse_strategy == "cached":
+            if j.status not in ("pending", "processing"):
+                raise HTTPException(status_code=409, detail="This job has already finished.")
+            j.error = job_cancel.REQUESTED
+            db.commit()
+            return j
         if j and j.status in ("pending", "processing"):
             # Tell the live daemon thread to stop at its next chunk/batch. A DB
             # flag alone never stopped the worker — it kept embedding for minutes.
@@ -744,18 +784,18 @@ def cancel_job(job_id: str, dataset: Optional[str] = Query(None), db: Session = 
     if dataset:
         cancelled = try_cancel(resolve_schema(db, dataset))
         if cancelled:
-            return {"status": "ok", "job_id": job_id, "message": "Job cancelled"}
+            return {"status": "ok", "job_id": job_id, "message": "Cancellation requested"}
 
     cancelled = try_cancel("public")
     if cancelled:
-        return {"status": "ok", "job_id": job_id, "message": "Job cancelled"}
+        return {"status": "ok", "job_id": job_id, "message": "Cancellation requested"}
 
     try:
         schemas = db.execute(text("SELECT schema_name FROM public.datasets WHERE schema_name != 'public'")).fetchall()
         for (sch,) in schemas:
             cancelled = try_cancel(str(sch))
             if cancelled:
-                return {"status": "ok", "job_id": job_id, "message": "Job cancelled"}
+                return {"status": "ok", "job_id": job_id, "message": "Cancellation requested"}
     except Exception:
         pass
 
@@ -781,8 +821,27 @@ def list_jobs(
     set_search_path(db, schema)
     jobs = ArticleRepository.list_recent_jobs(db, limit=limit, pipeline_type=pipeline_type)
     summary = ArticleRepository.get_ingestion_summary(db)
+    # Central telemetry is joined by both dataset and job, never by job ID alone.
+    identity = DatasetRepository.get_dataset_identity(db, dataset or "default")
+    timings = {}
+    reverse_estimates = {}
+    if jobs and identity:
+        rows = db.execute(text("""
+            SELECT job_id, stage_timings, metadata_json FROM public.execution_records
+            WHERE dataset_id = :dataset AND job_id = ANY(:jobs)
+            ORDER BY started_at ASC
+        """), {"dataset": identity["id"], "jobs": [j.id for j in jobs]}).mappings()
+        for row in rows:
+            try:
+                timings[row["job_id"]] = json.loads(row["stage_timings"] or "{}")
+                metadata = json.loads(row["metadata_json"] or "{}")
+                if isinstance(metadata, dict) and "reverse_estimate_seconds" in metadata:
+                    reverse_estimates[row["job_id"]] = metadata["reverse_estimate_seconds"]
+            except (TypeError, ValueError):
+                pass
     return {
-        "jobs": [j.to_dict() for j in jobs],
+        "jobs": [{**j.to_dict(), "stage_timings": timings.get(j.id, {}),
+                  "reverse_estimate_seconds": reverse_estimates.get(j.id)} for j in jobs],
         "summary": summary,
         "dataset": dataset or "default",
         "pipeline_type": pipeline_type,
@@ -802,8 +861,12 @@ def get_precomputed_recs(
     from PostgreSQL article_recommendations table with complete 7-item evaluation evidence.
     Supports diversify=True (MMR diversified) and diversify=False (Pure relevance rank).
     """
-    schema = resolve_schema(db, dataset)
-    set_search_path(db, schema)
+    identity = DatasetRepository.get_dataset_identity(db, dataset or "default")
+    if not identity:
+        raise HTTPException(status_code=404, detail="Dataset not found.")
+    if identity["pipeline_type"] != "cached":
+        raise HTTPException(status_code=422, detail="Select a cached dataset with saved recommendations.")
+    set_search_path(db, identity["schema_name"])
     source_art = db.query(Article).filter(Article.id == article_id).first()
     source_dict = source_art.to_dict() if source_art else None
     recs = ArticleRepository.get_precomputed_recommendations(db, article_id, limit=limit, diversify=diversify)
@@ -817,6 +880,8 @@ def get_precomputed_recs(
         "diversify": diversify,
         "count": len(recs),
         "recommendations": recs,
+        "current_pipeline_version": config.get_pipeline_version(),
+        "requires_recompute": any(r.get("pipeline_version") != config.get_pipeline_version() for r in recs),
         "scoring_metadata": {
             "weights": {
                 "rerank": config.WEIGHT_RERANK,
@@ -846,23 +911,27 @@ def get_precomputed_recs(
 
 
 @router.post("/clear")
-def clear_database(db: Session = Depends(get_db)):
+def clear_database(dataset: Optional[str] = Query("default"), db: Session = Depends(get_db)):
     """
     Clears all stored articles, precomputed recommendations, and ingestion jobs from PostgreSQL.
     Allows editor to reset and start completely fresh from scratch.
     """
     try:
+        identity = DatasetRepository.get_dataset_identity(db, dataset or "default")
+        if not identity:
+            raise HTTPException(status_code=404, detail="Dataset not found.")
+        set_search_path(db, identity["schema_name"])
         stats = ArticleRepository.clear_all_data(db)
-        try:
-            _reload_live_engine()  # the in-memory corpus is now empty
-        except Exception:
-            pass
+        from api.server import invalidate_dataset_runtime
+        invalidate_dataset_runtime(identity["id"])
 
         return {
             "status": "success",
             "message": "Database cleared successfully. All tables reset.",
             "deleted": stats
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to clear database: {str(e)}")
 
@@ -870,6 +939,8 @@ def clear_database(db: Session = Depends(get_db)):
 @router.post("/reload")
 def reload_engine():
     """Trigger reload of in-memory engine from PostgreSQL articles."""
+    if config.USE_NEURAL_MODELS:
+        require_models()
     try:
         _reload_live_engine()
         return {"status": "success", "message": "In-memory engine synchronized with PostgreSQL."}
@@ -896,7 +967,7 @@ class ManualArticlePayload(BaseModel):
     reverse_push: Optional[bool] = Field(True, description="Update matching older articles")
 
 
-@router.post("/articles/manual")
+@router.post("/articles/manual", dependencies=[Depends(require_models)])
 def add_manual_article(payload: ManualArticlePayload, db: Session = Depends(get_db)):
     """
     Ingests a single article published manually through the Editor Studio:
@@ -909,6 +980,7 @@ def add_manual_article(payload: ManualArticlePayload, db: Session = Depends(get_
     7. Emits an execution record for centralised performance monitoring.
     """
     target_ds = (payload.dataset or "default").strip()
+    reverse_strategy = _precompute_strategy(db, target_ds)
     _require_idle(db, dataset_id=target_ds)
     schema = resolve_schema(db, target_ds)
     set_search_path(db, schema)
@@ -996,18 +1068,24 @@ def add_manual_article(payload: ManualArticlePayload, db: Session = Depends(get_
                 max_views = max((rec.get("page_views") or 0 for rec in records), default=1)
                 max_date = max((rec.get("date") for rec in records if rec.get("date") is not None), default=None)
 
-                recs, cands = _precompute_for_article(
+                result = _precompute_for_article(
                     idx, records, bm25, reranker, emb, max_views, max_date,
-                    config.N_RETRIEVE, config.PRECOMPUTE_CANDIDATES
+                    config.N_RETRIEVE, config.PRECOMPUTE_CANDIDATES,
+                    include_candidate_cache=True,
                 )
+                recs, cands = result[:2]
+                ArticleRepository.replace_candidate_cache(db, art_id, result[2])
+                cands = result[3]
                 if recs:
                     ArticleRepository.save_recommendations(db, art_id, recs)
 
                 if payload.reverse_push and cands:
-                    refreshed_infos = _reverse_push_for_old(
+                    refreshed_infos = _reverse_push_cached(
                         db, [idx], {idx: cands}, records, emb, bm25, reranker,
                         max_views, max_date, {art_id}, id_to_pos
                     )
+                    refreshed_infos = refreshed_infos[0]
+                db.commit()
         except Exception as e:
             print(f"[Manual Article] Precomputation failed: {e}")
 
@@ -1089,7 +1167,7 @@ class ManualLiveArticlePayload(BaseModel):
     dataset: Optional[str] = Field("default", description="Target dataset")
 
 
-@router.post("/articles/manual-live")
+@router.post("/articles/manual-live", dependencies=[Depends(require_models)])
 def add_manual_live_article(payload: ManualLiveArticlePayload, db: Session = Depends(get_db)):
     """
     Pipeline B: Fast Single Article Live Ingestion.
@@ -1098,6 +1176,7 @@ def add_manual_live_article(payload: ManualLiveArticlePayload, db: Session = Dep
     Uses ``clean_dataframe_live`` so no reranker text is tokenised either.
     """
     target_ds = (payload.dataset or "default").strip()
+    _require_live_dataset(db, target_ds)
     _require_idle(db, dataset_id=target_ds)
     schema = resolve_schema(db, target_ds)
     set_search_path(db, schema)

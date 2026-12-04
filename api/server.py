@@ -9,33 +9,37 @@ import time
 import math
 import threading
 import traceback
+import json
 from contextlib import asynccontextmanager
+from datetime import date as date_type, datetime, time as datetime_time, timedelta, timezone
 from pathlib import Path
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import func
+from sqlalchemy import func, text
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import config
 from src.recommender import METHODS, Recommender
 from src.calibration import ConfidenceCalibrator
 from src.evidence import build_evidence_reason, evaluate_signal_agreement
 from src.scoring import boost_parts, mmr, rank_adjusted_dense_norm, self_normalized_bm25
+from src.story_signals import classify_story_match
 from api.editor_routes import router as editor_router
+from api.model_routes import router as model_router, model_status, require_models
 from api.monitoring_routes import router as monitoring_router, record_live_query
 from api.dataset_routes import router as dataset_router
 
 from db.connection import SessionLocal, ensure_schema, resolve_schema, set_search_path
-from db.repository import ArticleRepository
+from db.repository import ArticleRepository, LIVE_PUBLICATION_ZONE
 from db.dataset_repository import DatasetRepository
 from db.models import Article
 
@@ -49,6 +53,14 @@ class RecommendationCache:
         self.ttl = ttl_seconds
         self._data = OrderedDict()
         self._lock = threading.Lock()
+        self._pipeline_version = config.get_pipeline_version()
+
+    def ensure_version(self, version):
+        """Drop every old response when scoring taxonomy/configuration changes."""
+        with self._lock:
+            if version != self._pipeline_version:
+                self._data.clear()
+                self._pipeline_version = version
 
     def get(self, key: str) -> Optional[dict]:
         with self._lock:
@@ -94,17 +106,17 @@ async def lifespan(_app: FastAPI):
     except Exception as e:
         print(f"[Startup] Could not clean up old jobs: {e}")
 
-    # Start in-memory engine and tokenizer warm-up asynchronously in background threads
-    # so FastAPI starts listening on port 5000 in < 0.1s without blocking!
-    threading.Thread(target=reload_engine_from_postgres, daemon=True).start()
-    def _warm_tok():
-        try:
-            from src.data_loader import get_reranker_tokenizer
-            get_reranker_tokenizer()
-            print("[Startup] Reranker tokenizer pre-warmed for instant sub-second live queries.")
-        except Exception as e:
-            print(f"[Startup] Tokenizer warm-up skipped: {e}")
-    threading.Thread(target=_warm_tok, daemon=True).start()
+    # Live serving and saved recommendations need no neural model. Loading the
+    # default in-memory engine here competed for several GB of RAM and disk I/O
+    # with live indexes. get_recommender() still builds it lazily when requested.
+    try:
+        from db.connection import engine
+        from db.live_readiness import prepare_live_search_cache
+        _app.state.live_search_cache = prepare_live_search_cache(engine)
+        print(f"[Startup] Live search cache: {_app.state.live_search_cache}")
+    except Exception as e:
+        _app.state.live_search_cache = {"state": "warmup_failed", "error": str(e)}
+        print(f"[Startup] Live search cache warmup skipped: {e}")
     yield
 
 
@@ -134,6 +146,7 @@ app.add_middleware(
 
 # Include Database, Editor, Monitoring, and Dataset Routers
 app.include_router(editor_router)
+app.include_router(model_router)
 app.include_router(monitoring_router)
 app.include_router(dataset_router)
 
@@ -141,6 +154,21 @@ app.include_router(dataset_router)
 rec: Optional[Recommender] = None
 articles: pd.DataFrame = pd.DataFrame()
 _recommenders: Dict[str, Recommender] = {}
+_dataset_identities: Dict[str, dict] = {}
+
+
+def _get_dataset_identity(dataset_id: str) -> Optional[dict]:
+    key = (dataset_id or "default").strip()
+    with _reload_lock:
+        cached = _dataset_identities.get(key)
+    if cached:
+        return cached
+    with SessionLocal() as db:
+        identity = DatasetRepository.get_dataset_identity(db, key)
+    if identity:
+        with _reload_lock:
+            _dataset_identities[key] = identity
+    return identity
 
 
 def invalidate_dataset_runtime(dataset_id: str = "default") -> None:
@@ -149,6 +177,7 @@ def invalidate_dataset_runtime(dataset_id: str = "default") -> None:
     ds_key = (dataset_id or "default").strip()
     _rec_cache.clear()
     with _reload_lock:
+        _dataset_identities.clear()
         _recommenders.pop(ds_key, None)
         if ds_key in ("default", "public"):
             rec, articles = None, pd.DataFrame()
@@ -157,10 +186,11 @@ def invalidate_dataset_runtime(dataset_id: str = "default") -> None:
 def get_recommender(dataset_id: Optional[str] = "default") -> Optional[Recommender]:
     """Retrieves or lazily loads the Recommender instance for a specific dataset."""
     ds_key = (dataset_id or "default").strip()
-    with SessionLocal() as db:
-        ds_info = DatasetRepository.get_dataset(db, ds_key)
+    ds_info = _get_dataset_identity(ds_key)
     if ds_info and ds_info.get("pipeline_type") == "live":
         return None  # live schemas must remain DB-backed
+    if config.USE_NEURAL_MODELS:
+        require_models()
     if ds_key in _recommenders:
         return _recommenders[ds_key]
     if ds_key in ("default", "public") and rec is not None:
@@ -179,9 +209,11 @@ def reload_engine_from_postgres(dataset_id: str = "default"):
     global rec, articles, _recommenders
     ds_key = (dataset_id or "default").strip()
     invalidate_dataset_runtime(ds_key)
+    if config.USE_NEURAL_MODELS and model_status()["state"] != "ready":
+        return
     try:
         with SessionLocal() as db:
-            ds_info = DatasetRepository.get_dataset(db, ds_key)
+            ds_info = _get_dataset_identity(ds_key)
             if ds_info and ds_info.get("pipeline_type") == "live":
                 print(f"[READY] Live dataset '{ds_key}' uses PostgreSQL HNSW/GIN; no in-memory engine built.")
                 return
@@ -229,9 +261,16 @@ class RecommendRequest(BaseModel):
     use_boosts: bool = True
     diversify: bool = True
     calibrate: bool = True
+    year: Optional[int] = Field(None, ge=1900, le=2200)
+    fresh_live_run: bool = False
     section: Optional[str] = None
+    subsection: Optional[str] = None
+    date_from: Optional[date_type] = None
+    date_to: Optional[date_type] = None
+    result_sort: Literal["relevance", "newest", "oldest"] = "relevance"
     model_version: Optional[str] = "384d"
     candidate_strategy: Optional[str] = "quota"
+    as_of: Optional[datetime] = None
 
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -248,6 +287,42 @@ def _clean_float(val, default: float = 0.0) -> float:
         return round(float(val), 4)
     except (TypeError, ValueError):
         return default
+
+
+def _date_range(date_from, date_to, zone):
+    """Convert inclusive calendar filters into a half-open timestamp range."""
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(status_code=400, detail="date_from must be on or before date_to.")
+    start = datetime.combine(date_from, datetime_time.min, tzinfo=zone) if date_from else None
+    end = datetime.combine(date_to + timedelta(days=1), datetime_time.min, tzinfo=zone) if date_to else None
+    return start, end
+
+
+def _sort_search_payload(payload: dict, result_sort: str) -> dict:
+    """Optionally reorder only the bounded relevant result set; retain relevance ranks."""
+    payload["result_sort"] = result_sort
+    payload["result_sort_scope"] = "bounded_relevant_candidates"
+    if result_sort == "relevance":
+        return payload
+
+    def date_key(item):
+        raw = (item.get("article") or {}).get("date")
+        if not raw:
+            return float("-inf") if result_sort == "newest" else float("inf")
+        try:
+            return pd.to_datetime(raw, utc=True).timestamp()
+        except Exception:
+            return float("-inf") if result_sort == "newest" else float("inf")
+
+    payload["recommendations"] = sorted(
+        payload.get("recommendations") or [],
+        key=lambda item: (date_key(item), str((item.get("article") or {}).get("id", ""))),
+        reverse=result_sort == "newest",
+    )
+    payload.setdefault("notes", []).append(
+        f"Displayed {result_sort} within the bounded relevance candidate set; rank fields retain relevance order."
+    )
+    return payload
 
 
 def _article_dict(a: dict) -> dict:
@@ -275,7 +350,7 @@ def _article_dict(a: dict) -> dict:
 _fallback_stats = {"requests": 0, "triggered": 0, "items": 0}
 
 
-def _fallback_block(source_art, shown_ids) -> Optional[dict]:
+def _fallback_block(source_art, shown_ids, dataset="default") -> Optional[dict]:
     """
     Popular stories in the source's own section, around the source's own date.
 
@@ -289,6 +364,7 @@ def _fallback_block(source_art, shown_ids) -> Optional[dict]:
     window = config.fallback_window_days(section)
     try:
         with SessionLocal() as db:
+            set_search_path(db, resolve_schema(db, dataset))
             rows = ArticleRepository.get_trending_in_section(
                 db,
                 section,
@@ -326,7 +402,7 @@ def _attach_fallback(payload: dict, source_art, shown_ids) -> dict:
     _fallback_stats["requests"] += 1
     if len(payload.get("recommendations") or []) >= config.FALLBACK_MIN_RELATED:
         return payload
-    block = _fallback_block(source_art, shown_ids)
+    block = _fallback_block(source_art, shown_ids, payload.get("dataset") or "default")
     if not block:
         return payload
     payload["fallback"] = block
@@ -337,17 +413,9 @@ def _attach_fallback(payload: dict, source_art, shown_ids) -> dict:
     return payload
 
 
-def _result_json(result, method: str) -> dict:
-    is_gpu = False
-    if rec and getattr(rec, "reranker", None):
-        is_gpu = bool(getattr(rec.reranker, "last_used_remote", False))
-    else:
-        from src.model_registry import get_cross_encoder
-        cross_enc = get_cross_encoder()
-        is_remote_client = getattr(cross_enc, "__class__", None).__name__ == "RemoteCrossEncoderClient"
-        is_gpu = is_remote_client and getattr(cross_enc, "last_used_remote", False)
-
-    engine_desc = rec.engine_summary if rec else "PostgreSQL Engine"
+def _result_json(result, method: str, active_rec=None) -> dict:
+    is_gpu = bool(getattr(getattr(active_rec, "reranker", None), "last_used_remote", False))
+    engine_desc = active_rec.engine_summary if active_rec else "PostgreSQL Engine"
     
     return {
         "method":         method,
@@ -402,6 +470,7 @@ def status(pipeline: str = Query("384d"), dataset: str = Query("default")):
         "dataset_info": ds_info,
         "total_articles": total,
         "database_empty": total == 0,
+        "live_search_cache": getattr(app.state, "live_search_cache", {"state": "not_checked"}),
         "methods":        METHODS,
         "sections":       secs,
         "notes":          active_rec.notes if (active_rec and total > 0) else ["Database is active; industrial hybrid search ready."],
@@ -429,20 +498,35 @@ def get_articles(
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100),
     section: str = Query(""),
+    subsection: str = Query(""),
     sort: str = Query("date"),
     pipeline: str = Query("384d"),
     search: str = Query(""),
+    title: str = Query(""),
+    year: Optional[int] = Query(None, ge=1900, le=2200),
+    date_from: Optional[date_type] = Query(None),
+    date_to: Optional[date_type] = Query(None),
     dataset: str = Query("default"),
 ):
     """Return a paginated list of articles from PostgreSQL."""
     m_ver = pipeline.lower()
     search_term = search.strip() if search else None
+    identity = _get_dataset_identity(dataset)
+    if not identity:
+        raise HTTPException(status_code=404, detail="Dataset not found.")
     try:
         with SessionLocal() as db:
-            schema = resolve_schema(db, dataset)
+            schema = identity["schema_name"]
             set_search_path(db, schema)
+            live_archive = identity["pipeline_type"] == "live"
+            year_zone = LIVE_PUBLICATION_ZONE if live_archive else timezone.utc
+            range_start, range_end = _date_range(date_from, date_to, year_zone)
+            if live_archive:
+                db.execute(text("SET LOCAL TIME ZONE 'Asia/Kolkata'"))
             total = ArticleRepository.count_articles(
-                db, model_version=m_ver, section=section or None, search=search_term
+                db, model_version=m_ver, section=section or None, subsection=subsection or None,
+                search=search_term, year=year, title=title.strip(),
+                date_from=range_start, date_to=range_end, year_zone=year_zone,
             )
             if total == 0:
                 return {
@@ -455,13 +539,19 @@ def get_articles(
                     "dataset": dataset,
                 }
             start = (page - 1) * per_page
-            if sort == "confidence":
+            if sort == "confidence" and identity["pipeline_type"] == "cached":
                 arts = ArticleRepository.list_articles_ranked_by_confidence(
-                    db, limit=per_page, offset=start, section=section or None, model_version=m_ver
+                    db, limit=per_page, offset=start, section=section or None, model_version=m_ver,
+                    subsection=subsection or None, search=search_term, year=year, title=title.strip(),
+                    date_from=range_start, date_to=range_end, year_zone=year_zone,
                 )
             else:
                 arts = ArticleRepository.list_articles(
-                    db, limit=per_page, offset=start, section=section or None, search=search_term, model_version=m_ver
+                    db, limit=per_page, offset=start, section=section or None,
+                    subsection=subsection or None, search=search_term, model_version=m_ver, year=year,
+                    title=title.strip(), random_order=(sort == "random"),
+                    sort="oldest" if sort == "oldest" else "newest",
+                    date_from=range_start, date_to=range_end, year_zone=year_zone,
                 )
             return {
                 "total": total,
@@ -472,9 +562,27 @@ def get_articles(
                 "pipeline": m_ver,
                 "dataset": dataset,
             }
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"Error listing articles: {e}")
         return {"total": 0, "page": page, "per_page": per_page, "articles": [], "error": str(e), "pipeline": m_ver, "dataset": dataset}
+
+
+@app.get("/api/articles/years")
+def article_years(pipeline: str = Query("384d"), dataset: str = Query("default")):
+    """Archive years for a dataset. Kept separate so the reader can filter before loading stories."""
+    identity = _get_dataset_identity(dataset)
+    if not identity:
+        raise HTTPException(status_code=404, detail="Dataset not found.")
+    try:
+        with SessionLocal() as db:
+            schema = identity["schema_name"]
+            set_search_path(db, schema)
+            zone = LIVE_PUBLICATION_ZONE.key if identity["pipeline_type"] == "live" else "UTC"
+            return {"years": ArticleRepository.article_years(db, zone), "pipeline": pipeline.lower(), "dataset": dataset}
+    except Exception as e:
+        return {"years": [], "pipeline": pipeline.lower(), "dataset": dataset, "error": str(e)}
 
 
 @app.get("/api/articles/trending")
@@ -508,41 +616,271 @@ def get_article(article_id: str, pipeline: str = Query("384d"), dataset: str = Q
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _compute_live_article_recommendations(db, body: RecommendRequest, source_art, started) -> dict:
+    """No-model article-to-article live ranking: retrieval -> eligibility -> freshness -> MMR."""
+    stages = {}
+    last = started
+
+    def mark_stage(name):
+        nonlocal last
+        now = time.perf_counter()
+        stages[name] = round((now - last) * 1000, 3)
+        last = now
+
+    mark_stage("source_lookup")
+    source = source_art.to_dict(include_embedding=True)
+    source.update({
+        "date": source_art.date, "story_identifiers": source_art.story_identifiers or [],
+        "story_terms_list": source_art.story_terms or [],
+        "story_election_years": source_art.story_election_years or [],
+    })
+    mark_stage("source_preparation")
+    retrieval_start = time.perf_counter()
+    requested_strategy = (body.candidate_strategy or "quota").lower()
+    dense_only = requested_strategy == "dense_only"
+    lexical_only = requested_strategy == "lexical_only"
+    candidates = ArticleRepository.retrieve_live_story_candidates(
+        db, embedding=None if lexical_only else source_art.embedding,
+        story_terms=[] if dense_only else (source_art.story_terms or []),
+        story_identifiers=[] if dense_only else (source_art.story_identifiers or []),
+        source_id=None if dense_only else str(source_art.id),
+        section=body.section, branch_limit=getattr(config, "LIVE_BRANCH_LIMIT", 50),
+        final_limit=getattr(config, "LIVE_CANDIDATE_LIMIT", 80), mark_stage=mark_stage,
+        focus_lexical=True, year=body.year,
+    )
+    vector_strategies = sorted({
+        str(c.get("vector_strategy")) for c in candidates
+        if c.get("vector_strategy") and c.get("vector_strategy") != "none"
+    })
+    mark_stage("candidate_merge_and_load")
+    retrieval_ms = (time.perf_counter() - retrieval_start) * 1000
+    as_of = body.as_of or datetime.now(timezone.utc)
+    if as_of.tzinfo is None:
+        as_of = as_of.replace(tzinfo=timezone.utc)
+
+    eligible = []
+    broader = []
+    source_terms = set(source["story_terms_list"])
+    for cand in candidates:
+        if str(cand["id"]) == str(source_art.id):
+            continue
+        cand_date = cand.get("date")
+        if cand_date and cand_date.tzinfo is None:
+            cand_date = cand_date.replace(tzinfo=timezone.utc)
+        if cand_date and cand_date > as_of:
+            continue
+        match = classify_story_match(
+            source, cand, float(cand.get("dense_score") or 0.0),
+            float(cand.get("lexical_score") or 0.0), bool(cand.get("linked")),
+        )
+        if not match["eligible"]:
+            # Keep exact case/election matching strict. For ordinary reporting,
+            # independent semantic and subject evidence can support further reading.
+            overlap = source_terms.intersection(cand.get("story_terms_list") or [])
+            dense = float(cand.get("dense_score") or 0)
+            if (not source["story_identifiers"] and not source["story_election_years"]
+                    and dense >= 0.72 and overlap):
+                cand["qualification"] = {
+                    "class": "broader_topic", "strength": dense,
+                    "reason": "Similar coverage sharing story terms: " + ", ".join(sorted(overlap)[:5]),
+                }
+                broader.append(cand)
+            continue
+        cand["qualification"] = match
+        eligible.append(cand)
+
+    shortage = max(0, body.top_k - len(eligible))
+    if shortage:
+        broader.sort(key=lambda c: (-c["dense_score"], -c["rrf_score"], c["id"]))
+        eligible.extend(broader[:shortage])
+    mark_stage("eligibility")
+    max_views = max([source_art.page_views or 0] + [c.get("page_views") or 0 for c in eligible])
+    max_date = max((c["date"] for c in eligible if c.get("date")), default=as_of)
+    for cand in eligible:
+        match = cand["qualification"]
+        direct = match["class"] == "direct_development"
+        dense = max(0.0, float(cand.get("dense_score") or 0.0))
+        lexical = max(0.0, float(cand.get("lexical_score") or 0.0))
+        base = (0.70 if direct else 0.40) + 0.16 * match["strength"] + 0.07 * dense + 0.04 * min(lexical, 1.0)
+        if match["class"] == "related_feature":
+            base = 0.30 + 0.65 * dense + 0.05 * min(lexical, 1.0)
+        if match["class"] == "broader_topic":
+            base = 0.20 + 0.25 * dense
+        cand["relevance"] = min(0.99, base)
+        cand["final_score"] = base
+        cand["freshness"] = 1.0
+        cand["domain_boosts"] = {}
+    mark_stage("scoring_and_freshness")
+    if body.use_boosts and eligible:
+        for cand in eligible:
+            # Measure archive freshness against the newest eligible result.
+            # A multi-year scale separates older coverage without overwhelming relevance.
+            freshness = 1.0
+            if cand.get("date"):
+                age_days = (max_date - cand["date"]).total_seconds() / 86400
+                freshness += (config.RECENCY_MAX_BOOST_MULT - 1) * 0.5 ** (age_days / config.LIVE_ARCHIVE_HALF_LIFE_DAYS)
+            parts = boost_parts(source, cand, max_views, max_date, recency_multiplier=freshness)
+            cand["domain_boosts"] = parts
+            cand["freshness"] = parts["recency"]
+            cand["final_score"] = cand["final_score"] * parts["domain_multiplier"] + parts["agreement_adjustment"]
+        mark_stage("metadata_boosts")
+
+    def presentation_order(i):
+        cand = eligible[i]
+        return cand["qualification"]["class"] == "broader_topic", -cand["final_score"], cand["id"]
+
+    raw_order = sorted(range(len(eligible)), key=presentation_order)
+    raw_rank = {i: rank + 1 for rank, i in enumerate(raw_order)}
+    mark_stage("ranking")
+    if body.diversify and len(eligible) > 1:
+        vector_rows = []
+        for cand in eligible:
+            value = cand.get("embedding")
+            arr = np.asarray(value if value is not None else [], dtype=np.float32).reshape(-1)
+            vector_rows.append(arr if arr.size == config.EMBEDDING_DIM else np.zeros(config.EMBEDDING_DIM, dtype=np.float32))
+        vectors = np.vstack(vector_rows)
+        sim = vectors @ vectors.T
+        order = mmr([c["final_score"] for c in eligible], sim, body.top_k,
+                    config.MMR_LAMBDA, config.MMR_THETA)
+        # Diversity chooses the set; present that set in relevance-score order.
+        order = sorted(order, key=presentation_order)
+        mark_stage("mmr")
+    else:
+        order = raw_order[:body.top_k]
+
+    confidences = {}
+    if body.calibrate and len(order):
+        calibrator = ConfidenceCalibrator()
+        for idx in order:
+            cand = eligible[idx]
+            confidences[idx] = calibrator.calibrate(
+                cand["relevance"], agreement_count=min(2, len(cand["branches"])), max_signals=2)
+        mark_stage("calibration")
+
+    recs = []
+    taxonomy_version = config.taxonomy_fingerprint()
+    for rank, idx in enumerate(order, start=1):
+        cand = eligible[int(idx)]
+        conf = confidences.get(idx, {})
+        displayed = conf["calibrated_prob"] if body.calibrate else round(cand["final_score"], 4)
+        evidence = {
+            "summary": cand["qualification"]["reason"],
+            "qualification": cand["qualification"]["class"],
+            "taxonomy": config.classify_section(cand.get("section"), cand.get("subsection")),
+            "taxonomy_version": taxonomy_version,
+            "domain_boosts": cand["domain_boosts"],
+            "popularity_reference": {"scope": "bounded_candidate_pool_and_source", "max_views": max_views},
+            "retrieval_branches": cand["branches"],
+            "freshness_reference_date": max_date.isoformat() if body.use_boosts else None,
+            "score_breakdown": {
+                "dense_absolute": round(float(cand.get("dense_score") or 0.0), 4),
+                "lexical_absolute": round(float(cand.get("lexical_score") or 0.0), 4),
+                "identifier_overlap": round(float(cand.get("identifier_score") or 0.0), 4),
+                "story_relevance": round(cand["relevance"], 4),
+                "freshness": round(cand["freshness"], 4),
+                "recency_multiplier": round(cand["freshness"], 4),
+                "final": round(cand["final_score"], 4),
+            },
+            "confidence": conf if body.calibrate else {"band": "RAW", "probability": displayed},
+        }
+        article = {k: cand.get(k) for k in ("id", "title", "description", "section", "subsection", "date", "url", "image")}
+        recs.append({
+            "article": article, "score": displayed, "boosted_score": round(cand["final_score"], 4),
+            "rerank_score": 0.0, "rank": rank, "rank_raw": raw_rank[int(idx)],
+            "confidence_band": conf["band"] if body.calibrate else "RAW",
+            "margin": conf.get("margin", 0.0), "agreement_count": min(2, len(cand["branches"])),
+            "reason": json.dumps(evidence), "evidence": evidence,
+        })
+
+    fallback = None
+    section = body.section or source_art.section
+    if section and len(recs) < body.top_k:
+        items = ArticleRepository.live_section_reading(
+            db, section, exclude_ids=[source_art.id, *(r["article"]["id"] for r in recs)],
+            limit=min(body.top_k - len(recs), config.LIVE_CANDIDATE_LIMIT), year=body.year, as_of=as_of,
+            embedding=source_art.embedding,
+        )
+        if items:
+            fallback = {
+                "type": "fallback", "heading": f"More from {section}",
+                "note": ("Popular section stories ordered by similarity to this article."
+                         if source_art.embedding is not None else "Popular articles in this section."), "count": len(items),
+                "items": [{"id": a.id, "title": a.title, "section": a.section, "url": a.url,
+                           "date": a.date.astimezone(LIVE_PUBLICATION_ZONE).strftime("%d %b %Y"),
+                           "pageViews": a.page_views or 0} for a in items],
+            }
+        mark_stage("section_reading")
+    source_display = source_art.to_dict()
+    direct_count = sum(r["evidence"]["qualification"] in {"direct_development", "related_feature"} for r in recs)
+    mark_stage("evidence_and_response")
+    total_ms = (last - started) * 1000
+    return {
+        "method": "live_story_hybrid", "effective_method": "live_story_hybrid",
+        "candidate_strategy": (requested_strategy if requested_strategy in {"dense_only", "lexical_only"}
+                               else "independent_story_branches"),
+        "engine": "PostgreSQL Industrial Engine (adaptive KNN/HNSW + indexed story retrieval)",
+        "device": "Database/CPU", "is_gpu": False, "source": "live", "dataset": body.dataset or "default",
+        "source_article": source_display, "low_confidence": direct_count == 0,
+        "best_relevance": recs[0]["boosted_score"] if recs else 0.0,
+        "timings": {"total_ms": round(total_ms, 2), "retrieval_ms": round(retrieval_ms, 2),
+                    "query_embed_ms": 0.0, "dense_scan_ms": None, "rerank_ms": 0.0,
+                    "candidate_count": len(candidates), "eligible_count": len(eligible),
+                    "source": "postgresql_live_story", "stages_ms": stages},
+        "notes": ["Zero-model live article path; eligibility is applied before freshness."],
+        "retrieval_diagnostics": {
+            "candidate_ids": [c["id"] for c in candidates],
+            "eligible_ids": [c["id"] for c in eligible],
+            "vector_strategy": vector_strategies[0] if len(vector_strategies) == 1 else vector_strategies,
+            "database_cache": getattr(app.state, "live_search_cache", {"state": "not_checked"}),
+        },
+        "recommendations": recs,
+        **({"fallback": fallback} if fallback else {}),
+    }
+
+
 def _compute_db_backed_recommendations(body: RecommendRequest) -> dict:
     """
-    Industrial Scale Live Recommendation Engine directly inside PostgreSQL.
+    Bounded live recommendation engine directly inside PostgreSQL.
     Bypasses in-memory DataFrame/BM25 load entirely:
-    1. Uses HNSW index for sub-25ms vector search
-    2. Uses GIN index for sub-15ms lexical search
+    1. Uses HNSW for vector search
+    2. Uses GIN for lexical search
     3. Merges top candidates in PostgreSQL
-    4. Reranks ONLY top 20 candidates on Cloud GPU / local cross-encoder
-    Memory consumption: < 35MB RAM, scalability: 600,000+ articles.
+    4. Reranks only the bounded candidate set when requested
     """
     t_start = time.perf_counter()
     with SessionLocal() as db:
         schema = resolve_schema(db, body.dataset)
         set_search_path(db, schema)
+        identity = _get_dataset_identity(body.dataset)
+        range_start, range_end = _date_range(
+            body.date_from,
+            body.date_to,
+            LIVE_PUBLICATION_ZONE if identity and identity.get("pipeline_type") == "live" else timezone.utc,
+        )
 
         source_art = None
         source_dict = None
         embedding = None
         query_text = body.query
+        retrieval_query_text = query_text
 
         if body.article_id:
             source_art = ArticleRepository.get_article(db, str(body.article_id))
             if source_art:
-                source_dict = source_art.to_dict()
-                embedding = source_art.embedding
-                if not query_text:
-                    query_text = f"{source_art.title}. {source_art.description or ''}"
+                return _compute_live_article_recommendations(db, body, source_art, t_start)
+            raise HTTPException(status_code=404, detail="Article not found in the selected live dataset.")
         elif body.query:
-            try:
-                from src.model_registry import get_embedder
-                embedder = get_embedder()
-                embedding = embedder.encode([body.query])[0]
-            except Exception as e:
-                print(f"[IndustrialLive] Embedding query fallback: {e}")
-                embedding = None
+            if body.method != "bm25":
+                require_models()
+                try:
+                    from src.model_registry import get_embedder
+                    embedder = get_embedder()
+                    embedding = embedder.encode([body.query])[0]
+                except Exception as e:
+                    print(f"[IndustrialLive] Embedding query fallback: {e}")
+                    embedding = None
+            if body.method == "semantic":
+                retrieval_query_text = None
 
         if not source_dict and not query_text:
             raise HTTPException(status_code=400, detail="Invalid request parameters.")
@@ -551,15 +889,30 @@ def _compute_db_backed_recommendations(body: RecommendRequest) -> dict:
         candidates = ArticleRepository.retrieve_hybrid_candidates(
             db,
             embedding=embedding,
-            query_text=query_text,
+            query_text=retrieval_query_text,
             limit=min(body.top_k * 3, config.N_CANDIDATES),
             section=body.section,
+            subsection=body.subsection,
+            date_from=range_start,
+            date_to=range_end,
             exclude_id=str(body.article_id) if body.article_id else None,
         )
         t_retrieval_ms = (time.perf_counter() - t_retrieval_start) * 1000
+        vector_strategies = sorted({
+            str(c.get("vector_strategy")) for c in candidates
+            if c.get("vector_strategy") and c.get("vector_strategy") != "none"
+        })
+        vector_strategy = (
+            vector_strategies[0] if len(vector_strategies) == 1
+            else (vector_strategies if vector_strategies else "not_used")
+        )
+        vector_pool_probe = next(
+            (c.get("vector_pool_probe") for c in candidates if c.get("vector_pool_probe") is not None),
+            None,
+        )
 
         if not candidates:
-            return {
+            empty_payload = {
                 "method": body.method,
                 "engine": "PostgreSQL Industrial Engine (HNSW + GIN FTS)",
                 "source": "live",
@@ -571,6 +924,7 @@ def _compute_db_backed_recommendations(body: RecommendRequest) -> dict:
                 "recommendations": [],
                 "notes": ["No matching candidates found in PostgreSQL."],
             }
+            return _sort_search_payload(empty_payload, body.result_sort) if body.query else empty_payload
 
         t_rerank_ms = 0.0
         rerank_scores = []
@@ -617,7 +971,12 @@ def _compute_db_backed_recommendations(body: RecommendRequest) -> dict:
             ce_rank = {int(i): r + 1 for r, i in enumerate(np.argsort(-rerank_arr))}
         else:
             rerank_arr = None
-            relevance = config.LIVE_WEIGHT_DENSE * dense_norm + config.LIVE_WEIGHT_BM25 * bm25_norm
+            if body.method == "bm25":
+                relevance = bm25_norm
+            elif body.method == "semantic":
+                relevance = dense_norm
+            else:
+                relevance = config.LIVE_WEIGHT_DENSE * dense_norm + config.LIVE_WEIGHT_BM25 * bm25_norm
             ce_rank = {}
         parts, final_scores = {}, np.asarray(relevance, dtype=float).copy()
         if body.use_boosts:
@@ -663,7 +1022,7 @@ def _compute_db_backed_recommendations(body: RecommendRequest) -> dict:
         total_ms = round((time.perf_counter() - t_start) * 1000, 2)
         payload = {
             "method": body.method,
-            "engine": "PostgreSQL Industrial Engine (HNSW + GIN FTS)",
+            "engine": "PostgreSQL Industrial Engine (adaptive KNN/HNSW + GIN FTS)",
             "device": "Remote Cloud GPU" if is_gpu else "Local CPU",
             "is_gpu": is_gpu,
             "source": "live",
@@ -678,12 +1037,27 @@ def _compute_db_backed_recommendations(body: RecommendRequest) -> dict:
                 "throughput_rps": round(1000.0 / max(total_ms, 0.1), 1),
                 "source": "postgresql_industrial_live",
             },
-            "notes": [f"⚡ Industrial Live Path ({total_ms}ms, 0MB Python RAM)"],
+            "notes": [f"⚡ Industrial Live Path ({total_ms}ms)"],
             "recommendations": recs,
+            "retrieval_limits": {
+                "candidate_limit": min(body.top_k * 3, config.N_CANDIDATES),
+                "vector_strategy": vector_strategy,
+                "approximate_vector_search": vector_strategy == "hnsw",
+                "exact_knn_max_filtered_rows": config.LIVE_EXACT_KNN_MAX_ROWS,
+                "filtered_pool_probe": vector_pool_probe,
+                "filtered_pool_probe_capped": bool(
+                    vector_pool_probe == config.LIVE_EXACT_KNN_MAX_ROWS + 1
+                ),
+                "filtered_hnsw_note": (
+                    "Large filtered pools use bounded relaxed HNSW followed by an exact re-sort; recall remains approximate."
+                    if vector_strategy == "hnsw" and any((body.section, body.subsection, body.date_from, body.date_to))
+                    else None
+                ),
+            },
         }
         if source_art:
             payload = _attach_fallback(payload, source_art, [r["article"]["id"] for r in recs])
-        return payload
+        return _sort_search_payload(payload, body.result_sort) if body.query else payload
 
 
 @app.post("/api/recommend")
@@ -694,17 +1068,35 @@ def recommend(body: RecommendRequest):
             detail="Please provide either 'query' (for search) or 'article_id' (for similar articles).",
         )
 
-    with SessionLocal() as db:
-        ds_info = DatasetRepository.get_dataset(db, body.dataset or "default")
+    ds_info = _get_dataset_identity(body.dataset or "default")
     if not ds_info:
         raise HTTPException(status_code=404, detail="Dataset not found.")
 
     # 1. Check Sub-1ms In-Memory TTL Cache
-    cache_key = f"{body.dataset}:{body.article_id}:{body.query}:{body.section}:{body.method}:{body.top_k}:{body.diversify}:{body.use_boosts}"
-    cached_payload = _rec_cache.get(cache_key)
+    live_article = ds_info.get("pipeline_type") == "live" and body.article_id and not body.query
+    if body.fresh_live_run and not live_article:
+        raise HTTPException(status_code=400, detail="A fresh live run requires an article in a live dataset.")
+    effective_method = "live_story_hybrid" if live_article else body.method
+    pipeline_version = config.get_pipeline_version()
+    _rec_cache.ensure_version(pipeline_version)
+    _date_range(body.date_from, body.date_to, LIVE_PUBLICATION_ZONE if ds_info.get("pipeline_type") == "live" else timezone.utc)
+    cache_key = repr((pipeline_version, body.dataset, body.article_id, body.query, body.section, body.subsection,
+                      body.date_from, body.date_to, body.result_sort, effective_method,
+                      body.top_k, body.diversify, body.use_boosts, body.calibrate,
+                      body.candidate_strategy, body.model_version, body.year,
+                      body.as_of.isoformat() if body.as_of else None))
+    cache_started = time.perf_counter()
+    cached_payload = None if body.fresh_live_run else _rec_cache.get(cache_key)
     if cached_payload:
         cached_copy = dict(cached_payload)
         cached_copy["notes"] = list(cached_copy.get("notes", [])) + ["⚡ Instant Cache Hit (< 1ms)"]
+        cached_copy["timings"] = {
+            "total_ms": round((time.perf_counter() - cache_started) * 1000, 3),
+            "cache_hit": True, "source": "memory_cache", "query_embed_ms": 0.0,
+            "dense_scan_ms": 0.0, "dense_ms": 0.0, "retrieval_ms": 0.0,
+            "rerank_ms": 0.0, "blend_ms": 0.0, "boosts_ms": 0.0,
+            "mmr_ms": 0.0, "calibration_ms": 0.0,
+        }
         return cached_copy
 
     # Live datasets always use bounded PostgreSQL HNSW/GIN retrieval.
@@ -724,77 +1116,73 @@ def recommend(body: RecommendRequest):
     )
     if use_precomputed:
         t_pre_start = time.perf_counter()
-        try:
-            m_ver = (body.model_version or "384d").lower()
-            with SessionLocal() as db:
-                ds_info = DatasetRepository.get_dataset(db, body.dataset or "default")
-                if ds_info and ds_info.get("pipeline_type") == "live":
-                    # Live datasets omit the article_recommendations table; compute live instead
-                    precomputed = []
-                else:
-                    schema = resolve_schema(db, body.dataset)
-                    set_search_path(db, schema)
-                    source_art = ArticleRepository.get_article(db, str(body.article_id))
-                    source_dict = source_art.to_dict() if source_art else None
-                    precomputed = ArticleRepository.get_precomputed_recommendations(
-                        db, str(body.article_id), limit=body.top_k, diversify=body.diversify, model_version=m_ver
-                    )
-            if precomputed and len(precomputed) >= body.top_k:
-                pre_ms = round((time.perf_counter() - t_pre_start) * 1000, 2)
-                from src.evidence import enrich_recommendation_evidence
-                enrich_recommendation_evidence(source_dict, precomputed)
-                mode_str = "MMR Diversified" if body.diversify else "Pure Relevance (No MMR)"
-                payload = {
-                    "method": "postgresql_precomputed_rerank",
-                    "engine": "PostgreSQL pgvector (384D BGE-Small)",
-                    "source": "postgresql",
-                    "dataset": body.dataset or "default",
-                    "model_version": "384d",
-                    "source_article": source_dict,
-                    "diversify": body.diversify,
-                    "low_confidence": False,
-                    "best_relevance": precomputed[0].get("score", 0.0),
-                    "timings": {
-                        "total_ms": pre_ms,
-                        "db_lookup_ms": pre_ms,
-                        "throughput_rps": round(1000.0 / max(pre_ms, 0.1), 1),
-                        "source": "postgresql_precomputed",
-                    },
-                    "notes": [f"⚡ Served directly from PostgreSQL ({pre_ms}ms, {mode_str})"],
-                    "recommendations": [{
-                        "article": {
-                            **_article_dict(r),
-                            "rank": r.get("rank", 1),
-                            "rank_raw": r.get("rank_raw", 1),
-                            "score": r.get("score", 0.0),
-                            "rerank_score": r.get("rerank_score", 0.0),
-                        },
-                        "score": r.get("score", 0.0),
-                        "boosted_score": r.get("boosted_score"),
-                        "rank": r.get("rank", 1),
-                        "rank_raw": r.get("rank_raw", 1),
-                        "rerank_score": r.get("rerank_score", 0.0),
-                        "reason": r.get("reason") or f"Rank #{r.get('rank', 1)} precomputed",
-                        "evidence": r.get("evidence"),
-                    } for r in precomputed],
+        with SessionLocal() as db:
+            set_search_path(db, ds_info["schema_name"])
+            source_art = ArticleRepository.get_article(db, str(body.article_id))
+            if source_art is None:
+                raise HTTPException(status_code=404, detail="Article not found in the selected dataset.")
+            source_dict = source_art.to_dict()
+            # Published rows remain readable after model or scoring settings change.
+            precomputed = ArticleRepository.get_precomputed_recommendations(
+                db, str(body.article_id), limit=body.top_k, diversify=body.diversify,
+                model_version=(body.model_version or "384d").lower(),
+            )
+        pre_ms = round((time.perf_counter() - t_pre_start) * 1000, 2)
+        from src.evidence import enrich_recommendation_evidence
+        enrich_recommendation_evidence(source_dict, precomputed)
+        mode_str = "MMR Diversified" if body.diversify else "Pure Relevance (No MMR)"
+        payload = {
+            "method": "postgresql_precomputed_rerank",
+            "engine": "PostgreSQL pgvector (384D BGE-Small)",
+            "source": "postgresql",
+            "dataset": body.dataset or "default",
+            "model_version": "384d",
+            "source_article": source_dict,
+            "diversify": body.diversify,
+            "low_confidence": not precomputed,
+            "current_pipeline_version": pipeline_version,
+            "requires_recompute": any(r.get("pipeline_version") != pipeline_version for r in precomputed),
+            "best_relevance": precomputed[0].get("score", 0.0) if precomputed else 0.0,
+            "timings": {
+                "total_ms": pre_ms,
+                "db_lookup_ms": pre_ms,
+                "throughput_rps": round(1000.0 / max(pre_ms, 0.1), 1),
+                "source": "postgresql_precomputed",
+            },
+            "notes": [f"⚡ Served directly from PostgreSQL ({pre_ms}ms, {mode_str})"],
+            "recommendations": [{
+                "article": {
+                    **_article_dict(r),
+                    "rank": r.get("rank", 1),
+                    "rank_raw": r.get("rank_raw", 1),
+                    "score": r.get("score", 0.0),
+                    "rerank_score": r.get("rerank_score", 0.0),
+                },
+                "score": r.get("score", 0.0),
+                "boosted_score": r.get("boosted_score"),
+                "rank": r.get("rank", 1),
+                "rank_raw": r.get("rank_raw", 1),
+                "rerank_score": r.get("rerank_score", 0.0),
+                "pipeline_version": r.get("pipeline_version"),
+                "reason": r.get("reason") or f"Rank #{r.get('rank', 1)} precomputed",
+                "evidence": r.get("evidence"),
+            } for r in precomputed],
 
-                }
-                record_live_query(
-                    method="postgresql_precomputed_rerank",
-                    query_type="similar",
-                    timings=payload["timings"],
-                    article_id=str(body.article_id),
-                    source="postgresql",
-                )
-                final_payload = _attach_fallback(
-                    payload,
-                    source_art,
-                    [r.get("id") for r in precomputed],
-                )
-                _rec_cache.set(cache_key, final_payload)
-                return final_payload
-        except Exception as e:
-            print(f"Error checking precomputed recommendations: {e}")
+        }
+        record_live_query(
+            method="postgresql_precomputed_rerank",
+            query_type="similar",
+            timings=payload["timings"],
+            article_id=str(body.article_id),
+            source="postgresql",
+        )
+        final_payload = _attach_fallback(
+            payload,
+            source_art,
+            [r.get("id") for r in precomputed],
+        )
+        _rec_cache.set(cache_key, final_payload)
+        return final_payload
 
     # 2. Check if an in-memory Recommender exists for this dataset
     active_rec = get_recommender(body.dataset)
@@ -816,9 +1204,14 @@ def recommend(body: RecommendRequest):
             diversify=body.diversify,
             calibrate=body.calibrate,
             section=body.section,
+            subsection=body.subsection,
+            date_from=body.date_from,
+            date_to=body.date_to,
             candidate_strategy=body.candidate_strategy or "quota",
         )
-        payload = _result_json(result, body.method)
+        payload = _result_json(result, body.method, active_rec)
+        if body.query:
+            payload = _sort_search_payload(payload, body.result_sort)
         payload["dataset"] = body.dataset or "default"
         record_live_query(
             method=body.method,
@@ -855,16 +1248,21 @@ def recommend(body: RecommendRequest):
 
 
 @app.get("/api/sections")
-def sections(pipeline: str = Query("384d")):
-    """Return all distinct section names directly from PostgreSQL."""
+def sections(pipeline: str = Query("384d"), dataset: str = Query("default")):
+    """Return section facets from the selected dataset's isolated schema."""
     m_ver = pipeline.lower()
+    identity = _get_dataset_identity(dataset)
+    if not identity:
+        raise HTTPException(status_code=404, detail="Dataset not found.")
     try:
         with SessionLocal() as db:
-            secs = ArticleRepository.get_sections(db, model_version=m_ver)
-            return {"sections": secs, "pipeline": m_ver}
-    except Exception:
-        secs = sorted(articles["section"].dropna().unique().tolist()) if not articles.empty and "section" in articles.columns else []
-        return {"sections": secs, "pipeline": m_ver}
+            set_search_path(db, identity["schema_name"])
+            facets = ArticleRepository.get_section_facets(db)
+            return {**facets, "pipeline": m_ver, "dataset": dataset}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 # ─── Serve Frontend Static Files ────────────────────────────────────────────

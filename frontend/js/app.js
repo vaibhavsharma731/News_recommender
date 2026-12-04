@@ -4,6 +4,53 @@
  */
 
 document.addEventListener('DOMContentLoaded', async () => {
+  const power = document.getElementById('model-power');
+  const powerLabel = document.getElementById('model-power-label');
+  const powerStatus = document.getElementById('model-power-status');
+  let modelTimer;
+  let modelRequest = 0;
+
+  function showModelState({state, backend, device}) {
+    const remoteGpu = /cuda|gpu|tesla|nvidia/i.test(device || '');
+    const provider = backend === 'local' ? 'Local CPU' : remoteGpu ? 'Remote GPU' : 'Remote worker';
+    const labels = {
+      off: ['Model On', 'Enable neural search and ingestion. Live related articles work with models off.'],
+      loading: ['Starting model…', 'Connecting to the worker or loading the local CPU model.'],
+      ready: [provider, 'Embedding model ready on ' + provider + '.'],
+      disabled: ['Light mode', 'Neural models are disabled by NEWSREC_NEURAL=0.'],
+      error: ['Retry Model', 'Model loading failed. Check the server log, then retry.'],
+      unknown: ['Check status', 'Could not reach the server. Click to check the model status.'],
+    };
+    const [label, detail] = labels[state];
+    power.dataset.state = state;
+    power.disabled = ['loading', 'ready', 'disabled'].includes(state);
+    powerLabel.textContent = label;
+    power.title = detail;
+    powerStatus.textContent = detail;
+    updateRankingControls();
+  }
+
+  async function syncModel(activate = false) {
+    clearTimeout(modelTimer);
+    const request = ++modelRequest;
+    if (activate) showModelState({state: 'loading'});
+    try {
+      const model = await (activate ? Api.activateModels() : Api.modelStatus());
+      if (request !== modelRequest) return;
+      const wasLoading = power.dataset.state === 'loading';
+      showModelState(model);
+      if (model.state === 'loading' || model.backend === 'remote') {
+        modelTimer = setTimeout(() => syncModel(), model.state === 'loading' ? 1000 : 30000);
+      }
+      if (wasLoading && model.state === 'error') UI.showToast(power.title, 'error');
+    } catch (err) {
+      if (request === modelRequest) showModelState({state: 'unknown'});
+    }
+  }
+  window.refreshModelStatus = () => syncModel();
+  power.addEventListener('click', () => syncModel(power.dataset.state !== 'unknown'));
+  window.addEventListener('focus', () => syncModel());
+
   // ─── 0. FAILSAFE DISMISSAL ───────────────────────────────────────────────────
   // Ensure the loading overlay NEVER gets permanently stuck regardless of background delays
   setTimeout(() => {
@@ -63,9 +110,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const precompBadgeSidebar = document.getElementById('reader-precomp-dataset-badge');
   const precompStatsTab = document.getElementById('similar-precomp-stats-badge');
 
-  const liveSelectSidebar = document.getElementById('reader-live-dataset-select');
   const liveSelectTab = document.getElementById('hybrid-lab-dataset-select');
-  const liveBadgeSidebar = document.getElementById('reader-live-dataset-badge');
   const liveStatsTab = document.getElementById('hybrid-lab-stats-badge');
 
   const topKSlider = document.getElementById('top-k-slider');
@@ -75,65 +120,65 @@ document.addEventListener('DOMContentLoaded', async () => {
   const useBoostsToggle = document.getElementById('use-boosts');
   const useDiversityToggle = document.getElementById('use-diversity');
 
-  async function updatePrecompStatsBadge(dsId) {
-    try {
-      const data = await Api.dbHealth(dsId || 'default');
-      const text = `${(data.total_articles || 0).toLocaleString()} arts | ${(data.total_recommendations || 0).toLocaleString()} recs`;
-      if (precompStatsTab) precompStatsTab.textContent = text;
-      if (precompBadgeSidebar) precompBadgeSidebar.textContent = dsId === 'default' ? 'Production' : (data.schema || dsId);
-    } catch (_) {}
+  function updateRankingControls() {
+    State.set({savedRanksOnly: true});
+    methodSelect.disabled = useBoostsToggle.disabled = true;
+    methodSelect.value = 'hybrid+rerank';
+    useBoostsToggle.checked = true;
   }
+  updateRankingControls();
+  syncModel();
 
-  async function updateLiveStatsBadge(dsId) {
-    try {
-      const data = await Api.dbHealth(dsId || 'default');
-      const text = `${(data.total_articles || 0).toLocaleString()} arts | ${(data.embedded_articles || 0).toLocaleString()} embedded`;
-      if (liveStatsTab) liveStatsTab.textContent = text;
-      if (liveBadgeSidebar) liveBadgeSidebar.textContent = dsId === 'default' ? 'Production' : (data.schema || dsId);
-    } catch (_) {}
-  }
-
-  window.updatePrecompStatsBadge = updatePrecompStatsBadge;
-  window.updateLiveStatsBadge = updateLiveStatsBadge;
-
-  async function handlePrecompDatasetChange(dsId) {
-    if (precompSelectSidebar) precompSelectSidebar.value = dsId;
-    if (precompSelectTab) precompSelectTab.value = dsId;
-    State.set({ activePrecompDataset: dsId, activeDataset: dsId });
-    await updatePrecompStatsBadge(dsId);
-
-    if (window.Tabs && typeof window.Tabs.clearArticlesCache === 'function') {
-      window.Tabs.clearArticlesCache();
-      window.Tabs.reloadCurrentTab();
+  let precompPicker;
+  function applyReaderDataset(live, id, force = false) {
+    const key = live ? 'activeLiveDataset' : 'activePrecompDataset';
+    const activeTab = State.get().activeTab;
+    const changed = State.get()[key] !== id;
+    const active = live ? activeTab === 'hybrid-lab' : activeTab !== 'hybrid-lab';
+    if (!live && changed) State.set({activeSection: ''});
+    const selectors = live ? [liveSelectTab] : [precompSelectTab, precompSelectSidebar];
+    selectors.forEach(select => { select.value = id; });
+    if (!live) updateRankingControls();
+    State.set({[key]: id, ...(active ? {activeDataset: id} : {})});
+    if (live) {
+      HybridLab.setDataset(id, force);
+    } else {
+      precompPicker.setDataset(id, force);
+      Tabs.setSimilarDataset(id, force);
+      if (changed || force) {
+        Tabs.clearArticlesCache();
+        if (activeTab === 'similar') Tabs.reloadCurrentTab();
+        window.checkReaderDatabaseState?.().catch(e => console.warn(e.message));
+        Hero.init();
+      }
     }
-    if (window.shuffleRandomizer) {
-      window.shuffleRandomizer();
+
+    const badge = live ? liveStatsTab : precompStatsTab;
+    badge.textContent = id ? 'Loading…' : 'No dataset available';
+    if (!live) precompBadgeSidebar.textContent = id;
+    if (id) Api.dbHealth(id).then(data => {
+      if (State.get()[key] !== id) return;
+      const n = (data.total_articles || 0).toLocaleString();
+      badge.textContent = live ? n + ' articles' : n + ' articles · ' + (data.total_recommendations || 0).toLocaleString() + ' saved matches';
+    }).catch(() => { if (State.get()[key] === id) badge.textContent = 'Statistics unavailable'; });
+    if (active) refreshRandomizerContext();
+  }
+
+  window.setReaderDatasets = (type, datasets) => {
+    const live = type === 'live';
+    const saved = State.get()[live ? 'activeLiveDataset' : 'activePrecompDataset'];
+    const id = datasets.some(d => d.id === saved) ? saved : datasets[0]?.id || '';
+    for (const select of live ? [liveSelectTab] : [precompSelectTab, precompSelectSidebar]) {
+      select.replaceChildren(...datasets.map(d => {
+        return new Option((live ? '' : 'Cached · ') + d.name, d.id);
+      }));
+      if (!datasets.length) select.add(new Option('No datasets available', ''));
+      select.disabled = !datasets.length;
     }
-  }
-
-  async function handleLiveDatasetChange(dsId) {
-    if (liveSelectSidebar) liveSelectSidebar.value = dsId;
-    if (liveSelectTab) liveSelectTab.value = dsId;
-    State.set({ activeLiveDataset: dsId });
-    await updateLiveStatsBadge(dsId);
-
-    if (typeof HybridLab !== 'undefined' && typeof HybridLab.init === 'function') {
-      try { await HybridLab.init(); } catch (_) {}
-    }
-  }
-
-  if (precompSelectSidebar) {
-    precompSelectSidebar.addEventListener('change', (e) => handlePrecompDatasetChange(e.target.value));
-  }
-  if (precompSelectTab) {
-    precompSelectTab.addEventListener('change', (e) => handlePrecompDatasetChange(e.target.value));
-  }
-
-  if (liveSelectSidebar) {
-    liveSelectSidebar.addEventListener('change', (e) => handleLiveDatasetChange(e.target.value));
-  }
-  if (liveSelectTab) {
-    liveSelectTab.addEventListener('change', (e) => handleLiveDatasetChange(e.target.value));
+    applyReaderDataset(live, id);
+  };
+  for (const select of [precompSelectSidebar, precompSelectTab, liveSelectTab]) {
+    select.addEventListener('change', () => applyReaderDataset(select === liveSelectTab, select.value));
   }
 
   if (topKSlider && topKValue) {
@@ -141,6 +186,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       const val = parseInt(e.target.value, 10);
       topKValue.textContent = val;
       State.set({ topK: val });
+      const liveSlider = document.getElementById('live-top-k');
+      const liveValue = document.getElementById('live-top-k-value');
+      if (liveSlider) liveSlider.value = String(val);
+      if (liveValue) {
+        liveValue.value = String(val);
+        liveValue.textContent = String(val);
+      }
     });
     topKSlider.addEventListener('change', () => {
       triggerActiveTabReload();
@@ -150,14 +202,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (sectionFilter) {
     sectionFilter.addEventListener('change', (e) => {
       const sec = e.target.value;
-      State.set({ activeSection: sec });
-      const pillContainer = document.getElementById('reader-category-pills');
-      if (pillContainer) {
-        pillContainer.querySelectorAll('.cat-pill').forEach(btn => {
-          btn.classList.toggle('active', btn.dataset.section === sec);
-        });
-      }
-      triggerActiveTabReload();
+      Tabs.selectCategory(sec);
     });
   }
 
@@ -215,137 +260,70 @@ document.addEventListener('DOMContentLoaded', async () => {
   const randomizerFeed = document.getElementById('randomizer-feed');
   const randomizerShuffleBtn = document.getElementById('randomizer-shuffle-btn');
   const randomizerCountEl = document.getElementById('randomizer-count');
-  const RANDOMIZER_SIZE = 6; // how many random articles to show at a time
+  const compactRandomizer = document.getElementById('compact-randomizer');
+  const randomPanel = document.getElementById('randomizer-panel');
+  const readerLayout = randomPanel.parentElement;
+  const compactWidth = matchMedia('(max-width: 1200px)');
+  function placeRandomizer() {
+    (compactWidth.matches ? compactRandomizer : readerLayout).append(randomPanel);
+    compactRandomizer.open = false;
+  }
+  placeRandomizer();
+  compactWidth.addEventListener('change', placeRandomizer);
+  const randomSearch = document.getElementById('randomizer-search');
+  let randomRequest = 0, randomContext = '', randomTimer;
 
-  function buildRandomizerWidget(article) {
-    const emoji = sectionEmoji(article.section);
-    const color = sectionColor(article.section);
-    const thumb = article.image
-      ? `<img src="${article.image}" alt="" loading="lazy" onerror="this.parentElement.innerHTML='<div class=\\'randomizer-widget-thumb-fallback\\'>${emoji}</div>'" />`
-      : `<div class="randomizer-widget-thumb-fallback">${emoji}</div>`;
-
-    const widget = document.createElement('div');
-    widget.className = 'randomizer-widget';
-    widget.title = article.title;
-    widget.innerHTML = `
-      <div class="randomizer-widget-thumb">
-        ${thumb}
-        <div class="randomizer-widget-section" style="color:${color}">${(article.section || 'General').toUpperCase()}</div>
-      </div>
-      <div class="randomizer-widget-body">
-        <div class="randomizer-widget-title">${article.title}</div>
-        <div class="randomizer-widget-meta">
-          <span>📅 ${article.date || 'Recent'}</span>
-        </div>
-      </div>`;
-
-    // On click, route according to the active tab:
-    // If on Live Hybrid slide -> add article to the live hybrid slide and wait for user to click Run Live Hybrid
-    // If on Precomputation slide -> show article in the similar articles feed with precomputed recommendations
-    widget.addEventListener('click', () => {
-      const activePanel = document.querySelector('.tab-panel.active');
-      const activeTab = (activePanel ? activePanel.id.replace('tab-', '') : null) 
-        || (window.State ? window.State.get().activeTab : 'similar');
-
-      if (activeTab === 'hybrid-lab' && window.HybridLab && typeof window.HybridLab.selectArticle === 'function') {
-        window.HybridLab.selectArticle(article, false);
-      } else {
-        if (window.Tabs && typeof window.Tabs.selectArticle === 'function') {
-          window.Tabs.selectArticle(article);
+  function refreshRandomizerContext() {
+    const {activeTab, activeLiveDataset, activePrecompDataset} = State.get();
+    const live = activeTab === 'hybrid-lab';
+    const dataset = live ? activeLiveDataset : activePrecompDataset;
+    const context = JSON.stringify([activeTab, dataset]);
+    if (context !== randomContext) randomSearch.value = '';
+    randomContext = context;
+    clearTimeout(randomTimer);
+    const token = ++randomRequest;
+    randomizerFeed.replaceChildren();
+    randomizerCountEl.textContent = '';
+    if (!live && activeTab !== 'similar') return;
+    const name = (live ? liveSelectTab : precompSelectTab).selectedOptions[0]?.textContent;
+    document.getElementById('randomizer-context').textContent = dataset ? name : 'Choose a database to find stories.';
+    randomizerShuffleBtn.disabled = randomSearch.disabled = !dataset;
+    if (!dataset) return;
+    randomizerFeed.textContent = 'Loading articles…';
+    const title = randomSearch.value.trim();
+    randomTimer = setTimeout(async () => {
+      try {
+        const data = await Api.articles({dataset, title, year: live ? HybridLab.selectedYear() : null, sort: 'random', perPage: 6});
+        if (token !== randomRequest) return;
+        if (data.error) throw new Error(data.error);
+        randomizerCountEl.textContent = data.total.toLocaleString() + (title ? ' matches' : ' articles');
+        randomizerFeed.replaceChildren();
+        if (!data.articles.length) randomizerFeed.textContent = title ? 'No matching headlines.' : 'This database has no articles.';
+        for (const article of data.articles) {
+          const widget = document.createElement('button');
+          widget.type = 'button';
+          widget.className = 'random-story';
+          const heading = document.createElement('strong');
+          heading.textContent = article.title;
+          const meta = document.createElement('small');
+          meta.textContent = [article.section, article.date].filter(Boolean).join(' · ');
+          widget.append(meta, heading);
+          widget.addEventListener('click', () => {
+            if (token !== randomRequest) return;
+            compactRandomizer.open = false;
+            if (live) HybridLab.selectArticle(article);
+            else Tabs.selectArticle(article);
+          });
+          randomizerFeed.append(widget);
         }
+      } catch (err) {
+        if (token === randomRequest) randomizerFeed.textContent = 'Could not load stories. ' + err.message;
       }
-    });
-
-    return widget;
+    }, title ? 180 : 0);
   }
-
-  function renderRandomizerSkeletons() {
-    if (!randomizerFeed) return;
-    randomizerFeed.innerHTML = '';
-    for (let i = 0; i < RANDOMIZER_SIZE; i++) {
-      const skel = document.createElement('div');
-      skel.className = 'randomizer-skeleton';
-      skel.innerHTML = `
-        <div class="randomizer-skeleton-thumb"></div>
-        <div class="randomizer-skeleton-body">
-          <div class="randomizer-skeleton-line"></div>
-          <div class="randomizer-skeleton-line"></div>
-        </div>`;
-      randomizerFeed.appendChild(skel);
-    }
-  }
-
-  /** Fisher-Yates shuffle to pick N random articles from the cache */
-  function pickRandom(arr, n) {
-    const copy = arr.slice();
-    const result = [];
-    for (let i = 0; i < n && copy.length > 0; i++) {
-      const idx = Math.floor(Math.random() * copy.length);
-      result.push(copy.splice(idx, 1)[0]);
-    }
-    return result;
-  }
-
-  async function shuffleRandomizer() {
-    if (!randomizerFeed) return;
-
-    // Add animation class to button
-    if (randomizerShuffleBtn) {
-      randomizerShuffleBtn.classList.add('shuffling');
-      setTimeout(() => randomizerShuffleBtn.classList.remove('shuffling'), 600);
-    }
-
-    // Show skeletons briefly for visual feedback
-    renderRandomizerSkeletons();
-
-    // Wait for articles to be loaded
-    let articles = [];
-    try {
-      // Reuse the Tabs article cache if available
-      if (window.Tabs && window.Tabs._allArticlesCache) {
-        articles = window.Tabs._allArticlesCache;
-      }
-      if (!articles || !articles.length) {
-        const data = await Api.articles({ page: 1, perPage: 100, sort: 'confidence' });
-        articles = data.articles || [];
-      }
-    } catch (e) {
-      console.warn('Randomizer: could not load articles', e);
-    }
-
-    if (!articles.length) {
-      randomizerFeed.innerHTML = `
-        <div class="randomizer-empty">
-          <span>📰</span>
-          <p>No articles available yet. Ingest data from the Editor Studio.</p>
-        </div>`;
-      return;
-    }
-
-    // Update count
-    if (randomizerCountEl) {
-      randomizerCountEl.textContent = `${articles.length} stories`;
-    }
-
-    // Pick random articles
-    const picks = pickRandom(articles, RANDOMIZER_SIZE);
-
-    // Small delay for skeleton-to-widget transition
-    await new Promise(r => setTimeout(r, 200));
-
-    randomizerFeed.innerHTML = '';
-    picks.forEach(art => {
-      randomizerFeed.appendChild(buildRandomizerWidget(art));
-    });
-  }
-
-  // Shuffle button event
-  if (randomizerShuffleBtn) {
-    randomizerShuffleBtn.addEventListener('click', shuffleRandomizer);
-  }
-
-  // Expose shuffleRandomizer so it can be called after data loads
-  window.shuffleRandomizer = shuffleRandomizer;
+  randomizerShuffleBtn.addEventListener('click', refreshRandomizerContext);
+  randomSearch.addEventListener('input', refreshRandomizerContext);
+  window.shuffleRandomizer = refreshRandomizerContext;
 
   // ─── 6. HELPER: RELOAD ACTIVE TAB ──────────────────────────────────────────
   function triggerActiveTabReload() {
@@ -398,6 +376,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Initialize Tabs & subcomponents
     Tabs.init();
+    HybridLab.init();
+    HybridLab.setDataset('');
+    precompPicker = createArchivePicker(document.getElementById('precomp-picker'), Tabs.selectArticle);
+    precompPicker.setDataset(State.get().activePrecompDataset);
     if (typeof Tabs.populateCategoryPills === 'function') {
       Tabs.populateCategoryPills(sections);
     }
@@ -415,13 +397,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Background asynchronous component initialization (non-blocking)
     setTimeout(() => {
       Hero.init().catch(e => console.warn('Hero init skipped:', e.message));
-      if (typeof HybridLab !== 'undefined' && typeof HybridLab.init === 'function') {
-        HybridLab.init().catch(e => console.warn('HybridLab init skipped:', e.message));
-      }
-      Editor.init().then(() => {
-        updatePrecompStatsBadge('default');
-        updateLiveStatsBadge('default');
-      }).catch(e => console.warn('Editor init skipped:', e.message));
+      Editor.init().catch(e => console.warn('Editor init skipped:', e.message));
       if (typeof Monitoring !== 'undefined' && typeof Monitoring.init === 'function') {
         Monitoring.init().catch(e => console.warn('Monitoring init skipped:', e.message));
       }
@@ -431,34 +407,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     }, 50);
 
 
-    async function checkReaderDatabaseState() {
-      try {
-        const curPl = (typeof State !== 'undefined' ? State.get().modelVersion : '384d') || '384d';
-        statusData = await Api.status(curPl);
-        State.set({ engineInfo: statusData });
-        if (engineNameEl) engineNameEl.textContent = statusData.engine || 'RecSys v1.0';
-        if (totalArticlesEl) {
-          totalArticlesEl.textContent = `${(statusData.total_articles || 0).toLocaleString()} stories`;
-        }
-      } catch (e) {
-        console.warn('Could not refresh engine status:', e);
-      }
-
-      const isDbEmpty = !statusData || statusData.database_empty || statusData.total_articles === 0;
-      if (readerEmptyBanner) {
-        readerEmptyBanner.classList.toggle('hidden', !isDbEmpty);
-      }
-      const heroSection = document.getElementById('hero-section');
-      const tabsNav = document.getElementById('tabs-nav');
-      const similarPanel = document.getElementById('tab-similar');
-      if (heroSection) heroSection.style.display = isDbEmpty ? 'none' : '';
-      if (tabsNav) tabsNav.style.display = isDbEmpty ? 'none' : '';
-      if (similarPanel) similarPanel.style.display = isDbEmpty ? 'none' : '';
-      return !isDbEmpty;
+    async function refreshReaderStatus() {
+      const id = State.get().activePrecompDataset;
+      const data = await Api.status('', id);
+      if (State.get().activePrecompDataset !== id) return;
+      State.set({engineInfo: data, allSections: data.sections});
+      engineNameEl.textContent = data.engine;
+      totalArticlesEl.textContent = data.total_articles.toLocaleString() + ' stories';
+      readerEmptyBanner.classList.toggle('hidden', !data.database_empty);
+      sectionFilter.replaceChildren(new Option('All', ''), ...data.sections.map(sec => new Option(sec, sec)));
+      if (!data.sections.includes(State.get().activeSection)) State.set({activeSection: ''});
+      sectionFilter.value = State.get().activeSection;
+      Tabs.populateCategoryPills(data.sections);
     }
-
-    window.checkReaderDatabaseState = checkReaderDatabaseState;
-
+    window.checkReaderDatabaseState = refreshReaderStatus;
     async function setAppRole(role) {
       const isEditor = role === 'editor';
       const isReader = role === 'reader';
@@ -482,23 +444,22 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (isEditor) {
         Editor.refreshDbHealth();
       } else if (isReader) {
-        const hasArticles = await checkReaderDatabaseState();
-        if (hasArticles) {
-          try { await Hero.init(); } catch (e) { console.warn('Hero init skipped:', e.message); }
-          Tabs.populateArticlePicker();
-          // Populate the randomizer bar after a short delay so articles cache is ready
-          setTimeout(() => shuffleRandomizer(), 800);
-        }
+        refreshReaderStatus().catch(e => console.warn(e.message));
+        refreshRandomizerContext();
+        if (State.get().activeTab === 'similar') Tabs.populateArticlePicker();
       }
     }
 
     window.setAppRole = setAppRole;
-    window.refreshReaderAfterIngest = async () => {
-      const hasArticles = await checkReaderDatabaseState();
-      if (hasArticles) {
-        try { await Hero.init(); } catch (e) { console.warn('Hero init skipped:', e.message); }
-        Tabs.populateArticlePicker();
-        setTimeout(() => shuffleRandomizer(), 800);
+    window.openReaderRecommendations = id => {
+      applyReaderDataset(false, id);
+      if (State.get().activeTab !== 'similar') Tabs.switchTab('similar');
+      setAppRole('reader');
+    };
+    window.refreshReaderAfterIngest = (type, id) => {
+      const live = type === 'live';
+      if (id && id === State.get()[live ? 'activeLiveDataset' : 'activePrecompDataset']) {
+        applyReaderDataset(live, id, true);
       }
     };
 

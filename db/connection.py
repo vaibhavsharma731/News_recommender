@@ -88,28 +88,36 @@ def set_search_path(session_or_conn, schema: str = "public") -> str:
 
 
 def reset_search_path() -> None:
-    """Return this thread to the protected default schema."""
+    """Return this thread to the shared public metadata schema."""
     _schema_ctx.schema = "public"
 
 
 def resolve_schema(session_or_conn, dataset_id_or_schema: Optional[str] = None) -> str:
     """
     Resolves a dataset ID or schema name to a concrete PostgreSQL schema name.
-    If None or 'default' or 'public' -> returns 'public'.
-    Otherwise looks up public.datasets by id or schema_name.
+    ``default`` is a compatibility alias for the oldest cached dataset.  ``public``
+    remains addressable only as the shared metadata/template schema.
     """
-    if not dataset_id_or_schema or dataset_id_or_schema in ("default", "public"):
+    if dataset_id_or_schema == "public":
         return "public"
-    target = dataset_id_or_schema.strip()
+    target = (dataset_id_or_schema or "default").strip()
     try:
-        row = session_or_conn.execute(
-            text("SELECT schema_name FROM public.datasets WHERE id = :id OR schema_name = :id LIMIT 1"),
-            {"id": target}
-        ).fetchone()
+        if target == "default":
+            row = session_or_conn.execute(text(
+                "SELECT schema_name FROM public.datasets WHERE pipeline_type='cached' "
+                "ORDER BY created_at ASC LIMIT 1"
+            )).fetchone()
+        else:
+            row = session_or_conn.execute(
+                text("SELECT schema_name FROM public.datasets WHERE id = :id OR schema_name = :id LIMIT 1"),
+                {"id": target}
+            ).fetchone()
         if row and row[0]:
             return str(row[0])
     except Exception:
         pass
+    if target == "default":
+        return "public"
     # Sanitize and fallback to clean identifier
     return re.sub(r"[^a-zA-Z0-9_]", "", target) or "public"
 
@@ -213,12 +221,24 @@ _ADDED_COLUMNS = [
      "text-composition recipe used for this row"),
     ("articles", "premium", "BOOLEAN DEFAULT FALSE",
      "paywalled/premium flag carried from the source CSV"),
+    ("articles", "story_identifiers", "TEXT[] DEFAULT '{}'::text[]",
+     "high-precision case/election identifiers for live story retrieval"),
+    ("articles", "story_terms", "TEXT[] DEFAULT '{}'::text[]",
+     "bounded distinctive entities and event terms"),
+    ("articles", "story_terms_text", "TEXT",
+     "indexable lexical form of story terms"),
+    ("articles", "story_events", "TEXT[] DEFAULT '{}'::text[]",
+     "coarse event stages used for eligibility and duplicate control"),
+    ("articles", "story_election_years", "TEXT[] DEFAULT '{}'::text[]",
+     "election identity conflict signal"),
     ("execution_records", "dataset_id", "VARCHAR(64) DEFAULT 'default'",
      "dataset this execution ran against"),
-    ("datasets", "pipeline_type", "VARCHAR(32) DEFAULT 'precomputed'",
-     "specifies whether dataset is precomputed (full) or live (embedding only)"),
-    ("ingestion_jobs", "pipeline_type", "VARCHAR(32) DEFAULT 'precomputed'",
-     "specifies whether ingestion was precomputed or live embedding"),
+    ("datasets", "pipeline_type", "VARCHAR(32) DEFAULT 'cached'",
+     "specifies whether dataset is cached precompute or live (embedding only)"),
+    ("ingestion_jobs", "pipeline_type", "VARCHAR(32) DEFAULT 'cached'",
+     "specifies whether ingestion was cached precompute or live embedding"),
+    ("ingestion_jobs", "reverse_strategy", "VARCHAR(16) DEFAULT 'cached'",
+     "cached-shortlist reverse updater provenance"),
 ]
 
 _ADDED_INDEXES = [
@@ -236,7 +256,40 @@ _ADDED_INDEXES = [
     ("ix_articles_embedding_hnsw", "ON articles USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)"),
     # Industrial Scale: GIN index on text expressions for sub-15ms lexical search
     ("ix_articles_fts", "ON articles USING gin (to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '')))"),
+    ("ix_articles_story_ids", "ON articles USING gin (story_identifiers)"),
+    ("ix_articles_story_terms", "ON articles USING gin (to_tsvector('simple', coalesce(story_terms_text, '')))"),
 ]
+
+
+def ensure_precompute_candidate_cache(session_or_conn, schema: str) -> None:
+    """Create the bounded candidate cache used by incremental reverse updates.
+
+    It is deliberately separate from the published top-10 table.  A source keeps
+    its full reranked shortlist, allowing a later reverse update to score only new
+    directed pairs instead of retrieving and rebuilding the old shortlist.
+    """
+    safe = re.sub(r"[^a-zA-Z0-9_]", "", str(schema or ""))
+    if not safe:
+        raise ValueError("Invalid schema name")
+    session_or_conn.execute(text(f"""
+        CREATE TABLE IF NOT EXISTS {safe}.recommendation_candidate_cache (
+            article_id VARCHAR(100) NOT NULL,
+            candidate_article_id VARCHAR(100) NOT NULL,
+            bm25_score DOUBLE PRECISION NOT NULL,
+            dense_score DOUBLE PRECISION NOT NULL,
+            rerank_score DOUBLE PRECISION NOT NULL,
+            bm25_rank INTEGER,
+            dense_rank INTEGER,
+            self_bm25 DOUBLE PRECISION,
+            pipeline_version VARCHAR(32),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            PRIMARY KEY (article_id, candidate_article_id)
+        )
+    """))
+    session_or_conn.execute(text(
+        f"CREATE INDEX IF NOT EXISTS recommendation_candidate_cache_source_idx "
+        f"ON {safe}.recommendation_candidate_cache (article_id)"
+    ))
 
 
 def ensure_schema() -> bool:
@@ -259,12 +312,9 @@ def ensure_schema() -> bool:
         with engine.connect() as conn:
             for statement in statements:
                 conn.execute(text(statement))
-            # Seed default dataset record if not already present
-            conn.execute(text("""
-                INSERT INTO datasets (id, name, schema_name, pipeline_type, description, is_protected)
-                VALUES ('default', 'Default (Production)', 'public', 'precomputed', 'Original production dataset in public schema', TRUE)
-                ON CONFLICT (id) DO UPDATE SET is_protected = TRUE, pipeline_type = COALESCE(datasets.pipeline_type, 'precomputed');
-            """))
+            conn.execute(text("ALTER TABLE public.datasets ALTER COLUMN pipeline_type SET DEFAULT 'cached'"))
+            conn.execute(text("ALTER TABLE public.ingestion_jobs ALTER COLUMN pipeline_type SET DEFAULT 'cached'"))
+            conn.execute(text("ALTER TABLE public.ingestion_jobs ALTER COLUMN reverse_strategy SET DEFAULT 'cached'"))
             conn.commit()
         ensure_dataset_schemas()
         reset_search_path()
@@ -272,6 +322,80 @@ def ensure_schema() -> bool:
     except Exception as e:
         print(f"[DB Schema] Could not ensure schema: {e}")
         return False
+
+
+def ensure_live_story_search(db, schema: str) -> None:
+    """Build the compact lexical index and install its write hooks in one transaction."""
+    if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", schema):
+        raise ValueError("Invalid live schema name")
+    search = f'{schema}.article_story_search'
+    exists = text("SELECT to_regclass(:name) IS NOT NULL")
+    if db.execute(exists, {"name": search}).scalar():
+        return
+
+    # Serialize first-time builders and exclude ingestion between the snapshot and
+    # trigger installation. Normal SELECTs can continue throughout this build.
+    db.execute(text(f"LOCK TABLE {schema}.articles IN SHARE ROW EXCLUSIVE MODE"))
+    if db.execute(exists, {"name": search}).scalar():
+        return
+    # Count the positions PostgreSQL actually retained, including its per-lexeme cap.
+    db.execute(text(f"""
+        CREATE FUNCTION {schema}.story_term_counts(tsvector) RETURNS jsonb
+        LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+            SELECT coalesce(jsonb_object_agg(lexeme, cardinality(positions)), '{{}}'::jsonb)
+            FROM unnest($1)
+        $$
+    """))
+    db.execute(text(f"""
+        CREATE TABLE {search} (
+            id varchar(100) NOT NULL, section varchar(100), date timestamptz, document tsvector NOT NULL,
+            term_counts jsonb GENERATED ALWAYS AS ({schema}.story_term_counts(document)) STORED
+        )
+    """))
+    db.execute(text(f"""
+        INSERT INTO {search} (id, section, date, document)
+        SELECT id, section, date, to_tsvector('pg_catalog.simple', coalesce(story_terms_text, ''))
+        FROM {schema}.articles
+    """))
+    db.execute(text(f"ALTER TABLE {search} ADD PRIMARY KEY (id)"))
+    db.execute(text(f"CREATE INDEX article_story_search_gin ON {search} USING gin (document)"))
+    db.execute(text(f"ANALYZE {search}"))
+
+    # Schema-qualified targets also cover INSERT ... SELECT during a dataset clone.
+    db.execute(text(f"""
+        CREATE FUNCTION {schema}.sync_article_story_search() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF TG_OP = 'TRUNCATE' THEN
+                TRUNCATE TABLE {search};
+                RETURN NULL;
+            ELSIF TG_OP = 'DELETE' THEN
+                DELETE FROM {search} WHERE id = OLD.id;
+                RETURN NULL;
+            ELSIF TG_OP = 'UPDATE' THEN
+                IF (NEW.id, NEW.section, NEW.date, NEW.story_terms_text) IS NOT DISTINCT FROM
+                   (OLD.id, OLD.section, OLD.date, OLD.story_terms_text) THEN
+                    RETURN NULL;
+                END IF;
+                IF NEW.id <> OLD.id THEN
+                    DELETE FROM {search} WHERE id = OLD.id;
+                END IF;
+            END IF;
+            INSERT INTO {search} (id, section, date, document)
+            VALUES (NEW.id, NEW.section, NEW.date, to_tsvector('pg_catalog.simple', coalesce(NEW.story_terms_text, '')))
+            ON CONFLICT (id) DO UPDATE
+            SET section = EXCLUDED.section, date = EXCLUDED.date, document = EXCLUDED.document;
+            RETURN NULL;
+        END;
+        $$
+    """))
+    db.execute(text(f"""
+        CREATE TRIGGER sync_story_search AFTER INSERT OR DELETE OR UPDATE OF id, section, date, story_terms_text
+        ON {schema}.articles FOR EACH ROW EXECUTE FUNCTION {schema}.sync_article_story_search()
+    """))
+    db.execute(text(f"""
+        CREATE TRIGGER truncate_story_search AFTER TRUNCATE ON {schema}.articles
+        FOR EACH STATEMENT EXECUTE FUNCTION {schema}.sync_article_story_search()
+    """))
 
 
 def ensure_dataset_schemas() -> int:
@@ -303,10 +427,33 @@ def ensure_dataset_schemas() -> int:
                 for name, target in common_indexes:
                     conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON {safe}.{target}"))
                 if pipeline_type == "live":
+                    conn.execute(text(f"CREATE INDEX IF NOT EXISTS articles_section_popular_idx ON {safe}.articles (section, page_views DESC NULLS LAST, date DESC, id)"))
+                    conn.execute(text(f"CREATE INDEX IF NOT EXISTS articles_discovery_idx ON {safe}.articles (section, subsection, date DESC NULLS LAST, id)"))
                     conn.execute(text(f"CREATE INDEX IF NOT EXISTS articles_embedding_idx ON {safe}.articles USING hnsw (embedding vector_cosine_ops) WITH (m=16, ef_construction=64)"))
                     conn.execute(text(f"CREATE INDEX IF NOT EXISTS articles_to_tsvector_idx ON {safe}.articles USING gin (to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '')))"))
+                    conn.execute(text(f"CREATE INDEX IF NOT EXISTS articles_story_ids_idx ON {safe}.articles USING gin (story_identifiers)"))
+                    ensure_live_story_search(conn, safe)
+                    conn.execute(text(f"""
+                        CREATE TABLE IF NOT EXISTS {safe}.article_links (
+                            source_article_id VARCHAR(100) NOT NULL,
+                            target_article_id VARCHAR(100) NOT NULL,
+                            created_at TIMESTAMPTZ DEFAULT now(),
+                            PRIMARY KEY (source_article_id, target_article_id)
+                        )
+                    """))
+                    conn.execute(text(f"CREATE INDEX IF NOT EXISTS article_links_target_idx ON {safe}.article_links (target_article_id, source_article_id)"))
 
-            if pipeline_type == "precomputed" and "article_recommendations" in tables:
+            if "ingestion_jobs" in tables:
+                if pipeline_type == "cached":
+                    conn.execute(text(f"ALTER TABLE {safe}.ingestion_jobs ALTER COLUMN pipeline_type SET DEFAULT 'cached'"))
+                    conn.execute(text(f"ALTER TABLE {safe}.ingestion_jobs ALTER COLUMN reverse_strategy SET DEFAULT 'cached'"))
+                    conn.execute(text(f"UPDATE {safe}.ingestion_jobs SET pipeline_type='cached' WHERE pipeline_type IS NULL OR pipeline_type='precomputed'"))
+                    conn.execute(text(f"UPDATE {safe}.ingestion_jobs SET reverse_strategy='cached' WHERE reverse_strategy IS NULL OR reverse_strategy='legacy'"))
+                elif pipeline_type == "live":
+                    conn.execute(text(f"ALTER TABLE {safe}.ingestion_jobs ALTER COLUMN pipeline_type SET DEFAULT 'live'"))
+                    conn.execute(text(f"UPDATE {safe}.ingestion_jobs SET pipeline_type='live' WHERE pipeline_type IS NULL OR pipeline_type='precomputed'"))
+
+            if pipeline_type == "cached" and "article_recommendations" in tables:
                 seq = f"{safe}.article_recommendations_id_seq"
                 conn.execute(text(f"CREATE SEQUENCE IF NOT EXISTS {seq}"))
                 conn.execute(text(f"ALTER SEQUENCE {seq} OWNED BY {safe}.article_recommendations.id"))
@@ -314,6 +461,7 @@ def ensure_dataset_schemas() -> int:
                 max_id = conn.execute(text(f"SELECT COALESCE(MAX(id), 0) FROM {safe}.article_recommendations")).scalar() or 0
                 if max_id:
                     conn.execute(text("SELECT setval(CAST(:seq AS regclass), :value, true)"), {"seq": seq, "value": max_id})
+                ensure_precompute_candidate_cache(conn, safe)
             migrated += 1
     return migrated
 

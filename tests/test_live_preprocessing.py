@@ -23,7 +23,7 @@ def client():
     return TestClient(app)
 
 
-def test_live_preprocessing_pipeline_b(client):
+def test_live_preprocessing_pipeline_b(client, models_on):
     test_ds_id = "test_live_prep_suite"
     with SessionLocal() as db:
         # Clean up any leftover from previous runs
@@ -37,6 +37,7 @@ def test_live_preprocessing_pipeline_b(client):
             db,
             dataset_id=test_ds_id,
             name="Live Preprocessing Test Dataset",
+            pipeline_type="live",
             description="Testing Pipeline B fast embedding generation",
         )
         assert ds["id"] == test_ds_id
@@ -84,8 +85,8 @@ def test_live_preprocessing_pipeline_b(client):
         assert still_null == 0
 
         # Recommendation pairs MUST remain 0 because Pipeline B does not precompute recs
-        recs_count = db.execute(text(f"SELECT count(*) FROM {schema}.article_recommendations;")).scalar()
-        assert recs_count == 0
+        recs_table = db.execute(text("SELECT to_regclass(:name)"), {"name": f"{schema}.article_recommendations"}).scalar()
+        assert recs_table is None
 
         # 6. Verify ExecutionRecord was recorded
         exec_record = db.execute(

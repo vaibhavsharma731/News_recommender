@@ -1,13 +1,16 @@
 """One shared copy of each neural model per process (local or remote cloud GPU)."""
 import json
+import logging
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 import numpy as np
 import config
 
-_lock = threading.Lock()
+_lock = threading.RLock()
 _cache = {}
+_runtime_remote_strict = False
 
 
 def _get(key, factory):
@@ -35,14 +38,33 @@ def _remote_headers(content_type: bool = False) -> dict:
     return headers
 
 
+def _local_embedder(name, device):
+    def build():
+        from sentence_transformers import SentenceTransformer
+        model = SentenceTransformer(name, revision=config.EMBEDDING_REVISION, device=device)
+        model.max_seq_length = config.EMBED_MAX_SEQ_LEN
+        return model
+    return _get(("local_embed", name, device), build)
+
+
+def _local_reranker(name, device):
+    def build():
+        from sentence_transformers import CrossEncoder
+        return CrossEncoder(name, revision=config.RERANKER_REVISION,
+                            max_length=config.RERANK_MAX_LEN, device=device)
+    return _get(("local_rerank", name, device), build)
+
+
 # ─── Remote Cloud GPU Clients ────────────────────────────────────────────────
 
 class RemoteEmbedderClient:
     """Wrapper that proxies .encode() calls to a remote GPU server over HTTP with local fallback."""
 
-    def __init__(self, base_url: str, model_name: str = None):
+    def __init__(self, base_url: str, model_name: str = None, fallback_device=None, strict_remote: bool = False):
         self.base_url = base_url.rstrip("/")
         self.model_name = model_name or config.EMBEDDING_MODEL
+        self.fallback_device = fallback_device
+        self.strict_remote = strict_remote
         self.max_seq_length = getattr(config, "EMBED_MAX_SEQ_LEN", 256)
         self._local_fallback = None
         self.last_used_remote = True
@@ -50,17 +72,7 @@ class RemoteEmbedderClient:
 
     def _get_local(self):
         if self._local_fallback is None:
-            import torch
-            from sentence_transformers import SentenceTransformer
-            device = "cuda" if torch.cuda.is_available() else "cpu"
-            print(f"[ModelRegistry] Loading local embedder fallback ({self.model_name})...")
-            m = SentenceTransformer(
-                self.model_name,
-                revision=getattr(config, "EMBEDDING_REVISION", None),
-                device=device,
-            )
-            m.max_seq_length = self.max_seq_length
-            self._local_fallback = m
+            self._local_fallback = _local_embedder(self.model_name, self.fallback_device)
         return self._local_fallback
 
     def encode(self, texts, batch_size: int = 32, normalize_embeddings: bool = True, show_progress_bar: bool = False, **kwargs) -> np.ndarray:
@@ -72,6 +84,8 @@ class RemoteEmbedderClient:
         # Once the tunnel has failed, never pay the 120s timeout again for the
         # rest of this process — a dead quick tunnel stays dead.
         if self._remote_broken:
+            if self.strict_remote:
+                raise RuntimeError("The configured remote embedding worker is unavailable; local CPU fallback is disabled.")
             return self._get_local().encode(
                 texts,
                 batch_size=batch_size,
@@ -93,13 +107,15 @@ class RemoteEmbedderClient:
                 )
                 with urllib.request.urlopen(req, timeout=30) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
+                    if data.get("device"):
+                        self.remote_device = data["device"]
                     results.extend(data["vectors"])
 
             arr = np.asarray(results, dtype=np.float32)
             # Verify dimension to ensure remote worker is not returning incompatible vectors
-            if arr.ndim == 2 and arr.shape[1] != config.EMBEDDING_DIM:
+            if arr.shape != (len(batch), config.EMBEDDING_DIM) or not np.isfinite(arr).all():
                 raise ValueError(
-                    f"Remote embedder returned dimension {arr.shape[1]}, expected {config.EMBEDDING_DIM} "
+                    f"Invalid remote embedding batch {arr.shape}, expected {(len(batch), config.EMBEDDING_DIM)} "
                     f"({self.model_name}). Incompatible remote worker."
                 )
             self.last_used_remote = True
@@ -107,6 +123,10 @@ class RemoteEmbedderClient:
         except Exception as e:
             self.last_used_remote = False
             self._remote_broken = True
+            if self.strict_remote:
+                raise RuntimeError(
+                    "The configured remote embedding worker failed; local CPU fallback is disabled."
+                ) from e
             print(f"[ModelRegistry Warning] Remote embedder call failed ({e}). Switching to local model for the rest of this process.")
             return self._get_local().encode(
                 texts,
@@ -120,9 +140,11 @@ class RemoteEmbedderClient:
 class RemoteCrossEncoderClient:
     """Wrapper that proxies .predict() calls to a remote GPU server over HTTP with local fallback."""
 
-    def __init__(self, base_url: str, model_name: str = None):
+    def __init__(self, base_url: str, model_name: str = None, fallback_device=None, strict_remote: bool = False):
         self.base_url = base_url.rstrip("/")
         self.model_name = model_name or config.RERANKER_MODEL
+        self.fallback_device = fallback_device
+        self.strict_remote = strict_remote
         self.max_length = getattr(config, "RERANK_MAX_LEN", 512)
         self._local_fallback = None
         self.last_used_remote = True
@@ -130,13 +152,7 @@ class RemoteCrossEncoderClient:
 
     def _get_local(self):
         if self._local_fallback is None:
-            from sentence_transformers import CrossEncoder
-            print(f"[ModelRegistry] Loading local cross-encoder fallback ({self.model_name})...")
-            self._local_fallback = CrossEncoder(
-                self.model_name,
-                revision=getattr(config, "RERANKER_REVISION", None),
-                max_length=self.max_length,
-            )
+            self._local_fallback = _local_reranker(self.model_name, self.fallback_device)
         return self._local_fallback
 
     def predict(self, pairs, batch_size: int = 32, show_progress_bar: bool = False, activation_fn=None, **kwargs) -> np.ndarray:
@@ -144,6 +160,8 @@ class RemoteCrossEncoderClient:
             return np.array([], dtype=np.float32)
 
         if self._remote_broken:
+            if self.strict_remote:
+                raise RuntimeError("The configured remote reranker is unavailable; local CPU fallback is disabled.")
             return self._get_local().predict(
                 pairs,
                 batch_size=batch_size,
@@ -166,6 +184,8 @@ class RemoteCrossEncoderClient:
                 )
                 with urllib.request.urlopen(req, timeout=30) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
+                    if data.get("device"):
+                        self.remote_device = data["device"]
                     results.extend(data["logits"])
 
             self.last_used_remote = True
@@ -173,6 +193,10 @@ class RemoteCrossEncoderClient:
         except Exception as e:
             self.last_used_remote = False
             self._remote_broken = True
+            if self.strict_remote:
+                raise RuntimeError(
+                    "The configured remote reranker failed; local CPU fallback is disabled."
+                ) from e
             print(f"[ModelRegistry Warning] Remote cross-encoder call failed ({e}). Switching to local model for the rest of this process.")
             return self._get_local().predict(
                 pairs,
@@ -183,65 +207,164 @@ class RemoteCrossEncoderClient:
             )
 
 
-def _check_remote_available(url: str) -> bool:
+def _remote_health(url: str) -> dict:
     """Quick 4-second ping to verify the remote GPU worker is live."""
     try:
         req = urllib.request.Request(f"{url.rstrip('/')}/health", headers=_remote_headers())
         with urllib.request.urlopen(req, timeout=4) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            return data.get("status") == "ok"
+            return data if data.get("status") == "ok" else {}
     except Exception:
-        return False
+        return {}
 
 
 # ─── Public Model Accessors ──────────────────────────────────────────────────
 
-def get_embedder(model_name=None):
-    model_name = model_name or config.EMBEDDING_MODEL
-    remote_url = getattr(config, "REMOTE_MODEL_URL", "").strip()
-
-    def build():
-        if remote_url:
-            print(f"[ModelRegistry] Checking remote cloud GPU worker at {remote_url}...")
-            if _check_remote_available(remote_url):
-                print(f"[ModelRegistry] [OK] Connected to Remote Cloud GPU Worker! Embeddings offloaded to GPU.")
-                return RemoteEmbedderClient(remote_url, model_name)
-            else:
-                print(f"[ModelRegistry] [!] Remote worker at {remote_url} not responding. Falling back to local model.")
-
-        # Local fallback
-        import torch
-        from sentence_transformers import SentenceTransformer
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        model = SentenceTransformer(
-            model_name,
-            revision=getattr(config, "EMBEDDING_REVISION", None),
-            device=device,
+def _build_embedder(name, url, device=None, verify_remote=False):
+    health = _remote_health(url) if url else {}
+    if health:
+        client = RemoteEmbedderClient(
+            url, name, fallback_device=device, strict_remote=_runtime_remote_strict
         )
-        model.max_seq_length = config.EMBED_MAX_SEQ_LEN
-        return model
+        client.remote_device = health.get("device")
+        if verify_remote:
+            # /health may be public even when /embed rejects the worker token.
+            client.encode(["NewsRec connection check"])
+        return client
+    if url and _runtime_remote_strict:
+        raise ConnectionError("The configured remote worker is offline; local CPU fallback is disabled.")
+    return _local_embedder(name, device)
 
-    return _get(("embed", model_name, remote_url), build)
+
+class ServerModels:
+    """One explicit activation per server process. CLI model loading stays lazy."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._state = "off"
+        self._generation = 0
+        self.embedder = None
+
+    def status(self):
+        with self._lock:
+            state = self._state if config.USE_NEURAL_MODELS else "disabled"
+            model = self.embedder
+        backend = device = None
+        if state == "ready":
+            remote = isinstance(model, RemoteEmbedderClient) and not model._remote_broken
+            backend = "remote" if remote else "local"
+            device = getattr(model, "remote_device", None) if remote else "cpu"
+        return {"state": state, "backend": backend, "device": device}
+
+    def activate(self):
+        with self._lock:
+            if config.USE_NEURAL_MODELS and self._state in ("off", "error"):
+                self._state = "loading"
+                generation = self._generation
+                threading.Thread(
+                    target=self._load, args=(generation,), name="model-activation", daemon=True
+                ).start()
+        return self.status()
+
+    def configure_remote(self, url: str):
+        """Swap the process to a newly verified notebook worker without a restart."""
+        global _runtime_remote_strict
+        normalized = normalize_remote_url(url)
+        health = verify_remote_worker(normalized)
+        with self._lock:
+            self._generation += 1
+            self.embedder = None
+            self._state = "off"
+            config.REMOTE_MODEL_URL = normalized
+            _runtime_remote_strict = True
+        with _lock:
+            _cache.clear()
+        result = self.activate()
+        return {**result, "remote_url": normalized, "remote_device": health.get("device")}
+
+    def _load(self, generation: int):
+        try:
+            model = _build_embedder(config.EMBEDDING_MODEL, config.REMOTE_MODEL_URL,
+                                    device="cpu", verify_remote=True)
+        except Exception:
+            logging.getLogger(__name__).exception("Model activation failed")
+            with self._lock:
+                if generation == self._generation:
+                    self._state = "error"
+        else:
+            with self._lock:
+                if generation == self._generation:
+                    self.embedder = model
+                    self._state = "ready"
+
+
+server_models = ServerModels()
+
+
+def normalize_remote_url(url: str) -> str:
+    """Validate a user-supplied notebook worker base URL."""
+    normalized = (url or "").strip().rstrip("/")
+    parsed = urllib.parse.urlsplit(normalized)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ValueError("Worker URL must be a complete HTTPS URL, for example https://name.trycloudflare.com.")
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError("Worker URL must not contain credentials, a query string, or a fragment.")
+    return normalized
+
+
+def verify_remote_worker(url: str) -> dict:
+    """Require both worker health and one compatible 384d embedding response."""
+    health = _remote_health(url)
+    if not health:
+        raise ValueError("The Kaggle worker is not reachable at /health. Start the notebook and check the URL.")
+    payload = json.dumps({"texts": ["NewsRec connection check"]}).encode("utf-8")
+    try:
+        req = urllib.request.Request(
+            f"{url}/embed", data=payload, headers=_remote_headers(content_type=True)
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        vector = np.asarray(data.get("vectors", []), dtype=np.float32)
+        if vector.shape != (1, config.EMBEDDING_DIM) or not np.isfinite(vector).all():
+            raise ValueError("incompatible embedding response")
+    except Exception as exc:
+        raise ValueError(
+            "The worker answered /health but failed the embedding check. Check its token and model."
+        ) from exc
+    return health
+
+
+def get_embedder(model_name=None):
+    name = model_name or config.EMBEDDING_MODEL
+    if name == config.EMBEDDING_MODEL and server_models.embedder is not None:
+        return server_models.embedder
+    url = config.REMOTE_MODEL_URL
+    return _get(("embed", name, url), lambda: _build_embedder(name, url))
 
 
 def get_cross_encoder(model_name=None):
-    model_name = model_name or config.RERANKER_MODEL
-    remote_url = getattr(config, "REMOTE_MODEL_URL", "").strip()
+    name = model_name or config.RERANKER_MODEL
+    embedder = server_models.embedder
+    if embedder is not None:
+        if isinstance(embedder, RemoteEmbedderClient) and not embedder._remote_broken:
+            def remote():
+                client = RemoteCrossEncoderClient(
+                    embedder.base_url, name, fallback_device="cpu",
+                    strict_remote=embedder.strict_remote,
+                )
+                client.remote_device = embedder.remote_device
+                return client
+            return _get(("server_rerank", name, embedder.base_url), remote)
+        return _local_reranker(name, "cpu")
 
+    url = config.REMOTE_MODEL_URL
     def build():
-        if remote_url:
-            if _check_remote_available(remote_url):
-                print(f"[ModelRegistry] [OK] Cross-Encoder reranking offloaded to Remote Cloud GPU!")
-                return RemoteCrossEncoderClient(remote_url, model_name)
-            else:
-                print(f"[ModelRegistry] [!] Remote worker at {remote_url} not responding. Falling back to local cross-encoder.")
-
-        # Local fallback
-        from sentence_transformers import CrossEncoder
-        return CrossEncoder(
-            model_name,
-            revision=getattr(config, "RERANKER_REVISION", None),
-            max_length=config.RERANK_MAX_LEN,
-        )
-
-    return _get(("rerank", model_name, remote_url), build)
+        health = _remote_health(url) if url else {}
+        if health:
+            client = RemoteCrossEncoderClient(url, name, strict_remote=_runtime_remote_strict)
+            client.remote_device = health.get("device")
+            return client
+        if url and _runtime_remote_strict:
+            raise ConnectionError("The configured remote worker is offline; local CPU fallback is disabled.")
+        return _local_reranker(name, None)
+    return _get(("rerank", name, url), build)

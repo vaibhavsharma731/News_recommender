@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from db.connection import get_db
 from db.dataset_repository import DatasetRepository
+from src import model_registry
 
 router = APIRouter(prefix="/api/datasets", tags=["Datasets"])
 
@@ -23,11 +24,14 @@ class CreateDatasetPayload(BaseModel):
     name: str = Field(..., min_length=2, max_length=100, description="Display name for the dataset")
     description: Optional[str] = Field("", description="Optional purpose or notes for this dataset")
     dataset_id: Optional[str] = Field(None, max_length=64, description="Optional custom unique dataset ID")
-    pipeline_type: Optional[str] = Field("precomputed", description="Pipeline type: 'precomputed' or 'live'")
+    pipeline_type: Optional[str] = Field("cached", description="Pipeline type: 'cached' or 'live'")
+    remote_model_url: Optional[str] = Field(
+        None, max_length=500, description="Optional changing Kaggle/Cloudflare worker URL for cached precompute"
+    )
 
 
 class CloneDatasetPayload(BaseModel):
-    source_dataset_id: str = Field("default", description="Source dataset ID to copy articles from")
+    source_dataset_id: str = Field("default", description="Source dataset ID; default selects the primary cached dataset")
     with_embeddings: bool = Field(True, description="Whether to copy 384d embedding vectors")
 
 
@@ -42,17 +46,24 @@ def list_datasets(pipeline_type: Optional[str] = None, db: Session = Depends(get
 def create_dataset(payload: CreateDatasetPayload, db: Session = Depends(get_db)):
     """Creates a new isolated PostgreSQL schema with independent articles and recommendations tables."""
     try:
+        pipeline_type = payload.pipeline_type or "cached"
+        if payload.remote_model_url and pipeline_type != "cached":
+            raise ValueError("A remote model worker can only be attached to a cached precompute dataset.")
+        model_status = None
+        if payload.remote_model_url:
+            model_status = model_registry.server_models.configure_remote(payload.remote_model_url)
         ds = DatasetRepository.create_dataset(
             db,
             name=payload.name,
             description=payload.description,
             dataset_id=payload.dataset_id,
-            pipeline_type=payload.pipeline_type or "precomputed",
+            pipeline_type=pipeline_type,
         )
         return {
             "status": "success",
             "message": f"Isolated dataset '{ds['name']}' created successfully.",
             "dataset": ds,
+            "model_status": model_status,
         }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -73,7 +84,7 @@ def get_dataset(dataset_id: str, db: Session = Depends(get_db)):
 def delete_dataset(dataset_id: str, db: Session = Depends(get_db)):
     """
     Deletes an isolated experimental dataset and drops its PostgreSQL schema.
-    Protected datasets (like 'default'/public) cannot be deleted.
+    Protected datasets cannot be deleted.
     """
     try:
         ds_info = DatasetRepository.get_dataset(db, dataset_id)

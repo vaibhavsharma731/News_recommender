@@ -737,3 +737,32 @@
   border: 1px solid rgba(239, 68, 68, 0.25);
   margin-left: 6px;
 }
+
+#cached-job-controls { margin-bottom: 1rem; }
+#cached-job-controls .device-light { opacity: .55; margin-inline: .35rem; }
+#cached-job-controls .device-light.active { opacity: 1; color: var(--brand-primary); font-weight: bold; }
+@media (prefers-reduced-motion: no-preference) {
+  #cached-job-controls .device-light.active { animation: inference-pulse 1.3s ease-in-out infinite alternate; }
+}
+@keyframes inference-pulse { to { opacity: .55; } }
+/* Runtime notebook worker connection for cached precompute. */
+.worker-connect-row {
+  display: grid;
+  grid-template-columns: minmax(180px, .8fr) minmax(260px, 1.5fr) auto minmax(130px, auto);
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+}
+.worker-connect-row > div { display: grid; gap: 3px; }
+.worker-connect-row strong { color: var(--text-primary); font-size: .84rem; }
+.worker-connect-row span { color: var(--text-muted); font-size: .72rem; }
+.worker-connect-row .select-input { width: 100%; min-width: 0; }
+.worker-connect-row .worker-status-ready { color: var(--color-success); }
+.worker-connect-row .worker-status-error { color: var(--color-danger, #ef4444); }
+@media (max-width: 900px) {
+  .worker-connect-row { grid-template-columns: minmax(0, 1fr); }
+}

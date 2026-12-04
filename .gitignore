@@ -16,6 +16,12 @@ data/
 # Local development helpers and ad-hoc audit scripts
 scratch/
 scripts/
+!scripts/
+scripts/*
+!scripts/backfill_story_metadata.py
+!scripts/benchmark_live_story.py
+!scripts/explain_live_retrieval.py
+!scripts/evaluate_live_judgments.py
 
 # Notebooks and remote-GPU utilities
 *.ipynb

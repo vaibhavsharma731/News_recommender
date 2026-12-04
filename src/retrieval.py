@@ -13,20 +13,11 @@ does not care which one is in use:
 """
 import hashlib
 import math
-import os
 import re
 import time
 from collections import Counter, defaultdict
 
 import numpy as np
-import torch
-
-# Use all available CPU cores for PyTorch matrix operations
-if torch.cuda.is_available():
-    DEVICE = "cuda"
-else:
-    DEVICE = "cpu"
-    torch.set_num_threads(max(1, os.cpu_count() or 4))
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
 
 import config
@@ -402,6 +393,27 @@ class BM25Index:
             for pos, tf_tilde in self.postings.get(term, []):
                 # Standard BM25F term saturation on the field-weighted normalized frequency
                 result[pos] += weight * idf * (tf_tilde * (self.k1 + 1.0)) / (tf_tilde + self.k1)
+        return result
+
+    def scores_for_positions(self, query: str, positions: list[int]) -> dict[int, float]:
+        """Return BM25F scores only for requested document positions.
+
+        Incremental maintenance usually needs a score for a handful of newly
+        admitted documents.  Materialising a corpus-sized score vector for each
+        old source article turns that small update into an expensive retrieval.
+        """
+        wanted = set(positions)
+        result = {pos: 0.0 for pos in wanted}
+        if not wanted:
+            return result
+        _, _, expanded_terms = self.normalize_query(query)
+        for term, weight in expanded_terms:
+            idf = self.idf.get(term, 0.0)
+            if idf <= 0.0:
+                continue
+            for pos, tf_tilde in self.postings.get(term, []):
+                if pos in wanted:
+                    result[pos] += weight * idf * (tf_tilde * (self.k1 + 1.0)) / (tf_tilde + self.k1)
         return result
 
     def query_expand(self, query: str) -> list[str]:

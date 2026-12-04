@@ -75,7 +75,9 @@ class Recommender:
         # Computed once at engine load, not on every request (zero pandas .iloc in hot loops).
         try:
             dates_dt = pd.to_datetime(self.articles["date"], utc=True, errors="coerce")
-            self._date_ns = dates_dt.values.astype("int64")
+            # Pandas may expose datetime64[us] on newer versions. Normalize to
+            # nanoseconds before comparing against Timestamp.value or day windows.
+            self._date_ns = dates_dt.to_numpy(dtype="datetime64[ns]").astype("int64")
             self._date_sorted_positions = list(np.argsort(-self._date_ns))
             # FIX #15: cache max_date once — avoids a full pandas column scan per candidate per request
             self._max_date = self.articles["date"].max()
@@ -126,7 +128,8 @@ class Recommender:
     def recommend(self, query: str = None, article_id=None, user_history: list = None,
                   top_k: int = config.TOP_K, method: str = "hybrid+rerank",
                   use_boosts: bool = True, diversify: bool = True, calibrate: bool = True,
-                  section: str = None, candidate_strategy: str = "quota") -> Result:
+                  section: str = None, subsection: str = None,
+                  date_from=None, date_to=None, candidate_strategy: str = "quota") -> Result:
         """Give EITHER `article_id` (recommend similar articles) OR `query` (free text) OR `user_history` (personalized for user)."""
         notes = list(self.notes)
         if method == "hybrid+rerank" and self.reranker is None:
@@ -208,6 +211,23 @@ class Recommender:
                     blocked[self.id_to_pos[hid]] = True
         if section:
             blocked |= (self.articles["section"] != section).to_numpy()
+        if subsection:
+            blocked |= (
+                self.articles["subsection"].fillna("").astype(str).str.casefold()
+                != str(subsection).strip().casefold()
+            ).to_numpy()
+        if date_from or date_to:
+            # Candidate filtering happens before BM25/dense top-k selection, so
+            # restrictive discovery filters cannot be lost after retrieval.
+            valid_dates = self._date_ns > 0
+            allowed = valid_dates.copy()
+            if date_from:
+                start = pd.Timestamp(date_from, tz="UTC").value
+                allowed &= self._date_ns >= start
+            if date_to:
+                end = (pd.Timestamp(date_to, tz="UTC") + pd.Timedelta(days=1)).value
+                allowed &= self._date_ns < end
+            blocked |= ~allowed
 
         # --- 1 + 2. search and fuse ---------------------------------------
         bm25_rank = self._rank(bm25_scores, blocked, config.N_RETRIEVE, min_score=1e-9)

@@ -4,7 +4,9 @@ and ingestion job management.
 """
 from typing import List, Optional, Dict, Any, Union
 import re
-from datetime import datetime, timedelta
+from datetime import date as date_type, datetime, time as datetime_time, timedelta, timezone
+from zoneinfo import ZoneInfo
+import config
 import numpy as np
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, func, or_, text
@@ -12,6 +14,117 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from .models import Article, ArticleRecommendation, IngestionJob
 from src.scoring import parse_ids
+
+
+LIVE_PUBLICATION_ZONE = ZoneInfo("Asia/Kolkata")
+
+
+def publication_year_bounds(year, zone):
+    return datetime(year, 1, 1, tzinfo=zone), datetime(year + 1, 1, 1, tzinfo=zone)
+
+
+_LIVE_FILTERS = "AND (:exclude IS NULL OR id <> :exclude) AND (:section IS NULL OR section = :section)"
+
+
+def live_lexical_query(db, query, *, year_filter="", rank_arms=None):
+    """Build the lexical branch used by serving and EXPLAIN. Bind exclude, section and limit at execution."""
+    params = {"q": query}
+    compact = db.execute(text(
+        "SELECT to_regclass(format('%I.article_story_search', current_schema())) IS NOT NULL"
+    )).scalar()
+    if compact:
+        source = "article_story_search"
+        document = "document"
+    else:
+        source = "articles"
+        document = "to_tsvector('simple', coalesce(story_terms_text, ''))"
+
+    if compact and rank_arms:
+        params["arms"] = rank_arms
+        params["vocab"] = sorted(set(re.findall("[a-z0-9]+", query)))
+        # Rank every GIN match. For ranking, an arm containing an
+        # absent word is false in every positional window of this document.
+        # ts_rank_cd also counts positions of query words in *inactive* arms
+        # when measuring gaps. Preserve these words in an impossible AND arm
+        # with a known absent word. Thus both covers and gap lengths survive.
+        return f"""
+            WITH hits AS MATERIALIZED (
+                SELECT id, date, ts_delete(document, ARRAY(
+                    SELECT w FROM unnest(tsvector_to_array(document)) w
+                    WHERE w <> ALL(CAST(:vocab AS text[]))
+                )) AS doc
+                FROM article_story_search
+                WHERE document @@ to_tsquery('simple', :q) {_LIVE_FILTERS} {year_filter}
+            ), inputs AS MATERIALIZED (
+                -- ts_delete retains original positions. Templated articles often
+                -- have identical query positions and can share one exact score.
+                SELECT doc, tsvector_to_array(doc) AS words FROM (SELECT DISTINCT doc FROM hits) d
+            ), arms AS MATERIALIZED (
+                SELECT expr, ARRAY(SELECT (regexp_matches(expr, '[a-z0-9]+', 'g'))[1]) AS required
+                FROM unnest(CAST(:arms AS text[])) expr
+            ), reduced AS MATERIALIZED (
+                SELECT g.words, (SELECT string_agg('(' || expr || ')', ' | ')
+                                 FROM arms WHERE required <@ g.words) AS expr
+                FROM (SELECT DISTINCT words FROM inputs) g
+            ), queries AS MATERIALIZED (
+                SELECT words, CASE
+                    WHEN expr IS NULL OR length(expr) >= length(:q)
+                        OR (extra IS NOT NULL AND absent IS NULL) THEN to_tsquery('simple', :q)
+                    WHEN extra IS NULL THEN CAST(expr AS tsquery)
+                    ELSE CAST(expr || ' | ((' || extra || ') & ' || absent || ')' AS tsquery)
+                END AS query
+                FROM reduced
+                CROSS JOIN LATERAL (
+                    SELECT string_agg(w, ' | ') AS extra FROM unnest(words) w
+                    WHERE w <> ALL(tsvector_to_array(to_tsvector('simple', expr)))
+                ) orphan
+                CROSS JOIN LATERAL (
+                    SELECT (SELECT w FROM unnest(CAST(:vocab AS text[])) w
+                            WHERE NOT (w = ANY(words)) LIMIT 1) AS absent
+                ) missing
+            ), scores AS MATERIALIZED (
+                SELECT doc, ts_rank_cd(doc, queries.query) AS score FROM inputs JOIN queries USING (words)
+            )
+            SELECT id, score FROM hits JOIN scores USING (doc)
+            ORDER BY score DESC, date DESC NULLS LAST, id LIMIT :limit
+        """, params
+
+    matching = f"""SELECT id, date, {document} AS document FROM {source}
+                   WHERE {document} @@ to_tsquery('simple', :q) {_LIVE_FILTERS} {year_filter}"""
+    if compact and not any(operator in query for operator in ("(", ")", "&")):
+        arms = query.split(" | ")
+        words = list(dict.fromkeys(arm for arm in arms if re.fullmatch("[a-z0-9]+", arm)))
+        phrases = [arm for arm in arms if arm not in words]
+        if words:
+            # For unweighted documents matching only singleton OR arms, each
+            # matching position is a one-word cover, so rank_cd orders by count.
+            # Keep that group's top k, plus every phrase match. PostgreSQL scores
+            # the union with the original query, preserving ties across groups.
+            counts = []
+            for i, word in enumerate(words):
+                key = f"word_{i}"
+                params[key] = word
+                counts.append(f"coalesce(CAST(term_counts ->> :{key} AS integer), 0)")
+            params["words"] = " | ".join(words)
+            word_filter = ""
+            phrase_rows = ""
+            if phrases:
+                params["phrases"] = " | ".join(phrases)
+                word_filter = "AND NOT (document @@ to_tsquery('simple', :phrases))"
+                phrase_rows = f"""UNION ALL SELECT id, date, document FROM article_story_search
+                    WHERE document @@ to_tsquery('simple', :phrases) {_LIVE_FILTERS} {year_filter}"""
+            matching = f"""
+                (SELECT id, date, document FROM article_story_search
+                 WHERE document @@ to_tsquery('simple', :words) {word_filter} {_LIVE_FILTERS} {year_filter}
+                 ORDER BY ({' + '.join(counts)}) DESC, date DESC NULLS LAST, id LIMIT :limit)
+                {phrase_rows}
+            """
+
+    return f"""
+        SELECT id, ts_rank_cd(document, to_tsquery('simple', :q)) AS score
+        FROM ({matching}) AS candidates
+        ORDER BY score DESC, date DESC NULLS LAST, id LIMIT :limit
+    """, params
 
 
 class ArticleRepository:
@@ -25,24 +138,56 @@ class ArticleRepository:
         return db.query(Article).filter(Article.id == article_id).first()
 
     @staticmethod
-    def count_articles(
-        db: Session,
-        model_version: str = "384d",
-        section: Optional[str] = None,
-        search: Optional[str] = None,
-    ) -> int:
-        q = db.query(func.count(Article.id))
+    def _article_filters(
+        section=None, subsection=None, search=None, year=None, title=None,
+        date_from=None, date_to=None, year_zone=timezone.utc,
+    ):
+        """Build the single filter set shared by article counts and listings."""
+        filters = []
         if section:
-            q = q.filter(Article.section.ilike(f"%{section}%"))
+            filters.append(Article.section == str(section))
+        if subsection:
+            filters.append(Article.subsection == str(subsection))
         if search:
-            search_pattern = f"%{search}%"
-            q = q.filter(
-                or_(
-                    Article.title.ilike(search_pattern),
-                    Article.description.ilike(search_pattern),
+            # Match the existing live-schema GIN expression. Prefix lexemes keep
+            # type-ahead discovery useful without a corpus-wide ILIKE scan.
+            terms = re.findall(r"[a-z0-9]+", str(search).casefold())
+            if terms:
+                document = func.to_tsvector(
+                    "english",
+                    func.coalesce(Article.title, "") + " " + func.coalesce(Article.description, ""),
                 )
-            )
-        return q.scalar() or 0
+                filters.append(document.op("@@")(
+                    func.to_tsquery("english", " & ".join(f"{term}:*" for term in terms))
+                ))
+        if title:
+            filters.append(Article.title.icontains(title, autoescape=True))
+        if year:
+            start, end = publication_year_bounds(year, year_zone)
+            filters.extend([Article.date >= start, Article.date < end])
+        if date_from:
+            start = date_from
+            if isinstance(start, date_type) and not isinstance(start, datetime):
+                start = datetime.combine(start, datetime_time.min, tzinfo=year_zone)
+            filters.append(Article.date >= start)
+        if date_to:
+            end = date_to
+            if isinstance(end, date_type) and not isinstance(end, datetime):
+                end = datetime.combine(end + timedelta(days=1), datetime_time.min, tzinfo=year_zone)
+            filters.append(Article.date < end)
+        return filters
+
+    @staticmethod
+    def count_articles(
+        db: Session, model_version: str = "384d", section: Optional[str] = None,
+        subsection: Optional[str] = None, search: Optional[str] = None,
+        year: Optional[int] = None, title: Optional[str] = None,
+        date_from=None, date_to=None, year_zone=timezone.utc,
+    ) -> int:
+        filters = ArticleRepository._article_filters(
+            section, subsection, search, year, title, date_from, date_to, year_zone
+        )
+        return db.query(func.count(Article.id)).filter(*filters).scalar() or 0
 
     @staticmethod
     def count_embedded_articles(db: Session) -> int:
@@ -54,21 +199,37 @@ class ArticleRepository:
         limit: int = 50,
         offset: int = 0,
         section: Optional[str] = None,
+        subsection: Optional[str] = None,
         search: Optional[str] = None,
         model_version: str = "384d",
+        year: Optional[int] = None,
+        title: Optional[str] = None,
+        random_order: bool = False,
+        sort: str = "newest",
+        date_from=None,
+        date_to=None,
+        year_zone=timezone.utc,
     ) -> List[Any]:
-        query = db.query(Article)
-        if section:
-            query = query.filter(Article.section.ilike(f"%{section}%"))
-        if search:
-            search_pattern = f"%{search}%"
-            query = query.filter(
-                or_(
-                    Article.title.ilike(search_pattern),
-                    Article.description.ilike(search_pattern)
-                )
-            )
-        return query.order_by(desc(Article.date).nulls_last()).offset(offset).limit(limit).all()
+        filters = ArticleRepository._article_filters(
+            section, subsection, search, year, title, date_from, date_to, year_zone
+        )
+        query = db.query(Article).filter(*filters)
+        if random_order:
+            # Sort narrow IDs, then hydrate only the requested sample.
+            sample = db.query(Article.id).filter(*filters).order_by(func.random()).limit(limit)
+            return db.query(Article).filter(Article.id.in_(sample)).all()
+        ordering = (
+            (Article.date.asc().nulls_last(), Article.id.asc())
+            if sort == "oldest"
+            else (Article.date.desc().nulls_last(), Article.id.asc())
+        )
+        return query.order_by(*ordering).offset(offset).limit(limit).all()
+
+    @staticmethod
+    def article_years(db: Session, zone_name: str = "UTC") -> List[int]:
+        """Years with dated stories; archive navigation is intentionally cheap and bounded."""
+        rows = db.query(func.extract("year", func.timezone(zone_name, Article.date))).filter(Article.date.isnot(None)).distinct().all()
+        return sorted((int(row[0]) for row in rows if row[0]), reverse=True)
 
     @staticmethod
     def list_articles_ranked_by_confidence(
@@ -76,7 +237,10 @@ class ArticleRepository:
         limit: int = 50,
         offset: int = 0,
         section: Optional[str] = None,
+        subsection: Optional[str] = None,
         model_version: str = "384d",
+        search=None, year=None, title=None, date_from=None, date_to=None,
+        year_zone=timezone.utc,
     ) -> List[Any]:
         """
         List articles ordered by how CONFIDENT their precomputed recommendations are.
@@ -87,8 +251,9 @@ class ArticleRepository:
         query = db.query(Article).outerjoin(
             ArticleRecommendation, ArticleRecommendation.article_id == Article.id
         )
-        if section:
-            query = query.filter(Article.section.ilike(f"%{section}%"))
+        query = query.filter(*ArticleRepository._article_filters(
+            section, subsection, search, year, title, date_from, date_to, year_zone
+        ))
         return (
             query.group_by(Article.id)
             .order_by(desc(confidence), desc(rec_count), desc(Article.date).nulls_last(), Article.id)
@@ -101,6 +266,35 @@ class ArticleRepository:
     def get_sections(db: Session, model_version: str = "384d") -> List[str]:
         results = db.query(Article.section).distinct().filter(Article.section.isnot(None)).all()
         return sorted([r[0] for r in results if r[0]])
+
+    @staticmethod
+    def get_section_facets(db: Session) -> Dict[str, Any]:
+        """Return dataset-scoped section/subsection values with one compact query."""
+        rows = (
+            db.query(Article.section, Article.subsection)
+            .filter(or_(Article.section.isnot(None), Article.subsection.isnot(None)))
+            .distinct()
+            .all()
+        )
+        mapping: Dict[str, set] = {}
+        all_subsections = set()
+        for raw_section, raw_subsection in rows:
+            section = str(raw_section or "").strip()
+            subsection = str(raw_subsection or "").strip()
+            if section:
+                mapping.setdefault(section, set())
+                if subsection:
+                    mapping[section].add(subsection)
+            if subsection:
+                all_subsections.add(subsection)
+        return {
+            "sections": sorted(mapping, key=str.casefold),
+            "subsections": sorted(all_subsections, key=str.casefold),
+            "section_subsections": {
+                section: sorted(values, key=str.casefold)
+                for section, values in sorted(mapping.items(), key=lambda item: item[0].casefold())
+            },
+        }
 
     @staticmethod
     def get_trending_in_section(
@@ -133,6 +327,25 @@ class ArticleRepository:
             .limit(limit)
             .all()
         )
+
+    @staticmethod
+    def live_section_reading(db, section, exclude_ids, as_of, year, limit, embedding):
+        # Consider a bounded popular pool so sparse year/section filters still fill
+        # the list. Compare its stored vectors only when the source has one.
+        pool = db.query(Article.id, Article.title, Article.url, Article.section, Article.date,
+                        Article.page_views, Article.embedding).filter(
+            Article.section == section, Article.date <= as_of, Article.id.notin_(exclude_ids)
+        )
+        if year:
+            start, end = publication_year_bounds(year, LIVE_PUBLICATION_ZONE)
+            pool = pool.filter(Article.date >= start, Article.date < end)
+        pool = pool.order_by(Article.page_views.desc().nulls_last(), Article.date.desc(),
+                             Article.id).limit(max(config.LIVE_CANDIDATE_LIMIT, limit)).subquery()
+        cols = pool.c
+        query = db.query(cols.id, cols.title, cols.url, cols.section, cols.date, cols.page_views)
+        if embedding is not None:
+            query = query.order_by(cols.embedding.cosine_distance(embedding).asc().nulls_last())
+        return query.order_by(cols.page_views.desc().nulls_last(), cols.date.desc(), cols.id).limit(limit).all()
 
     @staticmethod
     def corpus_rows(arts: List[Article], camel_keys: bool = False) -> List[dict]:
@@ -177,13 +390,219 @@ class ArticleRepository:
         """One INSERT ... ON CONFLICT per chunk instead of a SELECT per article."""
         if not rows:
             return
+        from src.story_signals import extract_story_signals
+        for row in rows:
+            if "story_identifiers" not in row:
+                signals = extract_story_signals(row.get("title", ""), row.get("description", ""), row.get("body", ""))
+                row.update({
+                    "story_identifiers": signals["identifiers"], "story_terms": signals["terms"],
+                    "story_terms_text": signals["terms_text"], "story_events": signals["events"],
+                    "story_election_years": signals["election_years"],
+                })
         update_cols = [column for column in rows[0].keys() if column != "id"]
         for i in range(0, len(rows), chunk):
             stmt = pg_insert(Article).values(rows[i:i + chunk])
             set_ = {column: stmt.excluded[column] for column in update_cols}
             set_["updated_at"] = func.now()
             db.execute(stmt.on_conflict_do_update(index_elements=[Article.id], set_=set_))
+        # Maintain normalized forward/reverse editorial links in the same schema.
+        if db.execute(text("SELECT to_regclass('article_links')")).scalar():
+            source_ids = [str(row["id"]) for row in rows]
+            db.execute(text("DELETE FROM article_links WHERE source_article_id = ANY(:ids)"), {"ids": source_ids})
+            links = [
+                {"source": str(row["id"]), "target": str(target)}
+                for row in rows for target in parse_ids(row.get("linked_ids"))
+                if str(target) and str(target) != str(row["id"])
+            ]
+            if links:
+                db.execute(text("""
+                    INSERT INTO article_links (source_article_id, target_article_id)
+                    VALUES (:source, :target) ON CONFLICT DO NOTHING
+                """), links)
         db.commit()
+
+    @staticmethod
+    def retrieve_live_story_candidates(
+        db: Session, *, embedding=None, story_terms=None, story_identifiers=None,
+        source_id: Optional[str] = None, section: Optional[str] = None,
+        branch_limit: int = 50, final_limit: int = 80, mark_stage=None,
+        focus_lexical: bool = False, year: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        """Independent bounded HNSW, lexical, identifier and editorial-link branches."""
+        from src.story_signals import lexical_tsquery, focused_story_query
+
+        vec = None
+        if embedding is not None:
+            raw = embedding.tolist() if hasattr(embedding, "tolist") else list(embedding)
+            vec = "[" + ",".join(str(float(x)) for x in raw) + "]"
+        if focus_lexical:
+            lex_q, rank_arms = focused_story_query(story_terms or [])
+        else:
+            lex_q, rank_arms = lexical_tsquery(story_terms or []), []
+        identifiers = [str(x) for x in (story_identifiers or []) if str(x)]
+        merged: Dict[str, Dict[str, Any]] = {}
+
+        def add(rows, branch, score_key):
+            for rank, row in enumerate(rows, start=1):
+                aid = str(row.id)
+                item = merged.setdefault(aid, {"id": aid, "branches": [], "rrf_score": 0.0,
+                                               "dense_score": 0.0, "lexical_score": 0.0,
+                                               "identifier_score": 0.0, "linked": False,
+                                               "vector_strategy": "none"})
+                item["branches"].append(branch)
+                item["rrf_score"] += 1.0 / (60.0 + rank)
+                item[score_key] = max(float(getattr(row, "score", 0.0) or 0.0), item[score_key])
+                strategy = getattr(row, "vector_strategy", None)
+                if strategy:
+                    item["vector_strategy"] = str(strategy)
+                if branch == "editorial_link":
+                    item["linked"] = True
+
+        year_filter = "AND date >= :year_start AND date < :year_end" if year else ""
+        common = f"{_LIVE_FILTERS} {year_filter}"
+        params = {"exclude": source_id, "section": section, "limit": branch_limit}
+        if year:
+            params["year_start"], params["year_end"] = publication_year_bounds(year, LIVE_PUBLICATION_ZONE)
+        if mark_stage:
+            mark_stage("retrieval_setup")
+        if vec:
+            ef_search = max(int(config.LIVE_HNSW_EF_SEARCH), branch_limit * 2)
+            db.execute(text(f"SET LOCAL hnsw.ef_search = {max(40, min(400, ef_search))}"))
+            has_vector_filter = bool(section or year)
+            if has_vector_filter:
+                threshold = int(config.LIVE_EXACT_KNN_MAX_ROWS)
+                pool_probe = int(db.execute(text(f"""
+                    SELECT COUNT(*) FROM (
+                        SELECT 1 FROM articles WHERE TRUE {common}
+                        LIMIT :probe_limit
+                    ) eligible_probe
+                """), {**params, "probe_limit": threshold + 1}).scalar() or 0)
+                if pool_probe <= threshold:
+                    db.execute(text("SET LOCAL hnsw.iterative_scan = 'off'"))
+                    vector_sql = f"""
+                        WITH exact_pool AS MATERIALIZED (
+                            SELECT id, embedding FROM articles
+                            WHERE embedding IS NOT NULL {common}
+                        )
+                        SELECT id, 1.0 - (embedding <=> CAST(:v AS vector)) AS score,
+                               'exact'::text AS vector_strategy
+                        FROM exact_pool
+                        ORDER BY embedding <=> CAST(:v AS vector) LIMIT :limit
+                    """
+                else:
+                    db.execute(text("SET LOCAL hnsw.iterative_scan = 'relaxed_order'"))
+                    db.execute(text(
+                        f"SET LOCAL hnsw.max_scan_tuples = "
+                        f"{max(1000, min(20000, int(config.LIVE_HNSW_MAX_SCAN_TUPLES)))}"
+                    ))
+                    vector_sql = f"""
+                        WITH ann_scan AS MATERIALIZED (
+                            SELECT id, embedding <=> CAST(:v AS vector) AS distance
+                            FROM articles WHERE embedding IS NOT NULL {common}
+                            ORDER BY distance LIMIT :limit
+                        )
+                        SELECT id, 1.0 - distance AS score,
+                               'hnsw'::text AS vector_strategy
+                        FROM ann_scan ORDER BY distance + 0
+                    """
+                vector_params = {**params, "v": vec}
+            else:
+                db.execute(text("SET LOCAL hnsw.iterative_scan = 'off'"))
+                vector_sql = f"""
+                    SELECT id, 1.0 - (embedding <=> CAST(:v AS vector)) AS score,
+                           'hnsw'::text AS vector_strategy
+                    FROM articles WHERE embedding IS NOT NULL {common}
+                    ORDER BY embedding <=> CAST(:v AS vector) LIMIT :limit
+                """
+                vector_params = {**params, "v": vec}
+            rows = db.execute(text(vector_sql), vector_params).fetchall()
+            add(rows, "dense", "dense_score")
+            if mark_stage:
+                mark_stage("dense")
+        if lex_q:
+            sql, lex_params = live_lexical_query(db, lex_q, year_filter=year_filter, rank_arms=rank_arms)
+            rows = db.execute(text(sql), {**params, **lex_params}).fetchall()
+            add(rows, "distinctive_lexical", "lexical_score")
+            if mark_stage:
+                mark_stage("lexical")
+        if identifiers:
+            rows = db.execute(text(f"""
+                SELECT id, cardinality(ARRAY(SELECT unnest(story_identifiers)
+                       INTERSECT SELECT unnest(CAST(:ids AS text[]))))::float AS score
+                FROM articles WHERE story_identifiers && CAST(:ids AS text[]) {common}
+                ORDER BY score DESC, date DESC NULLS LAST, id ASC LIMIT :limit
+            """), {**params, "ids": identifiers}).fetchall()
+            add(rows, "story_identifier", "identifier_score")
+            if mark_stage:
+                mark_stage("identifiers")
+        if source_id and db.execute(text("SELECT to_regclass('article_links')")).scalar():
+            rows = db.execute(text(f"""
+                SELECT a.id,
+                       1.0::float AS score
+                FROM article_links l
+                JOIN articles a ON a.id = CASE WHEN l.source_article_id=:source
+                                                THEN l.target_article_id ELSE l.source_article_id END
+                WHERE (l.source_article_id=:source OR l.target_article_id=:source)
+                  AND (:section IS NULL OR a.section=:section) {year_filter}
+                ORDER BY a.id ASC LIMIT :limit
+            """), {**params, "source": source_id}).fetchall()
+            add(rows, "editorial_link", "identifier_score")
+
+        if source_id and mark_stage:
+            mark_stage("editorial_links")
+
+        # High-precision branches cannot be crowded out by dense topical neighbours.
+        ordered = sorted(merged.values(), key=lambda x: (
+            not (x["linked"] or x["identifier_score"] > 0), -x["rrf_score"], x["id"]
+        ))[:final_limit]
+        if not ordered:
+            return []
+        ids = [x["id"] for x in ordered]
+        # Score the same PostgreSQL query for every shortlisted article. This
+        # does not grant a lexical branch vote to an HNSW-only candidate.
+        lexical_ids = [x["id"] for x in ordered if "distinctive_lexical" in x["branches"]]
+        doc_sql = "to_tsvector('simple', coalesce(story_terms_text, ''))"
+        query_sql = "to_tsquery('simple', :lex_q)"
+        lexical_projection = (f"CASE WHEN id <> ALL(:lexical_ids) AND {doc_sql} @@ {query_sql} "
+                              f"THEN ts_rank_cd({doc_sql}, {query_sql}) ELSE 0 END"
+                              if lex_q and focus_lexical else "0")
+        rows = db.execute(text(f"""
+            SELECT id,title,description,section,subsection,date,url,image,page_views,unique_users,
+                   linked_ids,is_live,vector_send(embedding) AS embedding,story_identifiers,story_terms,story_election_years,
+                   {lexical_projection} AS exact_lexical
+            FROM articles WHERE id = ANY(:ids)
+        """), {"ids": ids, "lex_q": lex_q, "lexical_ids": lexical_ids}).fetchall()
+        article_map = {str(r.id): r for r in rows}
+        source_vector = None if embedding is None else np.asarray(embedding, dtype=np.float32)
+        source_norm = np.linalg.norm(source_vector) if source_vector is not None else 0
+        results = []
+        for item in ordered:
+            r = article_map.get(item["id"])
+            if not r:
+                continue
+            item["lexical_score"] = max(item["lexical_score"], float(r.exact_lexical))
+            item.update({
+                "title": r.title or "", "description": r.description or "",
+                "section": r.section or "", "subsection": r.subsection or "",
+                "date": r.date, "url": r.url or "", "image": r.image or "",
+                "page_views": int(r.page_views or 0), "unique_users": int(r.unique_users or 0),
+                "linked_ids": r.linked_ids, "is_live": bool(r.is_live),
+                # pgvector binary format: two int16 header fields, then network-order float32s.
+                "embedding": (np.frombuffer(r.embedding, dtype=">f4", offset=4).astype(np.float32)
+                              if r.embedding is not None else None),
+                "story_identifiers": r.story_identifiers or [], "story_terms_list": r.story_terms or [],
+                "story_election_years": r.story_election_years or [],
+            })
+            # Keyword/identifier/link candidates also have stored vectors. A zero
+            # score here used to incorrectly reject everything outside HNSW's top k.
+            # This bounded exact comparison does not add a retrieval-branch vote.
+            if source_vector is not None and item["embedding"] is not None:
+                b = item["embedding"]
+                denominator = float(source_norm * np.linalg.norm(b))
+                if source_vector.shape == b.shape and denominator > 0:
+                    item["dense_score"] = float(np.clip(np.dot(source_vector, b) / denominator, -1.0, 1.0))
+            results.append(item)
+        return results
 
     @staticmethod
     def bulk_set_embeddings(db: Session, ids: List[str], vectors, chunk: int = 500):
@@ -193,6 +612,35 @@ class ArticleRepository:
                 for article_id, vector in zip(ids[i:i + chunk], vectors[i:i + chunk])
             ])
         db.commit()
+
+    @staticmethod
+    def backfill_story_metadata(db: Session, batch_size: int = 500) -> int:
+        """Idempotent/resumable live metadata backfill; embeddings are untouched."""
+        from src.story_signals import extract_story_signals
+        rows = (db.query(Article).filter(Article.story_terms_text.is_(None))
+                .order_by(Article.id).limit(batch_size)
+                .with_for_update(skip_locked=True).all())
+        if not rows:
+            return 0
+        payload = []
+        for article in rows:
+            signals = extract_story_signals(article.title, article.description or "", article.body or "")
+            payload.append({
+                "id": article.id, "story_identifiers": signals["identifiers"],
+                "story_terms": signals["terms"], "story_terms_text": signals["terms_text"],
+                "story_events": signals["events"], "story_election_years": signals["election_years"],
+            })
+        db.bulk_update_mappings(Article, payload)
+        db.commit()
+        # Reuse upsert link maintenance without rewriting article content.
+        if db.execute(text("SELECT to_regclass('article_links')")).scalar():
+            for article in rows:
+                db.execute(text("DELETE FROM article_links WHERE source_article_id=:source"), {"source": article.id})
+                links = [{"source": article.id, "target": target} for target in parse_ids(article.linked_ids)]
+                if links:
+                    db.execute(text("INSERT INTO article_links(source_article_id,target_article_id) VALUES (:source,:target) ON CONFLICT DO NOTHING"), links)
+            db.commit()
+        return len(rows)
 
     # ──────────────────────────────────────────────────────────────────────────
     # Precomputed Recommendations
@@ -235,6 +683,55 @@ class ArticleRepository:
             db.commit()
 
     @staticmethod
+    def invalidate_candidate_pairs(db: Session, article_ids: List[str]) -> None:
+        """An edited article invalidates neural scores in both pair directions."""
+        if not article_ids:
+            return
+        params = {"ids": list(article_ids)}
+        db.execute(text("""
+            DELETE FROM recommendation_candidate_cache
+            WHERE article_id = ANY(:ids) OR candidate_article_id = ANY(:ids)
+        """), params)
+        db.execute(text("""
+            UPDATE article_recommendations SET rerank_score = NULL
+            WHERE article_id = ANY(:ids) OR recommended_article_id = ANY(:ids)
+        """), params)
+
+    @staticmethod
+    def replace_candidate_cache(
+        db: Session, article_id: str, candidates: List[Dict[str, Any]]
+    ) -> None:
+        """Replace one source article's bounded reranked candidate shortlist.
+
+        The active schema is selected by the caller.  This cache is an internal
+        maintenance structure and never changes the reader-facing top-10 API.
+        """
+        db.execute(text("DELETE FROM recommendation_candidate_cache WHERE article_id = :article_id"),
+                   {"article_id": article_id})
+        if not candidates:
+            return
+        db.execute(text("""
+            INSERT INTO recommendation_candidate_cache (
+                article_id, candidate_article_id, bm25_score, dense_score,
+                rerank_score, bm25_rank, dense_rank, self_bm25, pipeline_version
+            ) VALUES (
+                :article_id, :candidate_article_id, :bm25_score, :dense_score,
+                :rerank_score, :bm25_rank, :dense_rank, :self_bm25, :pipeline_version
+            )
+        """), candidates)
+
+    @staticmethod
+    def get_candidate_cache(db: Session, article_id: str) -> List[Dict[str, Any]]:
+        rows = db.execute(text("""
+            SELECT candidate_article_id, bm25_score, dense_score, rerank_score,
+                   bm25_rank, dense_rank, self_bm25, pipeline_version
+            FROM recommendation_candidate_cache
+            WHERE article_id = :article_id
+            ORDER BY dense_rank NULLS LAST, bm25_rank NULLS LAST, candidate_article_id
+        """), {"article_id": article_id}).mappings().all()
+        return [dict(row) for row in rows]
+
+    @staticmethod
     def get_precomputed_rows(
         db: Session,
         article_id: str,
@@ -268,7 +765,8 @@ class ArticleRepository:
         article_id: str,
         limit: int = 10,
         diversify: bool = True,
-        model_version: str = "384d"
+        model_version: str = "384d",
+        pipeline_version: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         Fast lookup: Retrieves precomputed top recommendations for an article
@@ -278,11 +776,14 @@ class ArticleRepository:
         """
         from sqlalchemy import func
         order_col = ArticleRecommendation.rank if diversify else func.coalesce(ArticleRecommendation.rank_raw, ArticleRecommendation.rank)
-        recs = db.query(ArticleRecommendation, Article).join(
+        query = db.query(ArticleRecommendation, Article).join(
             Article, ArticleRecommendation.recommended_article_id == Article.id
         ).filter(
             ArticleRecommendation.article_id == article_id
-        ).order_by(
+        )
+        if pipeline_version is not None:
+            query = query.filter(ArticleRecommendation.pipeline_version == pipeline_version)
+        recs = query.order_by(
             order_col
         ).limit(limit).all()
 
@@ -309,6 +810,11 @@ class ArticleRepository:
         """
         Clears all articles, precomputed recommendations, and ingestion jobs from PostgreSQL.
         """
+        # The maintenance cache has no foreign keys by design, so it can stay
+        # compact and be created independently in older dataset schemas.
+        cache_exists = db.execute(text("SELECT to_regclass('recommendation_candidate_cache')")).scalar()
+        if cache_exists:
+            db.execute(text("DELETE FROM recommendation_candidate_cache"))
         n_recs = db.query(ArticleRecommendation).delete()
         n_articles = db.query(Article).delete()
         n_jobs = db.query(IngestionJob).delete()
@@ -330,12 +836,14 @@ class ArticleRepository:
         total_articles: int = 0,
         pipeline_version: Optional[str] = None,
         pipeline_type: Optional[str] = None,
+        reverse_strategy: Optional[str] = None,
     ) -> IngestionJob:
         job = IngestionJob(
             id=job_id,
             filename=filename,
             pipeline_version=pipeline_version,
             pipeline_type=pipeline_type,
+            reverse_strategy=reverse_strategy,
             total_articles=total_articles,
             processed_articles=0,
             status="pending",
@@ -391,6 +899,9 @@ class ArticleRepository:
         for field, value in changes.items():
             if value is not None:
                 setattr(job, field, value)
+        # PostgreSQL now() is the transaction start, which can predate a
+        # long embedding or rerank pass. Timestamp the actual progress write.
+        job.updated_at = func.clock_timestamp()
         db.commit()
         try:
             db.refresh(job)
@@ -479,13 +990,17 @@ class ArticleRepository:
         limit: int = 20,
         n_retrieve: int = 50,
         section: Optional[str] = None,
+        subsection: Optional[str] = None,
         min_date: Optional[datetime] = None,
+        date_from: Optional[datetime] = None,
+        date_to: Optional[datetime] = None,
         exclude_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
-        Industrial-Scale Fast Candidate Retrieval directly in PostgreSQL.
+        Bounded candidate retrieval directly in PostgreSQL.
         Uses HNSW index on 384-D embeddings + GIN full-text index on text expressions.
-        Takes ~20-35ms across 600,000+ articles without loading raw docs into Python RAM.
+        Filtered vector retrieval is adaptive: exact cosine KNN for pools proven
+        to contain at most LIVE_EXACT_KNN_MAX_ROWS rows, otherwise bounded HNSW.
         """
         vec_str = None
         if embedding is not None:
@@ -500,112 +1015,159 @@ class ArticleRepository:
         if not vec_str and not q_clean:
             return []
 
+        date_from = date_from or min_date
+        params = {
+            "exclude_id": exclude_id,
+            "section": section,
+            "subsection": subsection,
+            "date_from": date_from,
+            "date_to": date_to,
+            "limit": limit,
+            "n_retrieve": n_retrieve,
+        }
+        filters = """
+          AND (:exclude_id IS NULL OR a.id != :exclude_id)
+          AND (:section IS NULL OR a.section = :section)
+          AND (:subsection IS NULL OR a.subsection = :subsection)
+          AND (:date_from IS NULL OR a.date >= :date_from)
+          AND (:date_to IS NULL OR a.date < :date_to)
+        """
+
+        has_vector_filter = any((section, subsection, date_from, date_to))
+        exact_threshold = int(config.LIVE_EXACT_KNN_MAX_ROWS)
+        vector_pool_probe = None
+        use_exact_vector = False
+        # Count only up to threshold + 1 and do not touch the large embedding
+        # values.  Inflating the count with a rare NULL embedding is safe: it
+        # merely chooses HNSW.  Subsection-only queries lack a leading B-tree
+        # key, so they skip this probe rather than risk a metadata table scan.
+        if vec_str and has_vector_filter and not (subsection and not section):
+            probe_sql = f"""
+                SELECT COUNT(*) FROM (
+                    SELECT 1 FROM articles a
+                    WHERE TRUE {filters}
+                    LIMIT :probe_limit
+                ) eligible_probe
+            """
+            vector_pool_probe = int(db.execute(
+                text(probe_sql), {**params, "probe_limit": exact_threshold + 1}
+            ).scalar() or 0)
+            use_exact_vector = vector_pool_probe <= exact_threshold
+
+        if vec_str:
+            # ef=200 measured materially better recall than pgvector's default
+            # 40 on this corpus while remaining single-digit milliseconds warm.
+            ef_search = max(int(config.LIVE_HNSW_EF_SEARCH), n_retrieve * 4)
+            db.execute(text(f"SET LOCAL hnsw.ef_search = {max(40, min(400, ef_search))}"))
+            if has_vector_filter and not use_exact_vector:
+                # Relaxed scans avoid strict-order cold-cache tail latency.  The
+                # materialized scan below is sorted exactly before ranks are used.
+                db.execute(text("SET LOCAL hnsw.iterative_scan = 'relaxed_order'"))
+                db.execute(text(
+                    f"SET LOCAL hnsw.max_scan_tuples = "
+                    f"{max(1000, min(20000, int(config.LIVE_HNSW_MAX_SCAN_TUPLES)))}"
+                ))
+            else:
+                db.execute(text("SET LOCAL hnsw.iterative_scan = 'off'"))
+
+        def dense_ctes(limit_parameter: str) -> str:
+            """SQL CTEs for the selected bounded exact/HNSW strategy."""
+            if use_exact_vector:
+                return f"""
+                exact_pool AS MATERIALIZED (
+                    SELECT a.id, a.embedding
+                    FROM articles a
+                    WHERE a.embedding IS NOT NULL {filters}
+                ),
+                dense_matches AS (
+                    SELECT id,
+                           1.0 - (embedding <=> CAST(:v AS vector)) AS dense_score,
+                           ROW_NUMBER() OVER (ORDER BY embedding <=> CAST(:v AS vector)) AS dense_rank,
+                           'exact'::text AS vector_strategy
+                    FROM exact_pool
+                    ORDER BY embedding <=> CAST(:v AS vector)
+                    LIMIT :{limit_parameter}
+                )
+                """
+            return f"""
+                ann_scan AS MATERIALIZED (
+                    SELECT a.id, a.embedding <=> CAST(:v AS vector) AS distance
+                    FROM articles a
+                    WHERE a.embedding IS NOT NULL {filters}
+                    ORDER BY distance
+                    LIMIT :{limit_parameter}
+                ),
+                dense_matches AS (
+                    SELECT id, 1.0 - distance AS dense_score,
+                           ROW_NUMBER() OVER (ORDER BY distance + 0) AS dense_rank,
+                           'hnsw'::text AS vector_strategy
+                    FROM ann_scan
+                )
+            """
+
         # If only vector is present
         if vec_str and not q_clean:
-            sql = """
+            sql = f"""
+                WITH {dense_ctes('limit')}
                 SELECT a.id, a.title, a.description, a.section, a.subsection, a.date, a.url, a.image,
                        a.page_views, a.unique_users, a.text_rerank, a.linked_ids,
-                       (1.0 - (a.embedding <=> CAST(:v AS vector))) AS dense_score,
+                       d.dense_score,
                        0.0 AS bm25_score,
-                       (1.0 / (60.0 + ROW_NUMBER() OVER (ORDER BY a.embedding <=> CAST(:v AS vector)))) AS rrf_score
-                FROM articles a
-                WHERE a.embedding IS NOT NULL
-                  AND (:exclude_id IS NULL OR a.id != :exclude_id)
-                  AND (:section IS NULL OR a.section = :section)
-                  AND (:min_date IS NULL OR a.date >= :min_date)
-                ORDER BY a.embedding <=> CAST(:v AS vector)
+                       (1.0 / (60.0 + d.dense_rank)) AS rrf_score,
+                       d.vector_strategy
+                FROM dense_matches d
+                JOIN articles a ON a.id = d.id
+                ORDER BY d.dense_rank
                 LIMIT :limit;
             """
-            rows = db.execute(
-                text(sql),
-                {
-                    "v": vec_str,
-                    "exclude_id": exclude_id,
-                    "section": section,
-                    "min_date": min_date,
-                    "limit": limit,
-                }
-            ).fetchall()
+            rows = db.execute(text(sql), {**params, "v": vec_str}).fetchall()
         # If only text query is present
         elif q_clean and not vec_str:
-            sql = """
+            sql = f"""
                 SELECT a.id, a.title, a.description, a.section, a.subsection, a.date, a.url, a.image,
                        a.page_views, a.unique_users, a.text_rerank, a.linked_ids,
                        0.0 AS dense_score,
                        ts_rank_cd(to_tsvector('english', coalesce(a.title, '') || ' ' || coalesce(a.description, '')), plainto_tsquery('english', :q)) AS bm25_score,
-                       (1.0 / (60.0 + ROW_NUMBER() OVER (ORDER BY ts_rank_cd(to_tsvector('english', coalesce(a.title, '') || ' ' || coalesce(a.description, '')), plainto_tsquery('english', :q)) DESC))) AS rrf_score
+                       (1.0 / (60.0 + ROW_NUMBER() OVER (ORDER BY ts_rank_cd(to_tsvector('english', coalesce(a.title, '') || ' ' || coalesce(a.description, '')), plainto_tsquery('english', :q)) DESC))) AS rrf_score,
+                       'none'::text AS vector_strategy
                 FROM articles a
                 WHERE to_tsvector('english', coalesce(a.title, '') || ' ' || coalesce(a.description, '')) @@ plainto_tsquery('english', :q)
-                  AND (:exclude_id IS NULL OR a.id != :exclude_id)
-                  AND (:section IS NULL OR a.section = :section)
-                  AND (:min_date IS NULL OR a.date >= :min_date)
+                  {filters}
                 ORDER BY bm25_score DESC
                 LIMIT :limit;
             """
-            rows = db.execute(
-                text(sql),
-                {
-                    "q": q_clean,
-                    "exclude_id": exclude_id,
-                    "section": section,
-                    "min_date": min_date,
-                    "limit": limit,
-                }
-            ).fetchall()
+            rows = db.execute(text(sql), {**params, "q": q_clean}).fetchall()
         # Both vector + text are present (Full Hybrid Reciprocal Rank Fusion)
         else:
-            sql = """
-            WITH dense_matches AS (
-                SELECT id, 
-                       (1.0 - (embedding <=> CAST(:v AS vector))) AS dense_score,
-                       ROW_NUMBER() OVER (ORDER BY embedding <=> CAST(:v AS vector)) AS dense_rank
-                FROM articles
-                WHERE embedding IS NOT NULL
-                  AND (:exclude_id IS NULL OR id != :exclude_id)
-                  AND (:section IS NULL OR section = :section)
-                  AND (:min_date IS NULL OR date >= :min_date)
-                ORDER BY embedding <=> CAST(:v AS vector)
-                LIMIT :n_retrieve
-            ),
+            sql = f"""
+            WITH {dense_ctes('n_retrieve')},
             lexical_matches AS (
                 SELECT id,
                        ts_rank_cd(to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '')), plainto_tsquery('english', :q)) AS bm25_score,
                        ROW_NUMBER() OVER (ORDER BY ts_rank_cd(to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '')), plainto_tsquery('english', :q)) DESC) AS bm25_rank
-                FROM articles
+                FROM articles a
                 WHERE to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '')) @@ plainto_tsquery('english', :q)
-                  AND (:exclude_id IS NULL OR id != :exclude_id)
-                  AND (:section IS NULL OR section = :section)
-                  AND (:min_date IS NULL OR date >= :min_date)
+                  {filters}
                 LIMIT :n_retrieve
             ),
             combined AS (
                 SELECT COALESCE(d.id, l.id) AS id,
                        COALESCE(d.dense_score, 0.0) AS dense_score,
                        COALESCE(l.bm25_score, 0.0) AS bm25_score,
-                       (COALESCE(1.0 / (60.0 + d.dense_rank), 0.0) + COALESCE(1.0 / (60.0 + l.bm25_rank), 0.0)) AS rrf_score
+                       (COALESCE(1.0 / (60.0 + d.dense_rank), 0.0) + COALESCE(1.0 / (60.0 + l.bm25_rank), 0.0)) AS rrf_score,
+                       COALESCE(d.vector_strategy, 'none') AS vector_strategy
                 FROM dense_matches d
                 FULL OUTER JOIN lexical_matches l ON d.id = l.id
             )
             SELECT a.id, a.title, a.description, a.section, a.subsection, a.date, a.url, a.image,
                    a.page_views, a.unique_users, a.text_rerank, a.linked_ids,
-                   c.dense_score, c.bm25_score, c.rrf_score
+                   c.dense_score, c.bm25_score, c.rrf_score, c.vector_strategy
             FROM combined c
             JOIN articles a ON a.id = c.id
             ORDER BY c.rrf_score DESC
             LIMIT :limit;
             """
-            rows = db.execute(
-                text(sql),
-                {
-                    "v": vec_str,
-                    "q": q_clean,
-                    "exclude_id": exclude_id,
-                    "section": section,
-                    "min_date": min_date,
-                    "n_retrieve": n_retrieve,
-                    "limit": limit,
-                }
-            ).fetchall()
+            rows = db.execute(text(sql), {**params, "v": vec_str, "q": q_clean}).fetchall()
 
         results = []
         for r in rows:
@@ -625,5 +1187,8 @@ class ArticleRepository:
                 "dense_score": float(r[12] or 0.0),
                 "bm25_score": float(r[13] or 0.0),
                 "rrf_score": float(r[14] or 0.0),
+                "vector_strategy": str(r[15] or "none"),
+                "vector_pool_probe": vector_pool_probe,
+                "vector_pool_probe_capped": vector_pool_probe == exact_threshold + 1,
             })
         return results

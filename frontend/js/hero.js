@@ -74,10 +74,12 @@ const Hero = (() => {
   }
 
   async function init() {
+    const dataset = State.get().activePrecompDataset;
     try {
-      const data = await Api.trending(6);
+      const data = await Api.trending(6, "", dataset);
+      if (dataset !== State.get().activePrecompDataset) return;
       slides = data.articles || [];
-      if (!slides.length) return;
+      if (!slides.length) { carousel().replaceChildren(); dotsEl().replaceChildren(); clearInterval(timer); return; }
 
       const c = carousel(); const d = dotsEl();
       c.innerHTML = '';
@@ -100,6 +102,7 @@ const Hero = (() => {
 
       startAutoPlay();
     } catch (err) {
+      if (dataset !== State.get().activePrecompDataset) return;
       carousel().innerHTML = `<div class="empty-state" style="height:340px">
         <div class="empty-icon">⚠️</div><h3>Could not load stories</h3><p>${err.message}</p>
       </div>`;

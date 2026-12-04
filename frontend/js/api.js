@@ -41,12 +41,25 @@ const Api = (() => {
   }
 
   /** Paginated article list */
-  async function articles({ page = 1, perPage = 20, section = '', sort = 'date', pipeline = '', search = '', dataset = null } = {}) {
+  async function articles({
+    page = 1, perPage = 20, section = '', subsection = '', sort = 'date', pipeline = '',
+    search = '', title = '', year = '', dateFrom = '', dateTo = '', dataset = null,
+  } = {}) {
     const pl = pipeline || (typeof State !== 'undefined' ? State.get().modelVersion : '384d') || '384d';
     const ds = dataset || (typeof State !== 'undefined' ? State.get().activeDataset : 'default') || 'default';
-    const params = new URLSearchParams({ page, per_page: perPage, section, sort, pipeline: pl, dataset: ds });
+    const params = new URLSearchParams({ page, per_page: perPage, section, subsection, sort, pipeline: pl, dataset: ds });
     if (search) params.append('search', search);
+    if (title) params.append('title', title);
+    if (year) params.append('year', year);
+    if (dateFrom) params.append('date_from', dateFrom);
+    if (dateTo) params.append('date_to', dateTo);
     return _fetch(`/articles?${params}`);
+  }
+
+  async function articleYears(pipeline = '', dataset = null) {
+    const pl = pipeline || (typeof State !== 'undefined' ? State.get().modelVersion : '384d') || '384d';
+    const ds = dataset || (typeof State !== 'undefined' ? State.get().activeDataset : 'default') || 'default';
+    return _fetch(`/articles/years?pipeline=${encodeURIComponent(pl)}&dataset=${encodeURIComponent(ds)}`);
   }
 
   /** All sections */
@@ -69,8 +82,14 @@ const Api = (() => {
     diversify    = true,
     calibrate    = true,
     section      = null,
+    subsection   = null,
+    dateFrom     = null,
+    dateTo       = null,
+    resultSort   = 'relevance',
     modelVersion = '384d',
     candidateStrategy = 'quota',
+    freshLiveRun = false,
+    year = null,
   } = {}) {
     const ds = dataset || (typeof State !== 'undefined' ? State.get().activeDataset : 'default') || 'default';
     return _fetch('/recommend', {
@@ -85,8 +104,14 @@ const Api = (() => {
         diversify,
         calibrate,
         section,
+        subsection,
+        date_from:          dateFrom || null,
+        date_to:            dateTo || null,
+        result_sort:        resultSort,
         model_version:      modelVersion,
         candidate_strategy: candidateStrategy,
+        year: year || null,
+        fresh_live_run: freshLiveRun,
       }),
     });
   }
@@ -164,9 +189,9 @@ const Api = (() => {
   }
 
   /** Precomputed recommendations lookup — sub-5ms from PostgreSQL */
-  async function precomputedRecs(articleId, limit = 10, dataset = null) {
+  async function precomputedRecs(articleId, limit = 10, dataset = null, diversify = true) {
     const ds = dataset || (typeof State !== 'undefined' ? State.get().activeDataset : 'default') || 'default';
-    return _fetch(`/db/recommendations/${encodeURIComponent(articleId)}?limit=${limit}&dataset=${encodeURIComponent(ds)}`);
+    return _fetch(`/db/recommendations/${encodeURIComponent(articleId)}?limit=${limit}&dataset=${encodeURIComponent(ds)}&diversify=${diversify}`);
   }
 
   /** Manual article addition directly into PostgreSQL with instant precomputation */
@@ -219,10 +244,23 @@ const Api = (() => {
     return _fetch(`/datasets/${encodeURIComponent(id)}`);
   }
 
-  async function createDataset({ name, description = '', datasetId = null, pipelineType = 'precomputed' }) {
+  async function createDataset({ name, description = '', datasetId = null, pipelineType = 'cached', remoteModelUrl = null }) {
     return _fetch('/datasets', {
       method: 'POST',
-      body: JSON.stringify({ name, description, dataset_id: datasetId, pipeline_type: pipelineType }),
+      body: JSON.stringify({
+        name,
+        description,
+        dataset_id: datasetId,
+        pipeline_type: pipelineType,
+        remote_model_url: remoteModelUrl || null,
+      }),
+    });
+  }
+
+  async function configureRemoteWorker(url) {
+    return _fetch('/models/remote', {
+      method: 'POST',
+      body: JSON.stringify({url}),
     });
   }
 
@@ -282,8 +320,11 @@ const Api = (() => {
 
   return {
     status,
+    modelStatus: () => _fetch('/models/status', {cache: 'no-store'}),
+    activateModels: () => _fetch('/models/activate', {method: 'POST'}),
     trending,
     articles,
+    articleYears,
     sections,
     recommend,
     dbHealth,
@@ -303,6 +344,7 @@ const Api = (() => {
     listDatasets,
     getDataset,
     createDataset,
+    configureRemoteWorker,
     deleteDataset,
     cloneDataset,
     monitoringResources,

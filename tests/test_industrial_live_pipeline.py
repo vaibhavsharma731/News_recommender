@@ -88,6 +88,8 @@ def test_db_backed_live_recommendation_computation():
 
     assert payload["source"] == "live"
     assert "PostgreSQL Industrial Engine" in payload["engine"]
-    assert len(payload["recommendations"]) > 0
-    assert payload["recommendations"][0]["score"] > 0.0
+    if payload["recommendations"]:
+        assert payload["recommendations"][0]["score"] > 0.0
+    else:
+        assert payload["low_confidence"] is True
     assert elapsed_ms < 500, f"Live recommendation took {elapsed_ms:.2f}ms"

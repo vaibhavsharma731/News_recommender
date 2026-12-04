@@ -1,9 +1,8 @@
 """
 DatasetRepository — CRUD and schema isolation manager for NewsRec datasets.
 
-Every dataset has an isolated PostgreSQL schema:
-  - public (default, protected)
-  - ds_<slug>_<hex> (experimental datasets)
+Every user dataset has an isolated PostgreSQL schema.  ``public`` contains only
+shared metadata and empty table templates; it is not a recommendation dataset.
 
 Each schema contains its own:
   - articles
@@ -23,7 +22,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 import config
-from .connection import resolve_schema, set_search_path
+from .connection import ensure_live_story_search, ensure_precompute_candidate_cache, resolve_schema, set_search_path
 from .models import Dataset
 
 
@@ -46,27 +45,14 @@ class DatasetRepository:
     """Manages datasets and schema-level isolation in PostgreSQL."""
 
     @staticmethod
-    def ensure_default_dataset(db: Session) -> Dataset:
-        """Guarantees the default/production public dataset exists in the metadata registry."""
-        ds = db.query(Dataset).filter(Dataset.id == "default").first()
-        if not ds:
-            ds = Dataset(
-                id="default",
-                name="Default (Production)",
-                schema_name="public",
-                pipeline_type="precomputed",
-                description="Original production dataset in public schema",
-                pipeline_version=config.get_pipeline_version(),
-                is_protected=True,
-            )
-            db.add(ds)
-            db.commit()
-            db.refresh(ds)
-        elif not getattr(ds, "pipeline_type", None):
-            ds.pipeline_type = "precomputed"
-            db.commit()
-            db.refresh(ds)
-        return ds
+    def precompute_strategy(db: Session, dataset_id: str) -> str:
+        """Validate that precomputation targets the cached pipeline."""
+        identity = DatasetRepository.get_dataset_identity(db, dataset_id)
+        if not identity:
+            raise ValueError(f"Dataset '{dataset_id}' not found.")
+        if identity["pipeline_type"] != "cached":
+            raise ValueError("Precomputation requires a cached dataset.")
+        return "cached"
 
     @staticmethod
     def get_dataset_stats(db: Session, schema_name: str) -> Dict[str, Any]:
@@ -124,7 +110,6 @@ class DatasetRepository:
     @staticmethod
     def list_datasets(db: Session, pipeline_type: Optional[str] = None) -> List[Dict[str, Any]]:
         """Lists all registered datasets with live storage, embedding, and recommendation metrics."""
-        DatasetRepository.ensure_default_dataset(db)
         query = db.query(Dataset)
         if pipeline_type:
             query = query.filter(Dataset.pipeline_type == pipeline_type)
@@ -140,9 +125,11 @@ class DatasetRepository:
     @staticmethod
     def get_dataset(db: Session, dataset_id: str) -> Optional[Dict[str, Any]]:
         """Finds a dataset by ID or schema_name and returns it with live statistics."""
-        DatasetRepository.ensure_default_dataset(db)
         target = dataset_id.strip() if dataset_id else "default"
-        ds = db.query(Dataset).filter((Dataset.id == target) | (Dataset.schema_name == target)).first()
+        if target == "default":
+            ds = db.query(Dataset).filter(Dataset.pipeline_type == "cached").order_by(Dataset.created_at.asc()).first()
+        else:
+            ds = db.query(Dataset).filter((Dataset.id == target) | (Dataset.schema_name == target)).first()
         if not ds:
             return None
         d_dict = ds.to_dict()
@@ -151,12 +138,25 @@ class DatasetRepository:
         return d_dict
 
     @staticmethod
+    def get_dataset_identity(db: Session, dataset_id: str) -> Optional[Dict[str, Any]]:
+        """Hot-path lookup without row counts or pg_total_relation_size scans."""
+        target = (dataset_id or "default").strip()
+        if target == "default":
+            ds = db.query(Dataset).filter(Dataset.pipeline_type == "cached").order_by(Dataset.created_at.asc()).first()
+        else:
+            ds = db.query(Dataset).filter((Dataset.id == target) | (Dataset.schema_name == target)).first()
+        if not ds:
+            return None
+        return {"id": ds.id, "schema_name": ds.schema_name,
+                "pipeline_type": ds.pipeline_type or "cached"}
+
+    @staticmethod
     def create_dataset(
         db: Session,
         name: str,
         description: Optional[str] = None,
         dataset_id: Optional[str] = None,
-        pipeline_type: str = "precomputed",
+        pipeline_type: str = "cached",
     ) -> Dict[str, Any]:
         """
         Creates a new isolated schema with exact clones of articles, article_recommendations,
@@ -167,7 +167,9 @@ class DatasetRepository:
         if not clean_name:
             raise ValueError("Dataset name cannot be empty.")
 
-        clean_type = "live" if pipeline_type == "live" else "precomputed"
+        if pipeline_type not in {"live", "cached"}:
+            raise ValueError("Pipeline type must be cached or live.")
+        clean_type = pipeline_type
         slug = _slugify(clean_name)
         hex_suffix = uuid.uuid4().hex[:6]
         schema_name = f"ds_{clean_type[:4]}_{slug}_{hex_suffix}"[:63]
@@ -188,7 +190,7 @@ class DatasetRepository:
             db.execute(text(f"ALTER TABLE {schema_name}.articles ADD PRIMARY KEY (id)"))
             db.execute(text(f"ALTER TABLE {schema_name}.ingestion_jobs ADD PRIMARY KEY (id)"))
 
-            # Common compact indexes. Precomputed datasets do not need corpus-sized
+            # Common compact indexes. Cached datasets do not need corpus-sized
             # HNSW/GIN indexes because their live fallback uses the in-memory engine.
             for suffix, target in (
                 ("articles_section_idx", "articles (section)"),
@@ -198,8 +200,14 @@ class DatasetRepository:
                 db.execute(text(f"CREATE INDEX {suffix} ON {schema_name}.{target}"))
 
             if clean_type == "live":
+                db.execute(text(f"CREATE INDEX articles_section_popular_idx ON {schema_name}.articles (section, page_views DESC NULLS LAST, date DESC, id)"))
+                db.execute(text(f"CREATE INDEX articles_discovery_idx ON {schema_name}.articles (section, subsection, date DESC NULLS LAST, id)"))
                 db.execute(text(f"CREATE INDEX articles_embedding_idx ON {schema_name}.articles USING hnsw (embedding vector_cosine_ops) WITH (m=16, ef_construction=64)"))
                 db.execute(text(f"CREATE INDEX articles_to_tsvector_idx ON {schema_name}.articles USING gin (to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '')))"))
+                db.execute(text(f"CREATE INDEX articles_story_ids_idx ON {schema_name}.articles USING gin (story_identifiers)"))
+                ensure_live_story_search(db, schema_name)
+                db.execute(text(f"CREATE TABLE {schema_name}.article_links (source_article_id VARCHAR(100) NOT NULL, target_article_id VARCHAR(100) NOT NULL, created_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (source_article_id, target_article_id))"))
+                db.execute(text(f"CREATE INDEX article_links_target_idx ON {schema_name}.article_links (target_article_id, source_article_id)"))
             else:
                 db.execute(text(f"""
                     CREATE TABLE {schema_name}.article_recommendations (
@@ -216,6 +224,7 @@ class DatasetRepository:
                 db.execute(text(f"CREATE INDEX article_recommendations_article_id_idx ON {schema_name}.article_recommendations (article_id)"))
                 db.execute(text(f"CREATE INDEX article_recommendations_recommended_article_id_idx ON {schema_name}.article_recommendations (recommended_article_id)"))
                 db.execute(text(f"CREATE INDEX article_recommendations_article_id_rank_idx ON {schema_name}.article_recommendations (article_id, rank)"))
+                ensure_precompute_candidate_cache(db, schema_name)
 
             new_ds = Dataset(
                 id=ds_id, name=clean_name, schema_name=schema_name,
@@ -237,14 +246,14 @@ class DatasetRepository:
     def delete_dataset(db: Session, dataset_id: str) -> bool:
         """
         Deletes an isolated experimental dataset and drops its PostgreSQL schema.
-        Protected datasets (such as 'default' / public) are permanently protected.
+        Protected datasets are permanently protected.
         """
         target = dataset_id.strip()
         ds = db.query(Dataset).filter((Dataset.id == target) | (Dataset.schema_name == target)).first()
         if not ds:
             raise ValueError(f"Dataset '{target}' not found.")
 
-        if ds.is_protected or ds.schema_name == "public" or ds.id == "default":
+        if ds.is_protected or ds.schema_name == "public":
             raise ValueError(f"Cannot delete protected dataset '{ds.name}' ({ds.schema_name}).")
 
         schema_to_drop = ds.schema_name
@@ -283,18 +292,31 @@ class DatasetRepository:
                 id, title, description, body, section, subsection, date, url, image,
                 is_live, premium, page_views, unique_users, linked_ids, text_embed, text_bm25,
                 text_rerank, embed_token_count, rerank_token_count, is_truncated,
-                recipe_version, embedding
+                recipe_version, embedding, story_identifiers, story_terms, story_terms_text,
+                story_events, story_election_years
             )
             SELECT
                 id, title, description, body, section, subsection, date, url, image,
                 is_live, premium, page_views, unique_users, linked_ids, text_embed, text_bm25,
                 text_rerank, embed_token_count, rerank_token_count, is_truncated,
-                recipe_version, {emb_expr}
+                recipe_version, {emb_expr}, story_identifiers, story_terms, story_terms_text,
+                story_events, story_election_years
             FROM {src_schema}.articles
             ORDER BY date DESC NULLS LAST
             {limit_clause}
             ON CONFLICT (id) DO NOTHING
         """)
         res = db.execute(insert_sql)
+        src_links = db.execute(text("SELECT to_regclass(:name)"), {"name": f"{src_schema}.article_links"}).scalar()
+        dst_links = db.execute(text("SELECT to_regclass(:name)"), {"name": f"{dst_schema}.article_links"}).scalar()
+        if src_links and dst_links:
+            db.execute(text(f"""
+                INSERT INTO {dst_schema}.article_links(source_article_id, target_article_id)
+                SELECT l.source_article_id, l.target_article_id
+                FROM {src_schema}.article_links l
+                JOIN {dst_schema}.articles s ON s.id=l.source_article_id
+                JOIN {dst_schema}.articles t ON t.id=l.target_article_id
+                ON CONFLICT DO NOTHING
+            """))
         db.commit()
         return res.rowcount or 0

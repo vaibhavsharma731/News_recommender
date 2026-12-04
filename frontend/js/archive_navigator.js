@@ -1,0 +1,228 @@
+/** Shared, dataset-scoped discovery controls and paginated article picker. */
+function createDiscoveryFilters(container, onChange = () => {}, options = {}) {
+  const mode = options.sortMode || 'articles';
+  const defaultSort = options.defaultSort || (mode === 'semantic' ? 'relevance' : 'newest');
+  const sortOptions = mode === 'semantic'
+    ? [['relevance', 'Query relevance'], ['newest', 'Newest relevant'], ['oldest', 'Oldest relevant']]
+    : (options.allowConfidence === false
+      ? [['newest', 'Newest first'], ['oldest', 'Oldest first']]
+      : [['confidence', 'Recommendation confidence'], ['newest', 'Newest first'], ['oldest', 'Oldest first']]);
+
+  container.classList.add('discovery-filters');
+  container.innerHTML = `
+    <label>Section<select class="select-input discovery-section"><option value="">All sections</option></select></label>
+    <label>Subsection<select class="select-input discovery-subsection"><option value="">All subsections</option></select></label>
+    <label>Published from<input type="date" class="select-input discovery-from"></label>
+    <label>Published to<input type="date" class="select-input discovery-to"></label>
+    <label>Order<select class="select-input discovery-sort"></select></label>
+    <button type="button" class="btn btn-secondary discovery-clear">Clear filters</button>
+    <p class="discovery-validation" role="alert"></p>`;
+
+  const section = container.querySelector('.discovery-section');
+  const subsection = container.querySelector('.discovery-subsection');
+  const from = container.querySelector('.discovery-from');
+  const to = container.querySelector('.discovery-to');
+  const sort = container.querySelector('.discovery-sort');
+  const clear = container.querySelector('.discovery-clear');
+  const validation = container.querySelector('.discovery-validation');
+  sort.replaceChildren(...sortOptions.map(([value, label]) => new Option(label, value)));
+  sort.value = defaultSort;
+
+  let dataset = '';
+  let facets = {sections: [], subsections: [], section_subsections: {}};
+  let facetRequest = 0;
+
+  const state = () => ({
+    section: section.value,
+    subsection: subsection.value,
+    dateFrom: from.value,
+    dateTo: to.value,
+    sort: sort.value,
+  });
+
+  function valid() {
+    const invalid = Boolean(from.value && to.value && from.value > to.value);
+    validation.textContent = invalid ? 'The start date must be on or before the end date.' : '';
+    container.classList.toggle('has-error', invalid);
+    return !invalid;
+  }
+
+  function replaceOptions(select, label, values, selected = '') {
+    select.replaceChildren(new Option(label, ''), ...values.map(value => new Option(value, value)));
+    select.value = values.includes(selected) ? selected : '';
+  }
+
+  function updateSubsections(selected = subsection.value) {
+    const values = section.value
+      ? (facets.section_subsections?.[section.value] || [])
+      : (facets.subsections || []);
+    replaceOptions(subsection, 'All subsections', values, selected);
+  }
+
+  function emit() {
+    if (valid()) onChange(state());
+  }
+
+  section.addEventListener('change', () => { updateSubsections(''); emit(); });
+  subsection.addEventListener('change', emit);
+  from.addEventListener('change', emit);
+  to.addEventListener('change', emit);
+  sort.addEventListener('change', emit);
+  clear.addEventListener('click', () => {
+    section.value = '';
+    updateSubsections('');
+    from.value = to.value = '';
+    sort.value = defaultSort;
+    emit();
+  });
+
+  async function setDataset(id, {preserve = false, notify = true} = {}) {
+    dataset = id || '';
+    const token = ++facetRequest;
+    const previous = preserve ? state() : {section: '', subsection: '', dateFrom: '', dateTo: '', sort: defaultSort};
+    for (const control of [section, subsection]) control.disabled = true;
+    if (!preserve) {
+      from.value = to.value = '';
+      sort.value = defaultSort;
+    }
+    replaceOptions(section, dataset ? 'Loading sections…' : 'All sections', []);
+    replaceOptions(subsection, 'All subsections', []);
+    facets = {sections: [], subsections: [], section_subsections: {}};
+    if (!dataset) {
+      if (notify) emit();
+      return;
+    }
+    try {
+      const data = await Api.sections('', dataset);
+      if (token !== facetRequest || dataset !== id) return;
+      facets = data;
+      replaceOptions(section, 'All sections', data.sections || [], previous.section);
+      updateSubsections(previous.subsection);
+    } catch (error) {
+      if (token === facetRequest) validation.textContent = `Could not load filters. ${error.message}`;
+    } finally {
+      if (token === facetRequest) {
+        section.disabled = subsection.disabled = false;
+        if (notify) emit();
+      }
+    }
+  }
+
+  function set(values = {}, notify = true) {
+    if (Object.hasOwn(values, 'section')) {
+      section.value = [...section.options].some(option => option.value === values.section) ? values.section : '';
+      updateSubsections(values.subsection ?? subsection.value);
+    } else if (Object.hasOwn(values, 'subsection')) {
+      subsection.value = values.subsection;
+    }
+    if (Object.hasOwn(values, 'dateFrom')) from.value = values.dateFrom || '';
+    if (Object.hasOwn(values, 'dateTo')) to.value = values.dateTo || '';
+    if (Object.hasOwn(values, 'sort')) sort.value = values.sort || defaultSort;
+    if (notify) emit();
+  }
+
+  return {setDataset, set, get: state, isValid: valid, clear: () => clear.click()};
+}
+
+/** One paginated archive picker per reader pipeline. */
+function createArchivePicker(container, onSelect, onFilterChange = () => {}, options = {}) {
+  container.innerHTML = `
+    <label class="archive-title-search">Search title or description
+      <input type="search" class="select-input archive-search" placeholder="Find an article" autocomplete="off">
+    </label>
+    <div class="archive-discovery"></div>
+    <p class="archive-count" role="status"></p>
+    <div class="archive-list" aria-label="Articles"></div>
+    <div class="archive-pager">
+      <button type="button" class="btn btn-secondary" data-page="-1">Previous</button>
+      <button type="button" class="btn btn-secondary" data-page="1">Next</button>
+    </div>`;
+  const search = container.querySelector('.archive-search');
+  const count = container.querySelector('.archive-count');
+  const list = container.querySelector('.archive-list');
+  const [prev, next] = container.querySelectorAll('[data-page]');
+  const pageSize = 30;
+  let dataset = '', page = 1, request = 0, timer, selectedId;
+
+  function clearList(message) {
+    ++request;
+    clearTimeout(timer);
+    prev.disabled = next.disabled = true;
+    list.replaceChildren();
+    count.textContent = message;
+  }
+
+  function highlight(id) {
+    selectedId = id;
+    for (const row of list.children) row.setAttribute('aria-pressed', String(row.dataset.id === String(id)));
+  }
+
+  async function load() {
+    clearList('Loading articles…');
+    const token = request;
+    try {
+      const data = await Api.articles({
+        dataset, page, perPage: pageSize, search: search.value.trim(), ...controls.get(),
+      });
+      if (token !== request) return;
+      if (data.error) throw new Error(data.error);
+      const offset = (page - 1) * pageSize;
+      count.textContent = data.total
+        ? `${offset + 1}–${offset + data.articles.length} of ${data.total.toLocaleString()} articles`
+        : 'No articles match these filters.';
+      for (const article of data.articles) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'archive-article';
+        row.dataset.id = article.id;
+        const title = document.createElement('strong');
+        title.textContent = article.title || 'Untitled article';
+        const meta = document.createElement('small');
+        meta.textContent = [article.date, article.section, article.subsection].filter(Boolean).join(' · ');
+        row.append(title, meta);
+        row.addEventListener('click', () => { highlight(article.id); onSelect(article); });
+        list.append(row);
+      }
+      list.scrollTop = 0;
+      highlight(selectedId);
+      prev.disabled = page === 1;
+      next.disabled = offset + data.articles.length >= data.total;
+    } catch (error) {
+      if (token === request) count.textContent = `Could not load articles. ${error.message}`;
+    }
+  }
+
+  const controls = createDiscoveryFilters(container.querySelector('.archive-discovery'), () => {
+    page = 1;
+    selectedId = null;
+    onFilterChange();
+    if (dataset) load();
+  }, {defaultSort: 'newest', allowConfidence: options.allowConfidence === true});
+
+  async function setDataset(id, force = false) {
+    if (dataset === id && !force) return;
+    dataset = id || '';
+    selectedId = null;
+    page = 1;
+    search.value = '';
+    search.disabled = !dataset;
+    clearList(dataset ? 'Loading discovery filters…' : 'Select a database to browse articles.');
+    await controls.setDataset(dataset);
+  }
+
+  search.addEventListener('input', () => {
+    page = 1;
+    selectedId = null;
+    onFilterChange();
+    clearList('Loading articles…');
+    timer = setTimeout(load, 180);
+  });
+  prev.addEventListener('click', () => { page--; load(); });
+  next.addEventListener('click', () => { page++; load(); });
+  return {
+    setDataset,
+    highlight,
+    filters: () => controls.get(),
+    selectedYear: () => Number((controls.get().dateFrom || '').slice(0, 4)) || null,
+  };
+}

@@ -1,6 +1,6 @@
 """
 Tests for Two-Pipeline Separation:
-1. Precomputation Pipeline (A): isolated schemas with article_recommendations table.
+1. Cached Precomputation Pipeline (A): isolated schemas with article_recommendations table.
 2. Live Computation Pipeline (B): isolated schemas with articles table ONLY (omitting article_recommendations).
 3. API endpoints for live single article manual ingestion and live CSV upload.
 4. Dataset filtering by pipeline_type.
@@ -41,9 +41,9 @@ def test_two_pipeline_table_separation():
             db,
             name="Test Precomputed Sep",
             dataset_id=precomp_id,
-            pipeline_type="precomputed",
+            pipeline_type="cached",
         )
-        assert ds_precomp["pipeline_type"] == "precomputed"
+        assert ds_precomp["pipeline_type"] == "cached"
 
         schema_precomp = resolve_schema(db, precomp_id)
         has_recs_precomp = db.execute(
@@ -73,7 +73,7 @@ def test_two_pipeline_table_separation():
         assert has_jobs_live is not None
 
         # 4. Verify DatasetRepository.list_datasets filtering by pipeline_type
-        precomp_list = DatasetRepository.list_datasets(db, pipeline_type="precomputed")
+        precomp_list = DatasetRepository.list_datasets(db, pipeline_type="cached")
         assert any(d["id"] == precomp_id for d in precomp_list)
         assert not any(d["id"] == live_id for d in precomp_list)
 
@@ -99,7 +99,7 @@ def test_two_pipeline_table_separation():
         db.close()
 
 
-def test_live_manual_ingestion_endpoint():
+def test_live_manual_ingestion_endpoint(models_on):
     db = SessionLocal()
     live_id = "test_live_manual_ds"
 
@@ -157,10 +157,10 @@ def test_api_datasets_pipeline_type_filter():
     assert res_all.status_code == 200
     all_ds = res_all.json()["datasets"]
 
-    res_precomp = client.get("/api/datasets?pipeline_type=precomputed")
+    res_precomp = client.get("/api/datasets?pipeline_type=cached")
     assert res_precomp.status_code == 200
     precomp_ds = res_precomp.json()["datasets"]
-    assert all(d.get("pipeline_type") == "precomputed" for d in precomp_ds)
+    assert all(d.get("pipeline_type") == "cached" for d in precomp_ds)
 
     res_live = client.get("/api/datasets?pipeline_type=live")
     assert res_live.status_code == 200

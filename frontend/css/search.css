@@ -23,6 +23,12 @@
 
 /* ─── Search Tab Panel ───────────────────────────────────────────────────── */
 .search-panel { margin-bottom: 24px; }
+.search-context-row {
+  display: grid; grid-template-columns: repeat(2, minmax(180px, 1fr)); gap: 12px;
+  margin-bottom: 12px;
+}
+.search-context-row .select-input { width: 100%; min-width: 0; }
+.search-order-note { color: var(--text-muted); font-size: .76rem; margin: -7px 0 13px; }
 .search-input-wrap {
   display: flex; align-items: center; gap: 10px;
   background: var(--bg-card); border: 1px solid var(--border-default);
@@ -52,4 +58,8 @@
 .pill:hover {
   background: rgba(168,85,247,0.1); border-color: var(--brand-primary);
   color: var(--brand-primary); transform: translateY(-2px);
+}
+
+@media (max-width: 620px) {
+  .search-context-row { grid-template-columns: minmax(0, 1fr); }
 }

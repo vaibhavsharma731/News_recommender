@@ -12,6 +12,10 @@
 const Compare = (() => {
   let activeArticle = null;
   let isRunning = false;
+  let datasetTypes = new Map();
+  let discoveryControls = null;
+  let discoveryFilters = {section: '', subsection: '', dateFrom: '', dateTo: '', sort: 'newest'};
+  let suggestionVersion = 0;
 
   const dom = {};
 
@@ -19,6 +23,7 @@ const Compare = (() => {
     dom.storyInput   = document.getElementById('compare-story-input');
     dom.storyClear   = document.getElementById('compare-story-clear');
     dom.storyDropdown = document.getElementById('compare-story-dropdown');
+    dom.discovery    = document.getElementById('compare-discovery-filters');
     dom.algoA        = document.getElementById('compare-algo-a');
     dom.algoB        = document.getElementById('compare-algo-b');
     dom.dsA          = document.getElementById('compare-dataset-a');
@@ -73,14 +78,26 @@ const Compare = (() => {
     if (dom.runBtn) {
       dom.runBtn.addEventListener('click', runComparison);
     }
+    dom.dsA?.addEventListener('change', async () => {
+      activeArticle = null;
+      dom.runBtn.disabled = true;
+      dom.storyInput.value = '';
+      hideDropdown();
+      resetUI();
+      await discoveryControls?.setDataset(dom.dsA.value);
+    });
   }
 
   async function fetchSuggestions(q) {
+    const token = ++suggestionVersion;
     try {
-      const data = await Api.articles({ page: 1, perPage: 8, search: q });
+      const data = await Api.articles({
+        page: 1, perPage: 8, search: q, dataset: dom.dsA?.value || 'default', ...discoveryFilters,
+      });
+      if (token !== suggestionVersion) return;
       const arts = data.articles || [];
       showDropdown(arts);
-    } catch (_) { hideDropdown(); }
+    } catch (_) { if (token === suggestionVersion) hideDropdown(); }
   }
 
   function showDropdown(arts) {
@@ -215,8 +232,8 @@ const Compare = (() => {
   async function fetchRecs(articleId, method, dataset = 'default') {
     const t0 = performance.now();
     let recs = [];
-    if (method === 'hybrid+rerank') {
-      // Precomputed path
+    if (method === 'hybrid+rerank' && datasetTypes.get(dataset) === 'cached') {
+      // Published cached path
       const data = await Api.precomputedRecs(articleId, 10, dataset);
       recs = (data.recommendations || []).map((r, i) => ({
         id:    r.id || r.recommended_article_id || '',
@@ -285,8 +302,9 @@ const Compare = (() => {
   async function populateDatasets() {
     try {
       const res = await Api.listDatasets();
-      const datasets = res.datasets || [];
-      const opts = datasets.map(d => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.name)} (${escapeHtml(d.pipeline_type || 'precomputed')})</option>`).join('');
+      const datasets = (res.datasets || []).filter(d => ['cached', 'live'].includes(d.pipeline_type));
+      datasetTypes = new Map(datasets.map(d => [d.id, d.pipeline_type]));
+      const opts = datasets.map(d => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.name)} (${escapeHtml(d.pipeline_type)})</option>`).join('');
       if (dom.dsA && opts) {
         const curA = dom.dsA.value;
         dom.dsA.innerHTML = opts;
@@ -297,11 +315,18 @@ const Compare = (() => {
         dom.dsB.innerHTML = opts;
         if (curB) dom.dsB.value = curB;
       }
+      await discoveryControls?.setDataset(dom.dsA?.value || '');
     } catch (_) {}
   }
 
   function init() {
     cacheDom();
+    if (dom.discovery) {
+      discoveryControls = createDiscoveryFilters(dom.discovery, filters => {
+        discoveryFilters = filters;
+        ++suggestionVersion;
+      }, {defaultSort: 'newest', allowConfidence: false});
+    }
     bindEvents();
     populateDatasets();
   }

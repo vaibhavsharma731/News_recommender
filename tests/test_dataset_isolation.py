@@ -1,11 +1,11 @@
 """
 Unit and integration tests for dataset and schema isolation.
 Tests verify that:
-1. Default dataset is protected and cannot be deleted.
+1. The shared public schema is not registered as a recommendation dataset.
 2. New datasets create isolated PostgreSQL schemas.
 3. Articles inserted into one dataset do NOT leak into another.
 4. Recommendations generated in one dataset are isolated.
-5. Deleting a dataset drops its schema without affecting default.
+5. Deleting a dataset drops only its isolated schema.
 """
 import pytest
 from db.connection import SessionLocal, set_search_path
@@ -20,16 +20,9 @@ def db():
     session.close()
 
 
-def test_default_dataset_protected(db):
-    """The default dataset must always exist and must be protected from deletion."""
-    ds = DatasetRepository.ensure_default_dataset(db)
-    assert ds.id == "default"
-    assert ds.is_protected is True
-    assert ds.schema_name == "public"
-
-    # Attempting to delete must raise ValueError
-    with pytest.raises(ValueError, match="Cannot delete protected dataset"):
-        DatasetRepository.delete_dataset(db, "default")
+def test_public_schema_is_not_a_dataset(db):
+    """Public is reserved for shared metadata and empty table templates."""
+    assert db.query(Dataset).filter(Dataset.schema_name == "public").first() is None
 
 
 def test_create_and_isolate_dataset(db):
@@ -79,14 +72,18 @@ def test_create_and_isolate_dataset(db):
 
 def test_clone_articles_across_datasets(db):
     """Cloning copies articles between datasets without copying recommendations."""
+    source = DatasetRepository.create_dataset(db, name="Clone Source")
     created = DatasetRepository.create_dataset(db, name="Clone Target")
     ds_id = created["id"]
     schema_name = created["schema_name"]
 
     try:
-        # Clone from default to new schema
-        copied = DatasetRepository.clone_articles(db, source_id="default", target_id=ds_id)
-        assert copied >= 0
+        set_search_path(db, source["schema_name"])
+        db.add(Article(id="art_clone_source", title="Clone source", body="Source article body"))
+        db.commit()
+
+        copied = DatasetRepository.clone_articles(db, source_id=source["id"], target_id=ds_id)
+        assert copied == 1
 
         # Stats must show articles were copied but recommendations are 0
         stats = DatasetRepository.get_dataset_stats(db, schema_name)
@@ -96,3 +93,4 @@ def test_clone_articles_across_datasets(db):
     finally:
         set_search_path(db, "public")
         DatasetRepository.delete_dataset(db, ds_id)
+        DatasetRepository.delete_dataset(db, source["id"])

@@ -29,6 +29,7 @@
   <link rel="stylesheet" href="css/evaluator.css" />
   <link rel="stylesheet" href="css/monitoring.css" />
   <link rel="stylesheet" href="css/compare.css" />
+  <link rel="stylesheet" href="css/archive.css" />
 </head>
 
 <body>
@@ -87,6 +88,12 @@
       </div>
 
       <div class="navbar-right">
+        <button class="model-power" id="model-power" type="button" disabled
+          aria-describedby="model-power-status">
+          <span aria-hidden="true">⏻</span>
+          <span id="model-power-label">Model On</span>
+        </button>
+        <span class="sr-model-status" id="model-power-status" role="status"></span>
         <button class="theme-toggle" id="theme-toggle" title="Toggle theme">
           <span id="theme-icon">🌙</span>
         </button>
@@ -119,10 +126,10 @@
         </div>
 
         <!-- Primary Pipeline Studio Sub-Navigation Bar -->
-        <div class="editor-subnav" id="editor-subnav" style="margin-bottom: 24px; display: flex; gap: 10px;">
-          <button class="editor-subnav-btn active" data-pipeline="precomputed" id="tab-btn-precomputed"
+        <div class="editor-subnav" id="editor-subnav" style="margin-bottom: 24px; display: flex; flex-wrap: wrap; gap: 10px;">
+          <button class="editor-subnav-btn active" data-pipeline="cached" id="tab-btn-cached"
             style="font-size: 0.95rem; font-weight: 700; padding: 10px 22px;">
-            <span>⚡</span> Sub-Tab 1: Precomputation Pipeline Studio
+            <span>⚡</span> Sub-Tab 1: Cached Precomputation Pipeline
           </button>
           <button class="editor-subnav-btn" data-pipeline="live" id="tab-btn-live"
             style="font-size: 0.95rem; font-weight: 700; padding: 10px 22px;">
@@ -134,6 +141,9 @@
              SUB-TAB 1: PRECOMPUTATION PIPELINE STUDIO
              ══════════════════════════════════════════════════════════════════ -->
         <div id="editor-panel-precomputed" class="pipeline-studio-panel">
+          <div class="alert alert-info" id="precompute-workspace-note" style="margin-bottom:16px;">
+            Cached precomputation uses persisted shortlists for bounded reverse updates.
+          </div>
 
           <!-- Precomputed Dataset Selector Toolbar -->
           <div class="active-dataset-toolbar" style="margin-bottom: 18px;">
@@ -144,10 +154,9 @@
               </span>
               <select id="editor-active-dataset-select" class="select-input"
                 style="font-size:0.85rem;padding:6px 12px;font-weight:700;min-width:260px;">
-                <option value="default">Default (Production Precomputed)</option>
+                <option value="">Loading cached datasets…</option>
               </select>
-              <span id="active-dataset-schema-badge" class="dataset-badge dataset-badge-protected">public
-                (Protected)</span>
+              <span id="active-dataset-schema-badge" class="dataset-badge">No dataset selected</span>
               <span id="active-dataset-stats-inline" style="font-size:0.8rem;color:var(--text-muted);">Loading
                 stats...</span>
             </div>
@@ -166,6 +175,17 @@
                 🔄 Refresh
               </button>
             </div>
+          </div>
+
+          <div class="worker-connect-row" aria-label="Cached pipeline model worker">
+            <div>
+              <strong>Kaggle GPU worker</strong>
+              <span>Paste the new Cloudflare URL each time the notebook restarts.</span>
+            </div>
+            <input type="url" id="precomp-worker-url" class="select-input"
+              placeholder="https://your-new-url.trycloudflare.com" inputmode="url" />
+            <button type="button" class="btn btn-secondary" id="btn-connect-worker">Connect &amp; test</button>
+            <span id="precomp-worker-status" role="status">Not changed this session</span>
           </div>
 
           <!-- Create Precomputed Dataset Inline Form (Toggleable) -->
@@ -199,6 +219,14 @@
                   placeholder="Notes on model, reranking strategy, or corpus slice..."
                   style="width:100%;padding:8px 12px;" />
               </div>
+              <div style="grid-column: span 2;">
+                <label for="new-ds-worker-url"
+                  style="display:block;font-size:0.75rem;font-weight:700;color:var(--text-secondary);margin-bottom:4px;">KAGGLE WORKER URL (OPTIONAL)</label>
+                <input type="url" id="new-ds-worker-url" class="select-input"
+                  placeholder="https://your-new-url.trycloudflare.com" inputmode="url"
+                  style="width:100%;padding:8px 12px;" />
+                <small style="display:block;margin-top:5px;color:var(--text-muted);">If supplied, the server tests /health and one 384d embedding before creating the schema.</small>
+              </div>
               <div style="grid-column: span 2;display:flex;justify-content:flex-end;gap:10px;margin-top:6px;">
                 <button type="button" class="btn btn-secondary" id="btn-cancel-create-ds"
                   style="font-size:0.82rem;padding:6px 14px;">Cancel</button>
@@ -223,7 +251,7 @@
                   style="display:block;font-size:0.75rem;font-weight:700;color:var(--text-secondary);margin-bottom:4px;">SOURCE
                   DATASET</label>
                 <select id="clone-source-dataset-select" class="select-input" style="padding:7px 12px;">
-                  <option value="default">Default (Production)</option>
+                  <option value="">Loading cached datasets…</option>
                 </select>
               </div>
               <div style="padding-top:16px;">
@@ -288,6 +316,7 @@
                   </svg>
                   Precomputed CSV Batch Upload &amp; 6-Stage Neural Ingestion
                 </div>
+                <span class="dataset-badge" title="Reverse updates reuse the persisted candidate shortlist">Cached shortlist reverse</span>
                 <div style="display:flex;gap:10px;align-items:center;">
                   <button class="btn btn-secondary" id="ingest-demo-btn" style="font-size:0.82rem;padding:8px 14px;">
                     ⚡ Ingest Sample (100 Demo)
@@ -468,6 +497,13 @@
             <div class="progress-message" id="visualizer-status-msg" style="margin-bottom:20px;">Starting background
               worker...</div>
 
+            <div id="cached-job-controls" hidden>
+              <span>Model inference</span>
+              <span class="device-light" data-device="cpu">CPU</span>
+              <span class="device-light" data-device="gpu">GPU</span>
+              <span id="cached-device-detail" role="status"></span>
+              <button type="button" id="cancel-cached-upload" class="btn btn-secondary">Cancel upload</button>
+            </div>
             <!-- 6-Node Animated Pipeline Diagram -->
             <div class="pipeline-diagram">
               <div class="pipeline-node" id="node-parse">
@@ -580,8 +616,8 @@
                     <th style="width:160px;">Upload Date &amp; Time</th>
                     <th>CSV File / Name</th>
                     <th style="width:90px;">Articles</th>
-                    <th style="width:120px;">Time Taken</th>
-                    <th style="width:120px;">Refreshed Recs</th>
+                    <th style="width:120px;">Total cycle time</th>
+                    <th style="width:140px;">Reverse update</th>
                     <th style="width:90px;">Status</th>
                     <th style="width:90px;">Telemetry</th>
                   </tr>
@@ -1059,7 +1095,7 @@
     <!-- ══════════════════════════════════════════════════════════════════════
          SECTION 2: READER ROLE EXPERIENCE (BROWSE, SIMILAR ARTICLES, SEARCH)
          ══════════════════════════════════════════════════════════════════════ -->
-    <div id="reader-view" class="role-view hidden">
+    <div id="reader-view" data-tab="similar" class="role-view hidden">
       <div class="body-wrap">
 
         <!-- ── LEFT SIDEBAR ── -->
@@ -1080,30 +1116,15 @@
               <div class="control-group"
                 style="border-left: 3px solid #6366f1; padding-left: 10px; margin-bottom: 14px;">
                 <label class="control-label" style="display:flex;justify-content:space-between;align-items:center;">
-                  <span style="font-weight:700;color:#818cf8;">⚡ Precomputed DB</span>
+                  <span style="font-weight:700;color:#818cf8;">Saved recommendations database</span>
                   <span class="badge" id="reader-precomp-dataset-badge"
                     style="font-size:0.68rem;padding:2px 6px;">Production</span>
                 </label>
                 <select id="reader-precomp-dataset-select" class="select-input" style="font-size:0.82rem;">
-                  <option value="default">Default (Production Precomputed)</option>
+                  <option value="">Loading cached datasets…</option>
                 </select>
                 <div style="font-size:0.68rem;color:var(--text-muted);margin-top:4px;">Applies to <strong>Similar
                     Articles</strong> tab</div>
-              </div>
-
-              <!-- 🛰️ Live Pipeline Database Selector -->
-              <div class="control-group"
-                style="border-left: 3px solid #0d9488; padding-left: 10px; margin-bottom: 14px;">
-                <label class="control-label" style="display:flex;justify-content:space-between;align-items:center;">
-                  <span style="font-weight:700;color:#2dd4bf;">🛰️ Live Pipeline DB</span>
-                  <span class="badge" id="reader-live-dataset-badge"
-                    style="font-size:0.68rem;padding:2px 6px;background:rgba(13,148,136,0.2);color:#2dd4bf;">Live</span>
-                </label>
-                <select id="reader-live-dataset-select" class="select-input" style="font-size:0.82rem;">
-                  <option value="default">Default (Production Database)</option>
-                </select>
-                <div style="font-size:0.68rem;color:var(--text-muted);margin-top:4px;">Applies to <strong>Live Hybrid
-                    Lab</strong> tab</div>
               </div>
 
               <div class="control-group">
@@ -1228,13 +1249,13 @@
                 <line x1="8" y1="21" x2="16" y2="21" />
                 <line x1="12" y1="17" x2="12" y2="21" />
               </svg>
-              Similar Articles (Precomputed)
+              Precomputed
             </button>
             <button class="tab-btn" data-tab="hybrid-lab" id="tab-btn-hybrid-lab">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
               </svg>
-              Live Hybrid Lab (No Rerank)
+              Live Pipeline
             </button>
             <button class="tab-btn" data-tab="compare" id="tab-btn-compare">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1252,6 +1273,10 @@
             </button>
           </nav>
 
+          <details id="compact-randomizer">
+            <summary>Story randomizer</summary>
+          </details>
+
           <!-- Tab: Similar Articles -->
           <section class="tab-panel active" id="tab-similar">
             <!-- Precomputed Database Selector Toolbar -->
@@ -1260,11 +1285,11 @@
               <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
                 <span
                   style="font-weight:700; font-size:0.86rem; color:#818cf8; display:flex; align-items:center; gap:6px;">
-                  <span>⚡</span> Precomputed Pipeline Database:
+                  <span>⚡</span> Saved recommendations database
                 </span>
                 <select id="similar-precomp-dataset-select" class="select-input"
                   style="font-size:0.84rem; padding:5px 12px; font-weight:700; min-width:260px; border-color:rgba(99,102,241,0.4);">
-                  <option value="default">Default (Production Precomputed)</option>
+                  <option value="">Loading cached datasets…</option>
                 </select>
                 <span id="similar-precomp-stats-badge" class="badge"
                   style="background:rgba(99,102,241,0.15); color:#818cf8; border:1px solid rgba(99,102,241,0.3); font-size:0.75rem; padding:4px 10px;">
@@ -1273,7 +1298,7 @@
               </div>
               <button type="button" class="btn btn-secondary"
                 style="font-size:0.78rem; padding:5px 12px; border-color:rgba(99,102,241,0.35); color:#818cf8;"
-                onclick="if (window.setAppRole) { setAppRole('editor'); if (window.Editor) Editor.switchStudio('precomputed'); }">
+                onclick="if (window.setAppRole) { setAppRole('editor'); if (window.Editor) Editor.switchStudio('cached'); }">
                 ⚙️ Manage Precomputed Runs in Editor Studio
               </button>
             </div>
@@ -1302,6 +1327,8 @@
               </div>
             </div>
 
+            <div id="similar-discovery-filters" class="discovery-filter-panel" aria-label="Source article filters"></div>
+
             <!-- Quick Story Finder / Fast Article Selector -->
             <div class="story-finder-box" id="story-finder-box">
               <div class="story-finder-input-wrap">
@@ -1313,6 +1340,11 @@
               </div>
               <div class="story-finder-dropdown hidden" id="story-finder-dropdown"></div>
             </div>
+
+            <details class="archive-browser precomp-archive">
+              <summary>Browse source articles with pagination</summary>
+              <div id="precomp-picker"></div>
+            </details>
 
             <div class="feed-explainer">
               <span class="feed-explainer-item">
@@ -1358,6 +1390,7 @@
               </div>
               <div class="story-finder-dropdown hidden" id="compare-story-dropdown"></div>
             </div>
+            <div id="compare-discovery-filters" class="discovery-filter-panel" aria-label="Comparison source filters"></div>
 
             <!-- Algorithm & Dataset Selectors -->
             <div
@@ -1370,7 +1403,7 @@
                   <div style="display:flex;align-items:center;gap:6px;font-size:0.76rem;color:var(--text-secondary);">
                     <span>Dataset:</span>
                     <select id="compare-dataset-a" class="select-input" style="font-size:0.76rem;padding:3px 8px;">
-                      <option value="default">Default</option>
+                      <option value="">Loading datasets…</option>
                     </select>
                   </div>
                 </div>
@@ -1390,7 +1423,7 @@
                   <div style="display:flex;align-items:center;gap:6px;font-size:0.76rem;color:var(--text-secondary);">
                     <span>Dataset:</span>
                     <select id="compare-dataset-b" class="select-input" style="font-size:0.76rem;padding:3px 8px;">
-                      <option value="default">Default</option>
+                      <option value="">Loading datasets…</option>
                     </select>
                   </div>
                 </div>
@@ -1459,249 +1492,55 @@
           </section>
 
           <!-- Tab: Live Hybrid Lab (No Cross-Encoder) -->
-          <section class="tab-panel" id="tab-hybrid-lab">
-            <!-- Live Database Selector Toolbar -->
-            <div class="active-dataset-toolbar"
-              style="margin-bottom: 16px; background: rgba(13, 148, 136, 0.08); border: 1px solid rgba(13, 148, 136, 0.25); border-radius: 10px; padding: 10px 16px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
-              <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
-                <span
-                  style="font-weight:700; font-size:0.86rem; color:#2dd4bf; display:flex; align-items:center; gap:6px;">
-                  <span>🛰️</span> Live Pipeline Database:
-                </span>
-                <select id="hybrid-lab-dataset-select" class="select-input"
-                  style="font-size:0.84rem; padding:5px 12px; font-weight:700; min-width:260px; border-color:rgba(13,148,136,0.4);">
-                  <option value="default">Default (Production Database)</option>
-                </select>
-                <span id="hybrid-lab-stats-badge" class="badge"
-                  style="background:rgba(13,148,136,0.15); color:#2dd4bf; border:1px solid rgba(13,148,136,0.3); font-size:0.75rem; padding:4px 10px;">
-                  Loading stats...
-                </span>
-              </div>
-              <button type="button" class="btn btn-secondary"
-                style="font-size:0.78rem; padding:5px 12px; border-color:rgba(13,148,136,0.35); color:#2dd4bf;"
-                onclick="if (window.setAppRole) { setAppRole('editor'); if (window.Editor) Editor.switchStudio('live'); }">
-                ⚙️ Manage Live Datasets in Editor Studio
-              </button>
+          <section class="tab-panel" id="tab-hybrid-lab" aria-labelledby="live-title">
+            <div class="live-heading">
+              <div><h2 id="live-title">Live recommendations</h2>
+              <p>Choose a source story and evaluate related coverage in the live archive.</p></div>
+              <button type="button" class="btn btn-secondary" onclick="setAppRole('editor'); Editor.switchStudio('live')">Manage datasets</button>
             </div>
-
-            <div class="panel-header">
-              <div>
-                <h2 class="panel-title" style="display:flex;align-items:center;gap:10px;">
-                  <span style="color:#eab308;font-size:1.4rem;">⚡</span>
-                  Live Hybrid Recommendation Lab <span class="badge"
-                    style="background:rgba(234,179,8,0.15);color:#eab308;border:1px solid rgba(234,179,8,0.35);font-size:0.75rem;padding:3px 8px;">No
-                    Cross-Encoder</span>
-                </h2>
-                <p class="panel-sub">Select or search any story to compute pure live recommendations on-the-fly using
-                  <strong>Lexical BM25 + Dense BGE Embeddings + Domain Boosts + MMR + Platt Calibration</strong>.
-                  Inspect stage-by-stage execution latency (ms) and refreshed probability calibration.</p>
-              </div>
+            <div class="live-dataset-row">
+              <label for="hybrid-lab-dataset-select">Live database</label>
+              <select id="hybrid-lab-dataset-select" class="select-input" disabled>
+                <option value="">Loading datasets…</option>
+              </select>
+              <span id="hybrid-lab-stats-badge"></span>
             </div>
-
-            <!-- Story Search & Quick Selector Box -->
-            <div class="hybrid-selector-container">
-              <div class="story-finder-box" style="margin-bottom:12px;">
-                <div class="story-finder-input-wrap">
-                  <span class="story-finder-icon">🔍</span>
-                  <input type="text" id="hybrid-story-input"
-                    placeholder="Type a headline or keyword to choose an article for live hybrid evaluation..."
-                    autocomplete="off" />
-                  <button type="button" class="story-finder-clear hidden" id="hybrid-story-clear"
-                    title="Clear search">✕</button>
+            <div class="live-workspace">
+              <section class="archive-browser" aria-label="Source article picker">
+                <h3>Article archive</h3>
+                <div id="live-picker"></div>
+              </section>
+              <section class="live-source" aria-label="Selected article and ranking controls">
+                <div class="live-source-copy">
+                  <span class="source-label">Source article</span>
+                  <p id="live-source-meta"></p>
+                  <h3 id="live-source-title">Choose an article</h3>
+                  <p id="live-source-description"></p>
                 </div>
-                <div class="story-finder-dropdown hidden" id="hybrid-story-dropdown"></div>
-              </div>
-
-              <!-- Quick Story Pills -->
-              <div class="hybrid-sample-pills" id="hybrid-sample-pills">
-                <span style="font-size:0.76rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;">Quick
-                  Test Stories:</span>
-              </div>
-            </div>
-
-            <!-- Active Source Story Card -->
-            <div class="hybrid-source-box" id="hybrid-source-box">
-              <div class="hybrid-source-hdr">
-                <span class="hybrid-source-badge">📖 Selected Source Story (Input)</span>
-                <div style="display:flex;align-items:center;gap:10px;">
-                  <span id="hybrid-source-section" class="badge badge-section">GENERAL</span>
-                  <span id="hybrid-source-date" style="font-size:0.8rem;color:var(--text-secondary);">📅 Date</span>
-                </div>
-              </div>
-              <h3 id="hybrid-source-title" class="hybrid-source-title">Loading story for live hybrid evaluation...</h3>
-              <p id="hybrid-source-snippet" class="hybrid-source-snippet"></p>
-
-              <!-- Evaluation Tuning Options -->
-              <div class="hybrid-controls-bar">
-                <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;">
-                  <label class="control-label"
-                    style="display:flex;align-items:center;gap:6px;font-size:0.82rem;cursor:pointer;">
-                    <input type="checkbox" id="hybrid-toggle-boosts" checked />
-                    <span>Domain Boosts (Section, Recency, Views)</span>
+                <fieldset class="live-options"><legend>Ranking options</legend>
+                  <label><input id="live-mmr" type="checkbox" checked> MMR diversity</label>
+                  <label><input id="live-boosts" type="checkbox" checked> Section, popularity &amp; recency boosts</label>
+                  <label><input id="live-calibration" type="checkbox" checked> Calibrated scores</label>
+                  <label class="live-count-control" for="live-top-k">Recommendations
+                    <input id="live-top-k" type="range" min="1" max="10" value="10">
+                    <output id="live-top-k-value" for="live-top-k">10</output>
                   </label>
-                  <label class="control-label"
-                    style="display:flex;align-items:center;gap:6px;font-size:0.82rem;cursor:pointer;">
-                    <input type="checkbox" id="hybrid-toggle-diversify" checked />
-                    <span>MMR Diversity (λ=0.91, θ=0.76)</span>
-                  </label>
-                  <label class="control-label"
-                    style="display:flex;align-items:center;gap:6px;font-size:0.82rem;cursor:pointer;">
-                    <input type="checkbox" id="hybrid-toggle-calibration" checked />
-                    <span>Platt Calibration (Prob Scaling)</span>
-                  </label>
-                  <!-- Candidate Pool Strategy Switcher -->
-                  <div class="candidate-strategy-switcher"
-                    style="display:inline-flex;align-items:center;background:var(--bg-canvas, #0f172a);border:1px solid var(--border-color);border-radius:20px;padding:2px;gap:2px;">
-                    <button type="button" class="cand-strat-btn active" id="btn-strat-quota" data-strategy="quota"
-                      title="Plan: 12 RRF agreement + up to 5 Dense-only + up to 3 BM25-only"
-                      style="border:none;border-radius:16px;padding:3px 10px;font-size:0.75rem;font-weight:700;cursor:pointer;background:var(--color-primary);color:#fff;transition:all 0.15s ease;">
-                      🎯 Quota Plan (12 / 5 / 3)
-                    </button>
-                    <button type="button" class="cand-strat-btn" id="btn-strat-rrf" data-strategy="pure_rrf"
-                      title="Plan: Pure Reciprocal Rank Fusion (20 top slots)"
-                      style="border:none;border-radius:16px;padding:3px 10px;font-size:0.75rem;font-weight:600;cursor:pointer;background:transparent;color:var(--text-secondary);transition:all 0.15s ease;">
-                      🔀 Pure 20 RRF Slots
-                    </button>
-                  </div>
-                  <div style="display:flex;align-items:center;gap:6px;font-size:0.82rem;">
-                    <span>Top-K:</span>
-                    <select id="hybrid-select-topk" class="select-sm"
-                      style="background:var(--bg-surface);color:var(--text-primary);border:1px solid var(--border-color);border-radius:6px;padding:2px 8px;">
-                      <option value="5">5</option>
-                      <option value="10" selected>10</option>
-                      <option value="15">15</option>
-                    </select>
-                  </div>
-                </div>
-                <button type="button" class="btn btn-primary btn-sm" id="btn-recompute-hybrid"
-                  style="display:flex;align-items:center;gap:6px;">
-                  <span>⚡</span> Run Live Hybrid
-                </button>
-              </div>
+                </fieldset>
+                <button id="live-run" type="button" class="btn btn-primary" disabled>Run live</button>
+              </section>
             </div>
-
-            <!-- Latency HUD & Stage-by-Stage Breakdown -->
-            <div class="hybrid-hud-container hidden" id="hybrid-hud-container">
-              <div class="hybrid-hud-header">
-                <div>
-                  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                    <span class="hybrid-total-ms" id="hud-total-ms">⏱️ 0.0 ms</span>
-                    <span class="badge"
-                      style="background:rgba(16,185,129,0.15);color:#10b981;border:1px solid rgba(16,185,129,0.35);font-weight:700;">🚀
-                      Pure In-Memory (0 Cross-Encoder Calls)</span>
-                    <span class="badge"
-                      style="background:rgba(99,102,241,0.15);color:#818cf8;border:1px solid rgba(99,102,241,0.35);font-weight:700;">⚡
-                      Dual-Retriever (BM25 + BGE Dense)</span>
-                    <span class="badge" id="hud-candidate-strategy-badge"
-                      style="background:rgba(236,72,153,0.15);color:#ec4899;border:1px solid rgba(236,72,153,0.35);font-weight:700;">🎯
-                      Quota (12 / 5 / 3)</span>
-                  </div>
-                  <p style="font-size:0.80rem;color:var(--text-muted);margin-top:4px;">Real-time execution latency
-                    benchmark measured across all pipeline stages on local CPU memory.</p>
-                </div>
-              </div>
-
-              <!-- Visual Timing Timeline Bar -->
-              <div class="hybrid-timing-bar-wrap" style="margin:14px 0 16px;">
-                <div class="hybrid-timing-bar" id="hud-timing-bar">
-                  <!-- Segments populated dynamically -->
-                </div>
-              </div>
-
-              <!-- Mentor / Engineering Capacity Summary Strip -->
-              <div class="hud-perf-grid">
-                <div class="hud-perf-item">
-                  <span class="hud-perf-label">⚡ Est. Throughput</span>
-                  <span class="hud-perf-val" id="hud-perf-throughput">-- req/s</span>
-                </div>
-                <div class="hud-perf-item">
-                  <span class="hud-perf-label">📚 Corpus Scanned</span>
-                  <span class="hud-perf-val" id="hud-perf-corpus">4,177 docs</span>
-                </div>
-                <div class="hud-perf-item">
-                  <span class="hud-perf-label">🎯 Candidate Pool</span>
-                  <span class="hud-perf-val" id="hud-perf-pool">20 items</span>
-                </div>
-                <div class="hud-perf-item">
-                  <span class="hud-perf-label">🌐 Client RTT</span>
-                  <span class="hud-perf-val" id="hud-perf-rtt">-- ms</span>
-                </div>
-                <div class="hud-perf-item">
-                  <span class="hud-perf-label">🔌 Net Overhead</span>
-                  <span class="hud-perf-val" id="hud-perf-overhead">-- ms</span>
-                </div>
-              </div>
-
-              <!-- 6 Metric Cards -->
-              <div class="hybrid-stages-grid" id="hud-stages-grid">
-                <!-- 1: Query Prep -->
-                <div class="stage-metric-card stage-seg-prep">
-                  <div class="stage-card-title">1. Query Prep & IDF</div>
-                  <div class="stage-card-ms" id="stage-prep-ms"><span class="ms-num">0.00</span><span
-                      class="ms-unit">ms</span></div>
-                  <div class="stage-card-desc">Title + top-15 IDF body tokens</div>
-                </div>
-                <!-- 2: Retrieval (BM25 + Dense) -->
-                <div class="stage-metric-card highlight stage-seg-retrieval">
-                  <div class="stage-card-title">2. Retrieval (Scan)</div>
-                  <div class="stage-card-ms" id="stage-retrieval-ms"><span class="ms-num">0.00</span><span
-                      class="ms-unit">ms</span></div>
-                  <div class="stage-sub-metrics" style="display:flex;flex-wrap:wrap;gap:8px;">
-                    <span>Dense Dot: <strong id="stage-dense-ms">0.00<span class="ms-unit-sub">ms</span></strong></span>
-                    <span>Query Embed: <strong id="stage-query-embed-ms">0.00<span
-                          class="ms-unit-sub">ms</span></strong></span>
-                    <span>BM25: <strong id="stage-bm25-ms">0.00<span class="ms-unit-sub">ms</span></strong></span>
-                  </div>
-                  <div class="stage-card-desc">4,177 articles scanned in memory</div>
-                </div>
-                <!-- 3: Blend -->
-                <div class="stage-metric-card stage-seg-blend">
-                  <div class="stage-card-title">3. Hybrid Blending</div>
-                  <div class="stage-card-ms" id="stage-blend-ms"><span class="ms-num">0.00</span><span
-                      class="ms-unit">ms</span></div>
-                  <div class="stage-card-desc">60% Semantic + 40% Self-Norm BM25</div>
-                </div>
-                <!-- 4: Boosts -->
-                <div class="stage-metric-card stage-seg-boosts">
-                  <div class="stage-card-title">4. Domain Boosts</div>
-                  <div class="stage-card-ms" id="stage-boosts-ms"><span class="ms-num">0.00</span><span
-                      class="ms-unit">ms</span></div>
-                  <div class="stage-card-desc">Section, Recency, View multiplier</div>
-                </div>
-                <!-- 5: MMR -->
-                <div class="stage-metric-card stage-seg-mmr">
-                  <div class="stage-card-title">5. MMR Diversity</div>
-                  <div class="stage-card-ms" id="stage-mmr-ms"><span class="ms-num">0.00</span><span
-                      class="ms-unit">ms</span></div>
-                  <div class="stage-card-desc">Cosine penalty matrix reduction</div>
-                </div>
-                <!-- 6: Platt Calibration -->
-                <div class="stage-metric-card stage-seg-calib">
-                  <div class="stage-card-title">6. Platt Calibration</div>
-                  <div class="stage-card-ms" id="stage-calib-ms"><span class="ms-num">0.00</span><span
-                      class="ms-unit">ms</span></div>
-                  <div class="stage-card-desc">Sigmoid probability & evidence cards</div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Results Section -->
-            <div class="hybrid-results-section" id="hybrid-results-section">
-              <div class="hybrid-results-hdr">
-                <h3
-                  style="font-size:1.05rem;font-weight:700;color:var(--text-primary);display:flex;align-items:center;gap:8px;">
-                  <span>🎯</span> Live Recommendations & Refreshed Platt Calibration
-                </h3>
-                <span id="hybrid-results-count" class="badge"
-                  style="background:var(--bg-surface);color:var(--text-secondary);">0 stories</span>
-              </div>
-              <div id="hybrid-results-grid" class="cards-grid">
-                <!-- Recommended cards rendered here -->
-              </div>
+            <div class="live-reports">
+              <section class="live-report" aria-labelledby="live-time-title">
+                <div class="live-report-head"><h3 id="live-time-title">Execution latency</h3><span id="live-duration"></span></div>
+                <div id="live-timing" aria-live="polite">Run a source article to measure each stage.</div>
+              </section>
+              <section class="live-report" aria-labelledby="live-results-title">
+                <div class="live-report-head"><h3 id="live-results-title">Recommendations</h3><span id="live-result-count"></span></div>
+                <div id="live-results" aria-live="polite">Results appear after a live run.</div>
+              </section>
             </div>
           </section>
 
-          <!-- Tab: Search -->
           <section class="tab-panel" id="tab-search">
             <div class="panel-header">
               <div>
@@ -1717,6 +1556,23 @@
             </div>
 
             <div class="search-panel">
+              <div class="search-context-row">
+                <label>Search database
+                  <select id="search-dataset-select" class="select-input" disabled>
+                    <option value="">Loading datasets…</option>
+                  </select>
+                </label>
+                <label>Retrieval method
+                  <select id="search-method-select" class="select-input">
+                    <option value="hybrid+rerank">Hybrid + reranker</option>
+                    <option value="hybrid">Hybrid (BM25 + dense)</option>
+                    <option value="semantic">Semantic dense only</option>
+                    <option value="bm25">BM25 lexical only</option>
+                  </select>
+                </label>
+              </div>
+              <div id="search-discovery-filters" class="discovery-filter-panel" aria-label="Semantic search filters"></div>
+              <p class="search-order-note">Relevance retrieves and ranks candidates. Newest/oldest only changes the display order inside that bounded relevant set.</p>
               <div class="search-input-wrap">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
                   <circle cx="11" cy="11" r="8" />
@@ -1762,11 +1618,13 @@
                 <path d="M15 15l6 6" />
                 <path d="M4 4l5 5" />
               </svg>
-              <span>Discover Random</span>
+              <span>Story randomizer</span>
               <span class="randomizer-count" id="randomizer-count">0 stories</span>
             </div>
-            <p class="rp-card-sub">Serendipitous discovery — hit shuffle to uncover hidden gems from the entire archive.
-            </p>
+            <p class="rp-card-sub" id="randomizer-context"></p>
+            <label class="randomizer-search">Search by title
+              <input type="search" id="randomizer-search" class="select-input" autocomplete="off" placeholder="Find a headline">
+            </label>
             <button class="randomizer-shuffle-btn" id="randomizer-shuffle-btn" title="Shuffle articles">
               <span class="shuffle-icon">🎲</span>
               <span>Shuffle</span>
@@ -2099,6 +1957,7 @@
   <script src="js/editor.js?v=4"></script>
   <script src="js/monitoring.js?v=4"></script>
   <script src="js/compare.js?v=4"></script>
+  <script src="js/archive_navigator.js?v=1"></script>
   <script src="js/app.js?v=4"></script>
 </body>
 

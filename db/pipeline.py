@@ -12,7 +12,9 @@ import numpy as np
 import pandas as pd
 
 import config
-from .connection import SessionLocal, init_db, resolve_schema, set_search_path
+from .connection import SessionLocal, resolve_schema, set_search_path, reset_search_path
+from sqlalchemy.orm import Session
+from . import job_cancel
 from .models import Article, ArticleRecommendation, IngestionJob
 from .repository import ArticleRepository
 from src.retrieval import BM25Index, tokenize, reciprocal_rank_fusion, select_quota_candidates
@@ -166,12 +168,14 @@ def _rank_and_build(
 
 
 def _precompute_for_article(
-    idx, records, bm25, reranker, emb, max_views, max_date, n_retrieve, n_cand
+    idx, records, bm25, reranker, emb, max_views, max_date, n_retrieve, n_cand,
+    include_candidate_cache: bool = False,
 ):
     """
     Compute the top recommendations for ONE article against the full corpus.
 
-    Returns a tuple ``(recs, candidates)``:
+    Returns ``(recs, candidates)`` by default. When ``include_candidate_cache`` is
+    true it returns ``(recs, candidates, cache_rows, dense_reverse_candidates)``.
       * recs       -> rows ready for persistence (each carries a raw rerank_score)
       * candidates -> the fused candidate positions, reused by the reverse-push
                       so we know which existing articles this one is close to.
@@ -207,7 +211,7 @@ def _precompute_for_article(
         strong_bm25_cutoff=config.CANDIDATE_STRONG_BM25_CUTOFF,
     )
     if not cands:
-        return [], []
+        return ([], [], [], []) if include_candidate_cache else ([], [])
 
     # D. Cross-encoder reranking (article-to-article: 50/50 budget split)
     rerank_scores = np.asarray(
@@ -229,121 +233,157 @@ def _precompute_for_article(
         max_views, max_date, config.get_pipeline_version(),
         self_bm25=self_bm25,
     )
-    return recs, cands
+    if not include_candidate_cache:
+        return recs, cands
+
+    bm25_pos = {c: i + 1 for i, c in enumerate(bm25_rank)}
+    dense_pos = {c: i + 1 for i, c in enumerate(dense_rank)}
+    cache_rows = [{
+        "article_id": str(row["id"]),
+        "candidate_article_id": str(records[c]["id"]),
+        "bm25_score": float(bm25_scores[c]),
+        "dense_score": float(dense_scores[c]),
+        "rerank_score": float(rerank_scores[i]),
+        "bm25_rank": bm25_pos.get(c),
+        "dense_rank": dense_pos.get(c),
+        "self_bm25": self_bm25,
+        "pipeline_version": config.get_pipeline_version(),
+    } for i, c in enumerate(cands)]
+    # Reverse discovery is deliberately dense-only and bounded to the same 20
+    # positions as the reranker shortlist. It is a fast semantic gate, while the
+    # directed cross-encoder score remains the admission-quality signal.
+    return recs, cands, cache_rows, dense_rank[:n_cand]
 
 
-def _reverse_push_for_old(
+def _reverse_push_cached(
     db, new_positions, candidate_map, records, emb, bm25, reranker,
     max_views, max_date, new_id_set, id_to_pos, progress_cb=None,
 ):
+    """Incrementally update old lists from their persisted reranked shortlists.
+
+    Reuse version-compatible neural pair scores and refresh keyword scores only
+    for the bounded pool. Historical retrieval ranks are not current corpus ranks
+    and are deliberately omitted from agreement scoring. Missing caches seed from
+    published results; a forward rebuild is needed to restore a full shortlist.
     """
-    Let newly ingested articles flow into the recommendation lists of the EXISTING
-    articles they are genuinely close to.
-
-    Why this is correct (and cheap):
-      * For each new article N we already know its full-corpus candidates
-        (``candidate_map``). By (approximate) similarity symmetry, an old article O
-        can only be displaced by N if N is one of O's close neighbours too — so the
-        candidate set found from N's side is exactly the set worth checking.
-      * We reuse O's *stored* rerank scores for its current entries (no cross-encoder
-        needed for the old list) if they match the current pipeline version, and
-        re-score if the model/configuration changed.
-      * We then merge, re-apply boosts + MMR, and keep the top-K.
-
-    Old articles that no new article matches are never touched.
-
-    ``progress_cb(done, total, title)`` (optional) is called as each existing article
-    is processed so the caller can stream progress to the Editor log.
-
-    Returns a list of dicts ``{"id", "title"}`` describing every existing article whose
-    list was refreshed — so the caller can report exactly which old articles changed.
-    """
-    # 1. Reverse adjacency: old article position -> new articles close to it.
     reverse = defaultdict(list)
     for npos in new_positions:
         for cpos in candidate_map.get(npos, []):
-            if str(records[cpos]["id"]) not in new_id_set:   # keep only OLD articles
+            if str(records[cpos]["id"]) not in new_id_set:
                 reverse[cpos].append(npos)
     if not reverse:
-        return []
+        return [], 0, 0
 
-    total = len(reverse)
-    report_every = max(1, total // 12)   # lively, but no more than ~12 log lines
-    refreshed: List[Dict[str, Any]] = []
     current_ver = config.get_pipeline_version()
+    refreshed, reused_pairs, scored_pairs = [], 0, 0
+    total = len(reverse)
+    report_every = max(1, total // 12)
 
     for done, (opos, new_neighbors) in enumerate(reverse.items(), start=1):
         if progress_cb and (done % report_every == 0 or done == total):
             progress_cb(done, total, str(records[opos].get("title", "")))
 
         old_id = str(records[opos]["id"])
-        stored = ArticleRepository.get_precomputed_rows(db, old_id, limit=config.TOP_K)
+        cached = ArticleRepository.get_candidate_cache(db, old_id)
+        cached = [row for row in cached if row.get("pipeline_version") == current_ver]
+        if not cached:
+            # Treat the published top-10 as the bounded prior cache below. A later
+            # full forward recompute upgrades it to the complete cached shortlist.
+            cached = []
+            for row in ArticleRepository.get_precomputed_rows(db, old_id, limit=config.TOP_K):
+                pos = id_to_pos.get(str(row["recommended_article_id"]))
+                if pos is None:
+                    continue
+                cached.append({
+                    "candidate_article_id": str(row["recommended_article_id"]),
+                    "bm25_score": 0.0, "dense_score": float(emb[opos] @ emb[pos]),
+                    "rerank_score": row.get("rerank_score") if row.get("pipeline_version") == current_ver else None, "bm25_rank": None,
+                    "dense_rank": None, "self_bm25": 1.0,
+                    "pipeline_version": row.get("pipeline_version"),
+                })
 
-        # 2. Seed the merged pool with O's current entries (reusing their rerank scores
-        #    only if they were computed under the current pipeline version).
-        cand_positions, rerank_scores, seen = [], [], set()
-        for r in stored:
-            p = id_to_pos.get(str(r["recommended_article_id"]))
-            if p is None or p in seen:
+        cand_positions, rerank_scores, bm25_values, dense_values = [], [], [], []
+        bm25_ranks, dense_ranks, seen = {}, {}, set()
+        self_bm25 = 1.0
+        for row in cached:
+            pos = id_to_pos.get(str(row["candidate_article_id"]))
+            if pos is None or pos == opos or pos in seen:
                 continue
-            seen.add(p)
-            cand_positions.append(p)
-            same_ver = (r.get("pipeline_version") == current_ver)
-            rerank_scores.append(r.get("rerank_score") if same_ver else None)
+            seen.add(pos)
+            cand_positions.append(pos)
+            rerank_scores.append(row.get("rerank_score"))
+            bm25_values.append(float(row.get("bm25_score") or 0.0))
+            dense_values.append(float(row.get("dense_score") or 0.0))
+            self_bm25 = float(row.get("self_bm25") or self_bm25)
 
-        # 3. Add the new neighbours (deduped); they still need an O-centric score.
-        for npos in dict.fromkeys(new_neighbors):
-            if npos != opos and npos not in seen:
-                seen.add(npos)
-                cand_positions.append(npos)
-                rerank_scores.append(None)
-        if not cand_positions:
-            continue
+        # A breaking-news source can be a dense neighbour of many articles in the
+        # same upload. Keep the reverse pool bounded before invoking the
+        # cross-encoder, selecting the strongest directional cosine matches.
+        incoming = [p for p in dict.fromkeys(new_neighbors) if p != opos and p not in seen]
+        incoming.sort(key=lambda p: float(emb[opos] @ emb[p]), reverse=True)
+        incoming = incoming[:config.N_CANDIDATES]
+        bm25_query = _focused_query(records[opos], bm25)
+        # IDF changes as the corpus grows. Refresh exact keyword scores for this
+        # small pool, including the source's normalization denominator.
+        fresh_bm25 = bm25.scores_for_positions(bm25_query, [opos] + cand_positions + incoming)
+        self_bm25 = float(fresh_bm25.get(opos, 0.0))
+        bm25_values = [float(fresh_bm25.get(p, 0.0)) for p in cand_positions]
+        incoming_bm25 = fresh_bm25
+        for npos in incoming:
+            seen.add(npos)
+            cand_positions.append(npos)
+            rerank_scores.append(None)
+            bm25_values.append(float(incoming_bm25.get(npos, 0.0)))
+            dense_values.append(float(emb[opos] @ emb[npos]))
 
-        # 4. Score only the candidates that have no reusable score (new + legacy/version-mismatched rows).
-        missing = [i for i, s in enumerate(rerank_scores) if s is None]
+        missing = [i for i, score in enumerate(rerank_scores) if score is None]
         if missing:
             scored = reranker.score_pairs(
                 records[opos]["text_rerank"],
                 [records[cand_positions[i]]["text_rerank"] for i in missing],
-                is_search=False,
-                batch_size=32,
+                is_search=False, batch_size=32,
             )
-            for k, i in enumerate(missing):
-                rerank_scores[i] = float(scored[k])
+            for index, score in zip(missing, scored):
+                rerank_scores[index] = float(score)
+            scored_pairs += len(missing)
+        reused_pairs += len(cand_positions) - len(missing)
+        if not cand_positions:
+            continue
+
+        # Shared scoring only indexes candidate positions. Sparse mappings avoid
+        # allocating and zeroing two corpus-sized arrays for every old source.
+        bm25_all, dense_all = {}, {}
+        for i, pos in enumerate(cand_positions):
+            bm25_all[pos] = bm25_values[i]
+            dense_all[pos] = dense_values[i]
         rerank_vec = np.asarray(rerank_scores, dtype=np.float32)
-
-        # 5. Real retrieval rank maps for the agreement signals.
-        # Zero-score or unretrieved articles must NOT receive an artificial rank.
-        bm25_query_old = _focused_query(records[opos], bm25)
-        bm25_all = bm25.scores(bm25_query_old)
-        self_bm25_old = float(bm25_all[opos])
-        bm25_all[opos] = -np.inf
-        bm25_retrieved = [
-            int(p) for p in np.argsort(-bm25_all)[:config.N_RETRIEVE] if bm25_all[p] > 1e-9
-        ]
-        bm25_pos_of = {p: i + 1 for i, p in enumerate(bm25_retrieved)}
-
-        dense_all = emb @ emb[opos]
-        dense_all[opos] = -np.inf
-        dense_retrieved = [
-            int(p) for p in np.argsort(-dense_all)[:config.N_RETRIEVE] if p != opos
-        ]
-        dense_pos_of = {p: i + 1 for i, p in enumerate(dense_retrieved)}
-
-        # 6. Blend -> boosts -> MMR -> gate -> evidence, exactly as the forward
-        #    path does, then persist.
         recs = _rank_and_build(
             records[opos], cand_positions, rerank_vec, records, emb, bm25,
-            bm25_all, dense_all, bm25_query_old,
-            bm25_pos_of,
-            dense_pos_of,
-            max_views, max_date, current_ver,
-            self_bm25=self_bm25_old,
+            bm25_all, dense_all, bm25_query, bm25_ranks, dense_ranks,
+            max_views, max_date, current_ver, self_bm25=self_bm25,
         )
         ArticleRepository.save_recommendations(db, old_id, recs, commit=False)
+
+        # Preserve published (including diversity-selected) candidates before
+        # filling the reserve with the highest neural scores.
+        published = {str(r["recommended_article_id"]) for r in recs}
+        keep = [i for i, p in enumerate(cand_positions) if str(records[p]["id"]) in published]
+        keep += [int(i) for i in np.argsort(-rerank_vec) if int(i) not in keep]
+        keep = keep[:config.N_CANDIDATES]
+        cache_rows = [{
+            "article_id": old_id,
+            "candidate_article_id": str(records[cand_positions[i]]["id"]),
+            "bm25_score": float(bm25_values[i]),
+            "dense_score": float(dense_values[i]),
+            "rerank_score": float(rerank_vec[i]),
+            "bm25_rank": bm25_ranks.get(cand_positions[i]),
+            "dense_rank": dense_ranks.get(cand_positions[i]),
+            "self_bm25": self_bm25,
+            "pipeline_version": current_ver,
+        } for i in keep]
+        ArticleRepository.replace_candidate_cache(db, old_id, cache_rows)
         refreshed.append({"id": old_id, "title": str(records[opos].get("title", ""))})
-    return refreshed
+    return refreshed, reused_pairs, scored_pairs
 
 
 # ─── Monitoring helper ───────────────────────────────────────────────────────
@@ -375,6 +415,7 @@ def _finish_monitoring(
             error_message=error_message,
         )
     except Exception as e:
+        db.rollback()
         print(f"[Monitoring] Could not close record: {e}")
 
 
@@ -398,22 +439,37 @@ def run_ingestion_pipeline(
     Pass ``recompute_all_recommendations=True`` to rebuild every article's list
     from scratch (correct but slower — the "Option A" full rebuild).
     """
-    db = SessionLocal()
-    schema_name = resolve_schema(db, dataset_id)
-    set_search_path(db, schema_name)
+    control = db = SessionLocal()
+    data_connection = None
+    from .dataset_repository import DatasetRepository
 
     t_job = time.time()
-    _stage_ms: Dict[str, float] = {}
+    _stage_ms = {"rerank_ms": 0.0, "reverse_ms": 0.0, "reverse_articles": 0}
     exec_record_id = None
     resource_monitor = None
     n = 0
     failed = 0
 
     try:
-        # Idempotent: ensures the pgvector extension, tables and the rerank_score
-        # column all exist before we start writing (safe on a fresh database).
-        init_db()
-        upd = lambda **kw: ArticleRepository.update_job(db, job_id, **kw)
+        # Startup and dataset creation own schema DDL. Running migrations on a
+        # second connection here can wait on locks held by this very session.
+        schema_name = resolve_schema(db, dataset_id)
+        set_search_path(db, schema_name)
+        DatasetRepository.precompute_strategy(db, dataset_id)
+        reverse_strategy = "cached"
+        _stage_ms.update(reverse_strategy="cached", cached_maintenance_version=2)
+        def upd(**kw):
+            if data_connection is not None and kw.get("status") == "completed":
+                # Serialize publication with the cancel endpoint. Both lock the job row.
+                job_cancel.check(db, job_id, lock=True)
+                ArticleRepository.update_job(db, job_id, **kw)
+                data_connection.commit()
+                from api.server import invalidate_dataset_runtime
+                invalidate_dataset_runtime(dataset_id)
+            else:
+                if data_connection is not None:
+                    job_cancel.check(control, job_id)
+                ArticleRepository.update_job(control, job_id, **kw)
         current_version = config.get_pipeline_version()
         upd(pipeline_version=current_version)
 
@@ -433,12 +489,23 @@ def run_ingestion_pipeline(
                         "schema_name": schema_name,
                         "recompute_all": recompute_all_recommendations,
                         "limit": limit,
+                        "reverse_strategy": reverse_strategy,
                     },
                 )
                 exec_record_id = exec_rec.id
                 print(f"[Monitoring] Record opened: {exec_record_id}")
             except Exception as mon_err:
+                db.rollback()
+                if resource_monitor:
+                    resource_monitor.stop()
                 print(f"[Monitoring] Could not open record: {mon_err}")
+
+        # Repository commits flush this session but cannot publish the outer
+        # transaction. Progress remains visible through the control session.
+        data_connection = control.get_bind().connect()
+        data_connection.begin()
+        db = Session(bind=data_connection, join_transaction_mode="rollback_only")
+        set_search_path(db, schema_name)
 
         # Compare with previous completed ingestion job
         last_job = db.query(IngestionJob).filter(
@@ -446,10 +513,14 @@ def run_ingestion_pipeline(
             IngestionJob.id != job_id
         ).order_by(IngestionJob.created_at.desc()).first()
 
-        if last_job and last_job.pipeline_version and last_job.pipeline_version != current_version:
+        stale_rows = db.query(ArticleRecommendation.id).filter(
+            (ArticleRecommendation.pipeline_version != current_version) |
+            ArticleRecommendation.pipeline_version.is_(None)
+        ).first()
+        if stale_rows or (last_job and last_job.pipeline_version != current_version):
             if not recompute_all_recommendations:
                 print(
-                    f"[Pipeline] Notice: Pipeline configuration changed ({last_job.pipeline_version} -> {current_version}). "
+                    f"[Pipeline] Notice: Stored recommendation configuration differs from {current_version}. "
                     f"Forcing full recommendation recompute to maintain score scale integrity."
                 )
                 recompute_all_recommendations = True
@@ -497,6 +568,7 @@ def run_ingestion_pipeline(
         needs_emb_ids = new_ids | changed_ids | {
             aid for aid, (txt, emb_) in existing_map.items() if emb_ is None
         }
+        ArticleRepository.invalidate_candidate_pairs(db, list(changed_ids))
 
         dup_count = len(raw_df) - len(df)
         val_summary = (
@@ -545,7 +617,9 @@ def run_ingestion_pipeline(
 
             chunks, chunk_size, t0 = [], 128, time.time()
             for i in range(0, len(emb_texts), chunk_size):
-                chunks.append(embedder.encode(
+                if data_connection is not None:
+                    job_cancel.check(control, job_id)
+                chunks.append(job_cancel.model_call(job_id, embedder, embedder.encode,
                     emb_texts[i:i + chunk_size],
                     batch_size=32,
                     normalize_embeddings=True,
@@ -595,6 +669,9 @@ def run_ingestion_pipeline(
 
         # Early exit if everything is already precomputed (perfectly idempotent re-upload)
         if not target_positions and not new_or_changed_positions:
+            if exec_record_id:
+                _finish_monitoring(control, exec_record_id, resource_monitor, "completed",
+                                   t_job, n, 0, _stage_ms)
             upd(
                 status="completed",
                 processed_articles=n,
@@ -602,14 +679,13 @@ def run_ingestion_pipeline(
                 message=f"STAGE:COMPLETE|All {n} articles and recommendations already up-to-date ({val_summary}).",
             )
             print(f"[Pipeline] Idempotent upload: no articles needed embedding or recommendation recalculation.")
-            if exec_record_id:
-                _finish_monitoring(db, exec_record_id, resource_monitor, "completed",
-                                   t_job, n, 0, _stage_ms)
             return job_id
 
         # 6a. Rerank candidates and save recommendations in batches
         upd(message="STAGE:RERANK|Loading cross-encoder (first run downloads ~1 GB, can take minutes)...")
         reranker = Reranker()
+        if data_connection is not None:
+            reranker.score_pairs = job_cancel.tracked_scorer(job_id, reranker, control)
 
         max_views = int(max((r["page_views"] for r in full_records), default=0)) or 1
         max_date = max((r["date"] for r in full_records if pd.notna(r["date"])), default=None)
@@ -626,23 +702,32 @@ def run_ingestion_pipeline(
         total_targets = max(len(target_positions), 1)
 
         for done, pos in enumerate(target_positions, start=1):
+            if data_connection is not None:
+                job_cancel.check(control, job_id)
             try:
-                recs, cands = _precompute_for_article(
+                recs, cands, cache_rows, reverse_candidates = _precompute_for_article(
                     pos, full_records, bm25, reranker, full_emb,
                     max_views, max_date, n_retrieve, n_cand,
+                    include_candidate_cache=True,
                 )
+            except InterruptedError:
+                raise
             except Exception as art_err:  # one bad article must not terminate the entire job
                 failed += 1
-                recs, cands = [], []
+                recs, cands, cache_rows, reverse_candidates = [], [], [], []
                 print(f"[Pipeline] Skipped article {full_records[pos]['id']}: {art_err}")
 
             if recs:
                 ArticleRepository.save_recommendations(
                     db, str(full_records[pos]["id"]), recs, commit=False
                 )
-            candidate_map[pos] = cands
+            if cache_rows:
+                ArticleRepository.replace_candidate_cache(
+                    db, str(full_records[pos]["id"]), cache_rows
+                )
+            candidate_map[pos] = reverse_candidates
             if track_reverse:
-                for cpos in cands:
+                for cpos in reverse_candidates:
                     if str(full_records[cpos]["id"]) not in new_id_set:
                         reverse_seen.add(cpos)
 
@@ -690,11 +775,11 @@ def run_ingestion_pipeline(
                 f"affected by this upload..."
             ))
 
-            t_rev = time.time()
+            t_rev = time.perf_counter()
 
             def _rev_progress(done_rev, total_rev, title):
                 snippet = (title[:48] + "\u2026") if len(title) > 48 else title
-                per_rev = (time.time() - t_rev) / max(done_rev, 1)
+                per_rev = (time.perf_counter() - t_rev) / max(done_rev, 1)
                 eta_rev = per_rev * (total_rev - done_rev)
                 # Walk the bar through its reserved final 5% (95% -> 100%) and show
                 # a live time-left for this, the last, step of the job.
@@ -706,14 +791,17 @@ def run_ingestion_pipeline(
                     ),
                 )
 
-            refreshed_infos = _reverse_push_for_old(
+            refreshed_infos, reused_pairs, scored_pairs = _reverse_push_cached(
                 db, new_or_changed_positions, candidate_map, full_records, full_emb, bm25,
                 reranker, max_views, max_date, new_id_set, id_to_pos,
                 progress_cb=_rev_progress,
             )
+            _stage_ms["reverse_reused_pairs"] = reused_pairs
+            _stage_ms["reverse_scored_pairs"] = scored_pairs
             db.commit()
-            _stage_ms["reverse_ms"] = round((time.time() - t_rev) * 1000, 1)
+            _stage_ms["reverse_ms"] = round((time.perf_counter() - t_rev) * 1000, 1)
             _stage_ms["reverse_articles"] = len(refreshed_infos)
+            _stage_ms["reverse_strategy"] = reverse_strategy
 
             count = len(refreshed_infos)
             upd(refreshed_articles=count)
@@ -726,40 +814,34 @@ def run_ingestion_pipeline(
                 upd(message="STAGE:REVERSE|No existing articles needed refreshing for this upload.")
             print(f"[Pipeline] Reverse pass refreshed {count} existing article(s).")
 
-        # 7. Refresh live engine directly in this process (no HTTP request needed).
-        upd(message="STAGE:INDEX|Refreshing live search engine...")
-        try:
-            from api.server import reload_engine_from_postgres
-            reload_engine_from_postgres()
-        except Exception as reload_err:
-            print(f"[Pipeline] Engine reload skipped: {reload_err}")
-
         note = f" ({failed} skipped)" if failed else ""
         extra_msg = ""
         if refreshed_infos:
             extra_msg = (f" Reverse-updated {len(refreshed_infos)} existing article(s): "
                          f"{_titles_summary(refreshed_infos)}.")
+        if exec_record_id:
+            _finish_monitoring(control, exec_record_id, resource_monitor, "completed",
+                               t_job, n - failed, failed, _stage_ms)
         upd(
             status="completed",
             processed_articles=n,
             refreshed_articles=len(refreshed_infos),
-            message=f"STAGE:COMPLETE|Processed {n} articles{note} in {_fmt_eta(time.time() - t_job)}.{extra_msg}",
+            message=(f"STAGE:COMPLETE|Processed {n} articles{note} in {_fmt_eta(time.time() - t_job)} "
+                     f"using cached reverse maintenance.{extra_msg}"),
         )
 
-        # ── Close monitoring record (success) ─────────────────────────────────
-        if exec_record_id:
-            _finish_monitoring(db, exec_record_id, resource_monitor, "completed",
-                               t_job, n - failed, failed, _stage_ms)
-
     except Exception as exc:
-        print(f"[Pipeline Error] {traceback.format_exc()}")
+        if not isinstance(exc, InterruptedError):
+            print(f"[Pipeline Error] {traceback.format_exc()}")
         try:
-            db.rollback()  # ensure the failure status can be written after a DB error
+            if data_connection is not None:
+                data_connection.rollback()
+            control.rollback()  # ensure the failure status can be written after a DB error
             ArticleRepository.update_job(
-                db,
+                control,
                 job_id,
-                status="failed",
-                message="Processing encountered an error",
+                status="cancelled" if isinstance(exc, InterruptedError) else "failed",
+                message="Upload cancelled and rolled back." if isinstance(exc, InterruptedError) else "Processing encountered an error",
                 error=str(exc)[:2000],
             )
         except Exception as inner:
@@ -767,10 +849,15 @@ def run_ingestion_pipeline(
         # ── Close monitoring record (failure) ─────────────────────────────────
         if exec_record_id:
             try:
-                _finish_monitoring(db, exec_record_id, resource_monitor, "failed",
+                _finish_monitoring(control, exec_record_id, resource_monitor,
+                                   "cancelled" if isinstance(exc, InterruptedError) else "failed",
                                    t_job, max(n - failed, 0), failed, _stage_ms,
                                    error_message=str(exc)[:2000])
             except Exception:
                 pass
     finally:
         db.close()
+        if data_connection is not None:
+            data_connection.close()
+            control.close()
+        reset_search_path()
