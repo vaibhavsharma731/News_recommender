@@ -2,17 +2,141 @@
  * api.js — All HTTP calls to the FastAPI backend.
  * Centralised so the URL is changed in exactly one place.
  */
-const API_BASE = (window.location.protocol.startsWith('http'))
-  ? `${window.location.origin}/api`
-  : 'http://localhost:5000/api';
+const ConnectionManager = (() => {
+  const PROFILE_KEY = 'newsrec_backend_profile';
+  const LOCAL_URL_KEY = 'newsrec_local_backend_url';
+  let resolver;
+  let readyPromise = new Promise(resolve => { resolver = resolve; });
+
+  const normalize = value => String(value || '').trim().replace(/\/+$/, '').replace(/\/api$/, '');
+  const sameOrigin = () => window.location.protocol.startsWith('http')
+    ? window.location.origin
+    : 'http://localhost:5000';
+
+  function profile() {
+    return localStorage.getItem(PROFILE_KEY) || '';
+  }
+
+  function baseUrl() {
+    if (profile() === 'local') return normalize(localStorage.getItem(LOCAL_URL_KEY));
+    return sameOrigin();
+  }
+
+  function apiBase() {
+    return `${baseUrl()}/api`;
+  }
+
+  function updateBadge(state = 'checking') {
+    const badge = document.getElementById('connection-status-badge');
+    if (!badge) return;
+    const selected = profile() === 'local' ? 'Local' : 'AWS RDS';
+    badge.dataset.state = state;
+    badge.textContent = `${selected} · ${state === 'online' ? 'Online' : state === 'offline' ? 'Offline' : 'Checking'}`;
+    badge.title = profile() === 'local' ? baseUrl() : 'Render FastAPI connected to AWS RDS';
+  }
+
+  function show(force = false) {
+    const modal = document.getElementById('connection-chooser');
+    if (!modal || (!force && profile())) return;
+    modal.hidden = false;
+    const input = document.getElementById('local-backend-url');
+    if (input) input.value = localStorage.getItem(LOCAL_URL_KEY) || '';
+  }
+
+  function hide() {
+    const modal = document.getElementById('connection-chooser');
+    if (modal) modal.hidden = true;
+  }
+
+  async function probe(url) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      const res = await fetch(`${normalize(url)}/api/status`, {cache: 'no-store', signal: controller.signal});
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function select(nextProfile, localUrl = '') {
+    const previousProfile = profile();
+    const previousUrl = baseUrl();
+    const error = document.getElementById('connection-chooser-error');
+    if (error) error.textContent = '';
+    const target = nextProfile === 'local' ? normalize(localUrl) : sameOrigin();
+    if (nextProfile === 'local') {
+      if (!target || !/^https:\/\//i.test(target)) {
+        throw new Error('Enter the HTTPS tunnel URL for the FastAPI server on your laptop.');
+      }
+      await probe(target);
+      localStorage.setItem(LOCAL_URL_KEY, target);
+    }
+    localStorage.setItem(PROFILE_KEY, nextProfile);
+    updateBadge('online');
+    hide();
+    resolver(nextProfile);
+    if (previousProfile && (previousProfile !== nextProfile || previousUrl !== target)) {
+      window.location.reload();
+    }
+  }
+
+  function bind() {
+    const hadProfile = Boolean(profile());
+    document.getElementById('connection-status-badge')?.addEventListener('click', () => show(true));
+    document.getElementById('choose-rds')?.addEventListener('click', async () => {
+      try { await select('rds'); } catch (err) { document.getElementById('connection-chooser-error').textContent = err.message; }
+    });
+    document.getElementById('choose-local')?.addEventListener('click', async () => {
+      const button = document.getElementById('choose-local');
+      button.disabled = true;
+      try {
+        await select('local', document.getElementById('local-backend-url')?.value);
+      } catch (err) {
+        document.getElementById('connection-chooser-error').textContent = `Local service offline: ${err.message}`;
+      } finally { button.disabled = false; }
+    });
+    document.getElementById('connection-chooser-close')?.addEventListener('click', () => {
+      if (profile()) hide();
+      else select('rds').catch(() => {});
+    });
+
+    if (hadProfile) {
+      updateBadge('checking');
+      resolver(profile());
+      return;
+    }
+    show();
+    let remaining = 6;
+    const countdown = document.getElementById('connection-countdown');
+    const tick = setInterval(() => {
+      remaining -= 1;
+      if (countdown) countdown.textContent = String(Math.max(remaining, 0));
+      if (remaining <= 0) {
+        clearInterval(tick);
+        if (!profile()) select('rds').catch(() => {});
+      }
+    }, 1000);
+  }
+
+  queueMicrotask(bind);
+  return {ready: () => readyPromise, apiBase, profile, show, updateBadge};
+})();
 
 const Api = (() => {
 
   async function _fetch(path, opts = {}) {
-    const res = await fetch(`${API_BASE}${path}`, {
-      headers: { 'Content-Type': 'application/json' },
-      ...opts,
-    });
+    let res;
+    try {
+      res = await fetch(`${ConnectionManager.apiBase()}${path}`, {
+        headers: { 'Content-Type': 'application/json' },
+        ...opts,
+      });
+    } catch (err) {
+      ConnectionManager.updateBadge('offline');
+      throw err;
+    }
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: res.statusText }));
       let msg = err.error || err.message || `HTTP ${res.status}`;
@@ -21,8 +145,10 @@ const Api = (() => {
       } else if (Array.isArray(err.detail)) {
         msg = err.detail.map(d => d.msg || JSON.stringify(d)).join('; ');
       }
+      ConnectionManager.updateBadge(res.status >= 500 ? 'offline' : 'online');
       throw new Error(msg);
     }
+    ConnectionManager.updateBadge('online');
     return res.json();
   }
 
@@ -135,7 +261,7 @@ const Api = (() => {
     const ds = dataset || (typeof State !== 'undefined' ? State.get().activeDataset : 'default') || 'default';
     const formData = new FormData();
     formData.append('file', file);
-    const res = await fetch(`${API_BASE}/db/upload-csv?dataset=${encodeURIComponent(ds)}`, {
+    const res = await fetch(`${ConnectionManager.apiBase()}/db/upload-csv?dataset=${encodeURIComponent(ds)}`, {
       method: 'POST',
       body: formData,
     });
@@ -153,7 +279,7 @@ const Api = (() => {
 
   async function cancelJob(jobId, dataset = null) {
     const params = dataset ? `?dataset=${encodeURIComponent(dataset)}` : '';
-    const res = await fetch(`${API_BASE}/db/jobs/${encodeURIComponent(jobId)}/cancel${params}`, { method: 'POST' });
+    const res = await fetch(`${ConnectionManager.apiBase()}/db/jobs/${encodeURIComponent(jobId)}/cancel${params}`, { method: 'POST' });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.detail || `Cancel failed with status ${res.status}`);
@@ -162,7 +288,7 @@ const Api = (() => {
   }
 
   async function resetStuckJobs() {
-    const res = await fetch(`${API_BASE}/db/jobs/reset-stuck`, { method: 'POST' });
+    const res = await fetch(`${ConnectionManager.apiBase()}/db/jobs/reset-stuck`, { method: 'POST' });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.detail || `Reset failed with status ${res.status}`);
@@ -180,7 +306,7 @@ const Api = (() => {
   async function ingestDefault(limit = null, dataset = 'default') {
     const ds = dataset || (typeof State !== 'undefined' ? State.get().activeDataset : 'default') || 'default';
     const query = `?dataset=${encodeURIComponent(ds)}${limit ? `&limit=${limit}` : ''}`;
-    const res = await fetch(`${API_BASE}/db/ingest-default${query}`, { method: 'POST' });
+    const res = await fetch(`${ConnectionManager.apiBase()}/db/ingest-default${query}`, { method: 'POST' });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.detail || 'Default dataset ingest failed');
@@ -215,7 +341,7 @@ const Api = (() => {
     const ds = dataset || (typeof State !== 'undefined' ? State.get().activeDataset : 'default') || 'default';
     const formData = new FormData();
     formData.append('file', file);
-    const res = await fetch(`${API_BASE}/db/upload-live-csv?dataset=${encodeURIComponent(ds)}&batch_size=${batchSize}`, {
+    const res = await fetch(`${ConnectionManager.apiBase()}/db/upload-live-csv?dataset=${encodeURIComponent(ds)}&batch_size=${batchSize}`, {
       method: 'POST',
       body: formData,
     });

@@ -4,6 +4,7 @@
  */
 
 document.addEventListener('DOMContentLoaded', async () => {
+  await ConnectionManager.ready();
   const power = document.getElementById('model-power');
   const powerLabel = document.getElementById('model-power-label');
   const powerStatus = document.getElementById('model-power-status');

@@ -37,6 +37,30 @@
   <!-- ═══════════════════════════════ TOAST ═══════════════════════════════ -->
   <div id="toast-container"></div>
 
+  <section id="connection-chooser" class="connection-chooser" role="dialog" aria-modal="true"
+    aria-labelledby="connection-chooser-title" hidden>
+    <div class="connection-chooser-card">
+      <button id="connection-chooser-close" class="connection-chooser-close" type="button" aria-label="Close">×</button>
+      <p class="connection-eyebrow">Database connection</p>
+      <h2 id="connection-chooser-title">Where should News Recommender load its data?</h2>
+      <p>Choose AWS for the shared deployment, or your laptop backend to use every local cached and live schema.</p>
+      <div class="connection-options">
+        <button id="choose-rds" class="connection-option" type="button">
+          <strong>AWS RDS</strong><span>Shared Render backend · default</span>
+        </button>
+        <div class="connection-option connection-local">
+          <strong>Local database</strong>
+          <span>Your laptop must run FastAPI and an HTTPS tunnel.</span>
+          <label for="local-backend-url">Laptop backend URL</label>
+          <input id="local-backend-url" type="url" placeholder="https://newsrec-local.example.com" autocomplete="url" />
+          <button id="choose-local" class="btn btn-primary" type="button">Test and use Local</button>
+        </div>
+      </div>
+      <p id="connection-chooser-error" class="connection-error" role="alert"></p>
+      <small>Nothing selected? AWS RDS will be used automatically in <span id="connection-countdown">6</span> seconds.</small>
+    </div>
+  </section>
+
   <!-- ═══════════════════════════ LOADING OVERLAY ═══════════════════════ -->
   <div id="loading-overlay">
     <div class="loading-content">
@@ -88,6 +112,8 @@
       </div>
 
       <div class="navbar-right">
+        <button id="connection-status-badge" class="connection-status-badge" data-state="checking" type="button"
+          title="Change database connection">AWS RDS · Checking</button>
         <button class="model-power" id="model-power" type="button" disabled
           aria-describedby="model-power-status">
           <span aria-hidden="true">⏻</span>
