@@ -29,7 +29,7 @@
 }
 .search-input-wrap:focus-within {
   border-color: var(--accent-primary);
-  box-shadow: 0 0 0 2px rgba(52, 89, 199, 0.14);
+  box-shadow: 0 0 0 2px rgba(35, 107, 115, 0.16);
 }
 .search-input-wrap svg { color: var(--ink-muted); flex-shrink: 0; }
 .search-input-wrap input {

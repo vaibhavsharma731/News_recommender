@@ -207,8 +207,8 @@
 }
 #live-source-title {
   margin: 4px 0 6px;
-  font-family: var(--font-heading);
-  font-size: clamp(1.2rem, 1.8vw, 1.55rem);
+  font-family: var(--font-serif);
+  font-size: clamp(1.25rem, 1.9vw, 1.65rem);
   font-weight: 700;
   line-height: 1.24;
   color: var(--ink-primary);

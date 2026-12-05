@@ -1,33 +1,37 @@
-/* ─── Newsroom Workbench Design Tokens ──────────────────────────────────── */
+/* ─── Newsroom Recommender Coordinated Design Tokens ──────────────────── */
 :root {
-  /* Application Shell & Surfaces */
-  --shell-bg:         #181C24;
-  --shell-border:     #2A303D;
-  --shell-text:       #F5F6FA;
-  --shell-muted:      #A0A8B8;
+  /* Core Surfaces & Deep Ocean Shell */
+  --shell-bg:         #142F40;
+  --shell-surface:    #1B3C50;
+  --shell-border:     #264E66;
+  --shell-text:       #F5F6F3;
+  --shell-muted:      #ADC0CB;
 
-  --app-bg:           #F5F6FA;
+  --app-bg:           #F5F6F3;
   --surface-paper:    #FFFFFF;
-  --surface-selected: #EAF0FF;
-  --surface-muted:    #F0F2F6;
-  --surface-hover:    #F8F9FC;
+  --surface-selected: #E2EFEC;
+  --surface-warm:     #F2E8D9;
+  --surface-muted:    #ECF0EE;
+  --surface-hover:    #F7F9F8;
 
-  /* Cobalt Primary Accent */
-  --accent-primary:   #3459C7;
-  --accent-hover:     #2847A7;
-  --accent-tint:      #EAF0FF;
-  --accent-border:    rgba(52, 89, 199, 0.35);
+  /* Forest Teal & Warm Bronze Editorial Accents */
+  --accent-primary:   #236B73;
+  --accent-hover:     #19545B;
+  --accent-tint:      #E2EFEC;
+  --accent-border:    rgba(35, 107, 115, 0.35);
+  --editorial-accent: #B47A4C;
+  --chart-accent:     #5279A5;
 
   /* Ink & Borders */
-  --ink-primary:      #242936;
-  --ink-secondary:    #697386;
-  --ink-muted:        #7D8699;
-  --border-color:     #E0E4EB;
-  --border-strong:    #C8CED9;
+  --ink-primary:      #17252E;
+  --ink-secondary:    #536670;
+  --ink-muted:        #6D7F89;
+  --border-color:     #DDE5E4;
+  --border-strong:    #C1CECD;
 
   /* Semantic Status */
-  --status-success:   #237A57;
-  --status-warning:   #98621A;
+  --status-success:   #367454;
+  --status-warning:   #94621F;
   --status-error:     #B42318;
 
   /* Compatibility Token Mappings */
@@ -43,55 +47,53 @@
   --bg-glass:         var(--surface-paper);
   --bg-elevated:      var(--surface-paper);
   --bg-hover:         var(--surface-muted);
-  --surface-raised:   var(--surface-paper);
-  --surface-sunken:   var(--surface-muted);
-
-  --border-subtle:    var(--border-color);
-  --border-default:   var(--border-color);
-  --border-accent:    var(--accent-primary);
 
   --text-primary:     var(--ink-primary);
   --text-secondary:   var(--ink-secondary);
   --text-muted:       var(--ink-muted);
-  --text-accent:      var(--accent-primary);
 
-  --color-live:       var(--accent-primary);
-  --color-success:    var(--status-success);
-  --color-warning:    var(--status-warning);
-  --color-info:       var(--accent-primary);
-  --color-danger:     var(--status-error);
-  --danger:           var(--status-error);
+  --border-glass:     var(--border-color);
+  --border-subtle:    var(--border-color);
+  --accent-bg:        var(--surface-selected);
+  --selected-surface: var(--surface-selected);
+  --card-shadow:      0 1px 2px rgba(23, 37, 46, 0.05);
 
-  /* Typography */
-  --font-heading:     'Manrope', 'Public Sans', system-ui, -apple-system, sans-serif;
-  --font-sans:        'Public Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono:        'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --font-serif:       'Source Serif 4', Georgia, 'Times New Roman', serif;
+  --scrollbar-track:  #E9ECEA;
+  --scrollbar-thumb:  #BAC7C5;
 
-  /* Layout Sizing & Radii (4–8px) */
-  --navbar-h:         52px;
-  --subnav-h:         44px;
-  --browser-w:        312px;
-  --rpanel-w:         300px;
-  --radius-xs:        4px;
+  /* Radii (restrained 4–8px) */
+  --radius-xs:        3px;
   --radius-sm:        4px;
   --radius-md:        6px;
   --radius-lg:        8px;
   --radius-xl:        8px;
+  --radius-full:      9999px;
 
-  /* Minimal Shadows */
-  --shadow-sm:        0 1px 2px rgba(24, 28, 36, 0.05);
-  --shadow-md:        0 2px 8px rgba(24, 28, 36, 0.07);
-  --shadow-lg:        0 8px 24px rgba(24, 28, 36, 0.12);
-  --shadow-xl:        0 12px 32px rgba(24, 28, 36, 0.16);
-  --glass-shadow:     none;
+  /* Shadows */
+  --shadow-sm:        0 1px 2px rgba(23, 37, 46, 0.05);
+  --shadow-md:        0 2px 6px rgba(23, 37, 46, 0.07);
+  --shadow-lg:        0 8px 24px rgba(20, 47, 64, 0.14);
+  --shadow-xl:        0 14px 36px rgba(20, 47, 64, 0.18);
+
+  /* Typography */
+  --font-heading:     'Lato', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-sans:        'Lato', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-serif:       'Source Serif 4', Georgia, 'Times New Roman', serif;
+  --font-mono:        'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Layout Dimensions */
+  --navbar-h:         54px;
+  --nav-bar-h:        44px;
 
   /* Transitions */
   --transition-fast:  140ms ease;
   --transition-med:   200ms ease;
-  --transition-slow:  280ms ease;
+}
 
-  /* Scrollbar */
-  --scrollbar-thumb:  #C8CED9;
-  --scrollbar-track:  #F0F2F6;
+/* Force consistent light operational canvas */
+html[data-theme="light"],
+html[data-theme="dark"] {
+  --bg-base: var(--app-bg);
+  --bg-surface: var(--surface-paper);
+  --text-primary: var(--ink-primary);
 }

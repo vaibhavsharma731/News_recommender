@@ -16,9 +16,49 @@ def model_status():
     return model_registry.server_models.status()
 
 
+@router.get("/details")
+def model_details():
+    return model_registry.server_models.details()
+
+
 @router.post("/activate")
 def activate_models():
     return model_registry.server_models.activate()
+
+
+@router.post("/embedder/load")
+def load_embedder():
+    model_registry.server_models.activate()
+    return model_registry.server_models.details()
+
+
+@router.post("/embedder/unload")
+def unload_embedder():
+    try:
+        return model_registry.server_models.unload_embedder()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/reranker/load")
+def load_reranker():
+    return model_registry.server_models.load_reranker()
+
+
+@router.post("/reranker/unload")
+def unload_reranker():
+    try:
+        return model_registry.server_models.unload_reranker()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/remote/disconnect")
+def disconnect_remote_worker():
+    try:
+        return model_registry.server_models.disconnect_remote()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.post("/remote")

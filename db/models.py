@@ -257,19 +257,29 @@ class ExecutionRecord(Base):
 
     id = Column(String(50), primary_key=True)           # e.g. "exec_<hex8>"
     dataset_id = Column(String(64), nullable=True, default="default")  # isolated dataset target
-    job_type = Column(String(50), nullable=False)        # ingestion | live_recommend | recompute | embedding
-    job_id = Column(String(64), nullable=True)           # FK to ingestion_jobs.id (if applicable)
+    dataset_name = Column(String(120), nullable=True)                # display-name snapshot
+    pipeline_type = Column(String(32), nullable=True)                # cached | live
+    environment = Column(String(64), nullable=True)                  # local | aws_rds
+    job_type = Column(String(50), nullable=False)                    # ingestion | live_csv_ingestion | live_preprocessing | manual_ingestion | live_manual_ingestion | recompute
+    job_id = Column(String(64), nullable=True)                       # FK to ingestion_jobs.id (if applicable)
+    source_filename = Column(String(255), nullable=True)
     pipeline_version = Column(String(32), nullable=True)
     model_version = Column(String(20), default="384d")
-    status = Column(String(20), default="running")       # running | completed | failed | partial
+    status = Column(String(20), default="running")                   # running | completed | failed | cancelled | interrupted
+    execution_target = Column(String(64), nullable=True)             # cpu | cuda | remote
 
     started_at = Column(DateTime(timezone=True), nullable=True)
     completed_at = Column(DateTime(timezone=True), nullable=True)
+    queue_ms = Column(Float, nullable=True)
     duration_ms = Column(Float, nullable=True)
 
     articles_total = Column(Integer, default=0)
     articles_success = Column(Integer, default=0)
     articles_failed = Column(Integer, default=0)
+    duplicates_skipped = Column(Integer, nullable=True)
+    embeddings_generated = Column(Integer, nullable=True)
+    recommendations_saved = Column(Integer, nullable=True)
+    reverse_updates_committed = Column(Integer, nullable=True)
     throughput_rps = Column(Float, nullable=True)        # articles per second
 
     # Resource snapshots
@@ -293,6 +303,8 @@ class ExecutionRecord(Base):
     error_message = Column(Text, nullable=True)
     # JSON blob: extra context (batch_size, n_retrieve, n_candidates, etc.)
     metadata_json = Column(Text, nullable=True)
+    config_json = Column(Text, nullable=True)
+    model_versions_json = Column(Text, nullable=True)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -308,21 +320,41 @@ class ExecutionRecord(Base):
             meta = json.loads(self.metadata_json) if self.metadata_json else {}
         except Exception:
             pass
+        cfg = {}
+        try:
+            cfg = json.loads(self.config_json) if self.config_json else {}
+        except Exception:
+            pass
+        mvers = {}
+        try:
+            mvers = json.loads(self.model_versions_json) if self.model_versions_json else {}
+        except Exception:
+            pass
         return {
             "id": self.id,
             "dataset_id": self.dataset_id or "default",
+            "dataset_name": self.dataset_name or self.dataset_id or "default",
+            "pipeline_type": self.pipeline_type,
+            "environment": self.environment,
             "job_type": self.job_type,
             "job_id": self.job_id,
+            "source_filename": self.source_filename,
             "pipeline_version": self.pipeline_version or "",
             "model_version": self.model_version or "384d",
             "status": self.status,
+            "execution_target": self.execution_target,
             "started_at": self.started_at.isoformat() if self.started_at else None,
             "completed_at": self.completed_at.isoformat() if self.completed_at else None,
+            "queue_ms": self.queue_ms,
             "duration_ms": self.duration_ms,
             "duration_s": round(self.duration_ms / 1000, 2) if self.duration_ms else None,
             "articles_total": self.articles_total or 0,
             "articles_success": self.articles_success or 0,
             "articles_failed": self.articles_failed or 0,
+            "duplicates_skipped": self.duplicates_skipped,
+            "embeddings_generated": self.embeddings_generated,
+            "recommendations_saved": self.recommendations_saved,
+            "reverse_updates_committed": self.reverse_updates_committed,
             "throughput_rps": self.throughput_rps,
             "cpu_start_pct": self.cpu_start_pct,
             "cpu_peak_pct": self.cpu_peak_pct,
@@ -338,8 +370,11 @@ class ExecutionRecord(Base):
             "cpu_time_user_s": self.cpu_time_user_s,
             "cpu_time_sys_s": self.cpu_time_sys_s,
             "stage_timings": stage_t,
+            "stage_telemetry_available": bool(stage_t),
             "error_message": self.error_message,
             "metadata": meta,
+            "config": cfg,
+            "model_versions": mvers,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
 
@@ -359,9 +394,15 @@ class ExecutionStage(Base):
         index=True,
     )
     stage_name = Column(String(100), nullable=False)
+    stage_order = Column(Integer, default=0)
+    parent_stage_id = Column(Integer, nullable=True)
     started_at = Column(DateTime(timezone=True), nullable=True)
+    end_at = Column(DateTime(timezone=True), nullable=True)
     duration_ms = Column(Float, nullable=True)
+    status = Column(String(24), default="completed")
     articles_processed = Column(Integer, default=0)
+    batch_count = Column(Integer, nullable=True)
+    throughput_rps = Column(Float, nullable=True)
     cpu_pct = Column(Float, nullable=True)
     ram_mb = Column(Float, nullable=True)
     extra_json = Column(Text, nullable=True)   # JSON for stage-specific data
@@ -377,10 +418,74 @@ class ExecutionStage(Base):
             "id": self.id,
             "record_id": self.record_id,
             "stage_name": self.stage_name,
+            "stage_order": self.stage_order or 0,
+            "parent_stage_id": self.parent_stage_id,
             "started_at": self.started_at.isoformat() if self.started_at else None,
+            "end_at": self.end_at.isoformat() if self.end_at else None,
             "duration_ms": self.duration_ms,
+            "status": self.status or "completed",
             "articles_processed": self.articles_processed or 0,
+            "batch_count": self.batch_count,
+            "throughput_rps": self.throughput_rps,
             "cpu_pct": self.cpu_pct,
             "ram_mb": self.ram_mb,
             "extra": extra,
+        }
+
+
+class ExecutionEvent(Base):
+    """Sanitized operational events associated with a pipeline execution run."""
+    __tablename__ = "execution_events"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    record_id = Column(
+        String(50),
+        ForeignKey("execution_records.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    event_type = Column(String(40), nullable=False)
+    stage_name = Column(String(100), nullable=True)
+    message = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "record_id": self.record_id,
+            "event_type": self.event_type,
+            "stage_name": self.stage_name,
+            "message": self.message,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class ExecutionResourceSample(Base):
+    """Bounded periodic resource telemetry samples captured during long runs."""
+    __tablename__ = "execution_resource_samples"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    record_id = Column(
+        String(50),
+        ForeignKey("execution_records.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    source = Column(String(32), default="backend")
+    cpu_pct = Column(Float, nullable=True)
+    ram_mb = Column(Float, nullable=True)
+    gpu_util_pct = Column(Float, nullable=True)
+    gpu_mem_mb = Column(Float, nullable=True)
+    sampled_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "record_id": self.record_id,
+            "source": self.source or "backend",
+            "cpu_pct": self.cpu_pct,
+            "ram_mb": self.ram_mb,
+            "gpu_util_pct": self.gpu_util_pct,
+            "gpu_mem_mb": self.gpu_mem_mb,
+            "sampled_at": self.sampled_at.isoformat() if self.sampled_at else None,
         }

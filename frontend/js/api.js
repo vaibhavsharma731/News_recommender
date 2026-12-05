@@ -85,7 +85,13 @@ const ConnectionManager = (() => {
 
   function bind() {
     const hadProfile = Boolean(profile());
-    document.getElementById('connection-status-badge')?.addEventListener('click', () => show(true));
+    if (!document.getElementById('hdr-db-popover')) {
+      document.getElementById('connection-status-badge')?.addEventListener('click', () => show(true));
+    }
+    document.getElementById('hdr-db-switch-btn')?.addEventListener('click', () => {
+      document.getElementById('hdr-db-popover')?.classList.add('hidden');
+      show(true);
+    });
     document.getElementById('choose-rds')?.addEventListener('click', async () => {
       try { await select('rds'); } catch (err) { document.getElementById('connection-chooser-error').textContent = err.message; }
     });
@@ -123,12 +129,14 @@ const ConnectionManager = (() => {
 
   queueMicrotask(bind);
   function updateWorkerIndicator(online, detail = '') {
-    const indicator = document.getElementById('worker-live-indicator');
+    const indicator = document.getElementById('hdr-remote-meta') || document.getElementById('worker-live-indicator');
     if (!indicator) return;
+    if (indicator.id === 'hdr-remote-meta') {
+      indicator.textContent = online ? `Online · ${detail || 'Remote GPU'}` : 'Offline';
+    }
     indicator.dataset.state = online ? 'online' : 'offline';
-    const label = online ? `Kaggle GPU active${detail ? ` (${detail})` : ''}` : 'Kaggle GPU offline';
+    const label = online ? `Remote worker active${detail ? ` (${detail})` : ''}` : 'Remote worker offline';
     indicator.title = label;
-    indicator.setAttribute('aria-label', label);
   }
 
   return {ready: () => readyPromise, apiBase, profile, show, updateBadge, updateWorkerIndicator};
@@ -149,7 +157,7 @@ const Api = (() => {
       const headers = method === 'GET' || method === 'HEAD'
         ? {'Content-Type': 'application/json', ...(opts.headers || {})}
         : mutationHeaders({'Content-Type': 'application/json', ...(opts.headers || {})});
-      res = await fetch(`${ConnectionManager.apiBase()}${path}`, {...opts, headers});
+      res = await fetch(`${ConnectionManager.apiBase()}${path}`, {credentials: 'same-origin', ...opts, headers});
     } catch (err) {
       ConnectionManager.updateBadge('offline');
       throw err;
@@ -433,11 +441,14 @@ const Api = (() => {
     return _fetch('/monitoring/live/stats');
   }
 
-  async function monitoringRecords({ jobType = '', status = '', pipelineVersion = '', startDate = '', endDate = '', page = 1, perPage = 20 } = {}) {
+  async function monitoringRecords({ jobType = '', status = '', pipelineVersion = '', datasetId = '', environment = '', pipelineType = '', startDate = '', endDate = '', page = 1, perPage = 20 } = {}) {
     const params = new URLSearchParams({ page, per_page: perPage });
     if (jobType) params.append('job_type', jobType);
     if (status) params.append('status', status);
     if (pipelineVersion) params.append('pipeline_version', pipelineVersion);
+    if (datasetId) params.append('dataset_id', datasetId);
+    if (environment) params.append('environment', environment);
+    if (pipelineType) params.append('pipeline_type', pipelineType);
     if (startDate) params.append('start_date', startDate);
     if (endDate) params.append('end_date', endDate);
     return _fetch(`/monitoring/records?${params}`);
@@ -447,16 +458,29 @@ const Api = (() => {
     return _fetch(`/monitoring/records/${encodeURIComponent(recordId)}`);
   }
 
+  function monitoringRecordExportUrl(recordId, format = 'json') {
+    return `${ConnectionManager.apiBase()}/monitoring/records/${encodeURIComponent(recordId)}/export?format=${encodeURIComponent(format)}`;
+  }
+
+  async function monitoringHealth() {
+    return _fetch('/monitoring/health', {cache: 'no-store'});
+  }
+
+  async function monitoringEvents(limit = 20) {
+    return _fetch(`/monitoring/events?limit=${encodeURIComponent(limit)}`, {cache: 'no-store'});
+  }
+
   async function monitoringCompare(recordIds) {
     const ids = Array.isArray(recordIds) ? recordIds.join(',') : recordIds;
     return _fetch(`/monitoring/comparison?record_ids=${encodeURIComponent(ids)}`);
   }
 
-  async function monitoringStorage() {
-    return _fetch('/monitoring/database/storage');
+  async function monitoringStorage(dataset = '') {
+    const qs = dataset ? `?dataset=${encodeURIComponent(dataset)}` : '';
+    return _fetch(`/monitoring/database/storage${qs}`, {cache: 'no-store'});
   }
 
-  async function monitoringCleanup(days = 90, keepTypes = ['ingestion']) {
+  async function monitoringCleanup(days = 90, keepTypes = ['ingestion', 'live_ingestion', 'embedding_backfill', 'manual_ingestion', 'recompute']) {
     return _fetch('/monitoring/cleanup', {
       method: 'POST',
       body: JSON.stringify({ days, keep_job_types: keepTypes }),
@@ -464,9 +488,29 @@ const Api = (() => {
   }
 
   function adminOptions(token, method = 'GET', body = null) {
-    const opts = {method, cache: 'no-store', headers: {'Content-Type': 'application/json', 'X-Admin-Token': token}};
+    const headers = {'Content-Type': 'application/json'};
+    if (token) headers['X-Admin-Token'] = token;
+    const opts = {method, cache: 'no-store', credentials: 'same-origin', headers};
     if (body !== null) opts.body = JSON.stringify(body);
     return opts;
+  }
+
+  async function adminSessionStatus() {
+    return _fetch('/admin/control/session', {cache: 'no-store', credentials: 'same-origin'});
+  }
+
+  async function adminLoginSession(token) {
+    return _fetch('/admin/control/session', {
+      method: 'POST',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({token}),
+    });
+  }
+
+  async function adminLogoutSession() {
+    return _fetch('/admin/control/session', {method: 'DELETE', cache: 'no-store', credentials: 'same-origin'});
   }
 
   async function adminStatus(token, refreshBilling = false) {
@@ -488,7 +532,13 @@ const Api = (() => {
   return {
     status,
     modelStatus: () => _fetch('/models/status', {cache: 'no-store'}),
+    modelDetails: () => _fetch('/models/details', {cache: 'no-store'}),
     activateModels: () => _fetch('/models/activate', {method: 'POST'}),
+    loadEmbedder: () => _fetch('/models/embedder/load', {method: 'POST'}),
+    unloadEmbedder: () => _fetch('/models/embedder/unload', {method: 'POST'}),
+    loadReranker: () => _fetch('/models/reranker/load', {method: 'POST'}),
+    unloadReranker: () => _fetch('/models/reranker/unload', {method: 'POST'}),
+    disconnectRemote: () => _fetch('/models/remote/disconnect', {method: 'POST'}),
     trending,
     articles,
     articleYears,
@@ -519,9 +569,15 @@ const Api = (() => {
     monitoringLiveStats,
     monitoringRecords,
     monitoringRecord,
+    monitoringRecordExportUrl,
+    monitoringHealth,
+    monitoringEvents,
     monitoringCompare,
     monitoringStorage,
     monitoringCleanup,
+    adminSessionStatus,
+    adminLoginSession,
+    adminLogoutSession,
     adminStatus,
     adminRdsAction,
     adminAuthorize,

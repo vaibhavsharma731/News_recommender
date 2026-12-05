@@ -26,7 +26,8 @@ from db import job_cancel
 from db.repository import ArticleRepository
 from db.dataset_repository import DatasetRepository
 from db.monitoring_repository import MonitoringRepository
-from monitoring.resource_monitor import take_snapshot
+from monitoring.resource_monitor import BackgroundResourceMonitor, take_snapshot
+from monitoring.stage_timer import PipelineTracer, sanitize_log_message
 from db.pipeline import (
     run_ingestion_pipeline,
     _load_full_corpus,
@@ -185,10 +186,8 @@ def _require_idle(db: Session, dataset_id: str = "default") -> None:
         is_stale = False
         if job_time:
             if job_time.tzinfo is None:
-                diff_sec = (datetime.now() - job_time).total_seconds()
-            else:
-                diff_sec = (now - job_time).total_seconds()
-            if diff_sec > 600:  # 10 minutes without progress
+                job_time = job_time.replace(tzinfo=timezone.utc)
+            if (now - job_time).total_seconds() > 600:  # 10 minutes without progress
                 is_stale = True
 
         if is_stale and active.reverse_strategy != "cached":
@@ -325,16 +324,21 @@ class LivePreprocessPayload(BaseModel):
 def _run_live_preprocessing_worker(dataset_id: str, job_id: str, batch_size: int = 64, recompute_all: bool = False):
     """Background worker for live preprocessing: embeds articles without Cross-Encoder precomputation."""
     from db.connection import SessionLocal
+    from db.pipeline import _finish_monitoring
     db = SessionLocal()
-    t_start = time.time()
+    t_start_perf = time.perf_counter()
     resource_monitor = None
     exec_record_id = None
+    tracer = None
+    processed_count = 0
+    total = 0
     schema = resolve_schema(db, dataset_id)
     set_search_path(db, schema)
+    _clear_cancel(job_id)
 
     try:
+        ds_meta = DatasetRepository.get_dataset(db, dataset_id) or {}
         try:
-            from monitoring.resource_monitor import BackgroundResourceMonitor
             resource_monitor = BackgroundResourceMonitor(interval_s=0.5)
             resource_monitor.start()
             exec_rec = MonitoringRepository.create_record(
@@ -343,18 +347,37 @@ def _run_live_preprocessing_worker(dataset_id: str, job_id: str, batch_size: int
                 pipeline_version=config.get_pipeline_version(),
                 job_id=job_id,
                 dataset_id=dataset_id,
+                dataset_name=ds_meta.get("name") or dataset_id,
+                pipeline_type="live",
+                source_filename=f"embedding_backfill ({dataset_id})",
+                execution_target="remote" if config.REMOTE_MODEL_URL else "cpu",
+                config_snapshot={"batch_size": batch_size, "recompute_all": recompute_all},
+                model_versions={"embedding": config.EMBEDDING_MODEL},
                 metadata={"batch_size": batch_size, "recompute_all": recompute_all, "schema": schema},
             )
             exec_record_id = exec_rec.id
+            tracer = PipelineTracer(db, exec_record_id, planned_stages=[
+                ("candidate_scan", 1),
+                ("embedding_generation", 2),
+                ("vector_persistence", 3),
+                ("transaction_commit", 4),
+            ])
         except Exception as mon_err:
+            db.rollback()
+            if resource_monitor:
+                resource_monitor.stop()
+                resource_monitor = None
             print(f"[Live Preprocessing Monitoring] {mon_err}")
 
-        # Find candidate articles
+        if tracer:
+            tracer.start_stage("candidate_scan", message=f"Scanning '{dataset_id}' for missing vectors")
         query = db.query(Article)
         if not recompute_all:
             query = query.filter(Article.embedding.is_(None))
         articles_to_process = query.all()
         total = len(articles_to_process)
+        if tracer:
+            tracer.finish_stage("candidate_scan", articles_processed=total)
 
         ArticleRepository.update_job(
             db,
@@ -366,19 +389,34 @@ def _run_live_preprocessing_worker(dataset_id: str, job_id: str, batch_size: int
         )
 
         if total == 0:
+            if tracer:
+                tracer.skip_stage("embedding_generation", reason="All articles already have embeddings")
+                tracer.skip_stage("vector_persistence", reason="No vectors to persist")
+                tracer.start_stage("transaction_commit")
+                tracer.finish_stage("transaction_commit", articles_processed=0)
             ArticleRepository.update_job(
                 db,
                 job_id,
                 status="completed",
                 message=f"STAGE:COMPLETE|All articles in dataset '{dataset_id}' are already embedded and ready for live recommendations.",
             )
+            if exec_record_id:
+                _finish_monitoring(
+                    db, exec_record_id, resource_monitor, "completed",
+                    t_start_perf, 0, 0, tracer.stage_timings() if tracer else {},
+                    articles_total=0, embeddings_generated=0,
+                )
             return
 
+        if tracer:
+            tracer.start_stage("embedding_generation", message=f"Encoding {total} live articles")
         embedder = get_embedder()
-        processed_count = 0
+        embed_perf = 0.0
+        persist_perf = 0.0
+        batches = 0
 
-        # Process in batches
         for i in range(0, total, batch_size):
+            _check_cancel(job_id)
             chunk = articles_to_process[i:i + batch_size]
             texts = []
             ids = []
@@ -389,8 +427,14 @@ def _run_live_preprocessing_worker(dataset_id: str, job_id: str, batch_size: int
                 texts.append(t)
                 ids.append(a.id)
 
+            t_e = time.perf_counter()
             vecs = embedder.encode(texts, batch_size=len(texts), normalize_embeddings=True)
+            embed_perf += (time.perf_counter() - t_e) * 1000.0
+            batches += 1
+
+            t_p = time.perf_counter()
             ArticleRepository.bulk_set_embeddings(db, ids, vecs)
+            persist_perf += (time.perf_counter() - t_p) * 1000.0
             processed_count += len(chunk)
 
             ArticleRepository.update_job(
@@ -399,13 +443,37 @@ def _run_live_preprocessing_worker(dataset_id: str, job_id: str, batch_size: int
                 processed_articles=processed_count,
                 message=f"STAGE:EMBED|Embedded {processed_count} / {total} articles ({round(processed_count / total * 100, 1)}%)...",
             )
+            if tracer:
+                tracer.maybe_record_resource_sample(take_snapshot().to_dict())
 
-        elapsed = round(time.time() - t_start, 2)
+        if tracer:
+            tracer.finish_stage(
+                "embedding_generation",
+                articles_processed=processed_count,
+                batch_count=batches,
+                extra={"model_inference_ms": round(embed_perf, 2), "batch_size": batch_size},
+            )
+            tracer.start_stage("vector_persistence", message="Persisted vectors to PostgreSQL")
+            tracer.finish_stage(
+                "vector_persistence",
+                articles_processed=processed_count,
+                batch_count=batches,
+                extra={"db_commit_ms": round(persist_perf, 2)},
+            )
+            tracer.start_stage("transaction_commit", message="Finalizing job and reloading index metadata")
+
+        elapsed = round(time.perf_counter() - t_start_perf, 2)
+        _reload_live_engine(dataset_id=dataset_id)
+
+        if tracer:
+            tracer.finish_stage("transaction_commit", articles_processed=processed_count)
+
+        stage_map = tracer.stage_timings() if tracer else {}
         if exec_record_id:
-            from db.pipeline import _finish_monitoring
             _finish_monitoring(
                 db, exec_record_id, resource_monitor, "completed",
-                t_start, total, 0, {"embed_total_ms": elapsed * 1000}
+                t_start_perf, processed_count, 0, stage_map,
+                articles_total=total, embeddings_generated=processed_count,
             )
 
         ArticleRepository.update_job(
@@ -416,28 +484,40 @@ def _run_live_preprocessing_worker(dataset_id: str, job_id: str, batch_size: int
             message=f"STAGE:COMPLETE|Successfully preprocessed {total} articles in {elapsed}s for live recommendations.",
         )
 
-        # Reload engine for live search
-        _reload_live_engine(dataset_id=dataset_id)
-
     except Exception as e:
-        print(f"[Live Preprocessing Error] {e}")
-        ArticleRepository.update_job(
-            db,
-            job_id,
-            status="failed",
-            message=f"Live preprocessing failed: {e}",
-            error=str(e),
-        )
+        final_status = "cancelled" if isinstance(e, InterruptedError) else "failed"
+        safe_err = sanitize_log_message(str(e), 1500)
+        print(f"[Live Preprocessing {final_status}] {safe_err}")
+        try:
+            db.rollback()
+            if tracer:
+                tracer.abort_running_stages(status=final_status)
+            ArticleRepository.update_job(
+                db,
+                job_id,
+                status=final_status,
+                message="Live embedding job cancelled." if final_status == "cancelled" else "Live preprocessing encountered an error.",
+                error=safe_err,
+            )
+        except Exception:
+            pass
         if exec_record_id:
             try:
-                from db.pipeline import _finish_monitoring
                 _finish_monitoring(
-                    db, exec_record_id, resource_monitor, "failed",
-                    t_start, 0, 0, {}, error_message=str(e)
+                    db, exec_record_id, resource_monitor, final_status,
+                    t_start_perf, processed_count, max(0, total - processed_count),
+                    tracer.stage_timings() if tracer else {}, error_message=safe_err,
+                    articles_total=total, embeddings_generated=processed_count,
                 )
             except Exception:
                 pass
     finally:
+        _clear_cancel(job_id)
+        if resource_monitor and resource_monitor.end_snapshot is None:
+            try:
+                resource_monitor.stop()
+            except Exception:
+                pass
         db.close()
 
 
@@ -472,24 +552,28 @@ def preprocess_live(payload: LivePreprocessPayload, db: Session = Depends(get_db
 def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_size: int = 64):
     """Background worker for live CSV ingestion: cleans, stores and embeds (never reranks)."""
     from db.connection import SessionLocal
+    from db.pipeline import _finish_monitoring
     db = SessionLocal()
-    t_start = time.time()
+    t_start_wall = time.time()
+    t_start_perf = time.perf_counter()
     resource_monitor = None
     exec_record_id = None
+    tracer = None
     total_clean = 0
+    processed_count = 0
+    raw_count = 0
+    dup_count = 0
     schema = resolve_schema(db, dataset_id)
     set_search_path(db, schema)
 
-    # The heartbeat owns message/count columns so the UI always sees real
-    # activity, even while pandas or the tokenizer is busy for minutes.
-    progress = _LiveProgress(job_id, dataset_id, t_start)
+    progress = _LiveProgress(job_id, dataset_id, t_start_wall)
 
     try:
         progress.start()
         ArticleRepository.update_job(db, job_id, status="processing")
+        ds_meta = DatasetRepository.get_dataset(db, dataset_id) or {}
 
         try:
-            from monitoring.resource_monitor import BackgroundResourceMonitor
             resource_monitor = BackgroundResourceMonitor(interval_s=0.5)
             resource_monitor.start()
             exec_rec = MonitoringRepository.create_record(
@@ -498,13 +582,32 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
                 pipeline_version=config.get_pipeline_version(),
                 job_id=job_id,
                 dataset_id=dataset_id,
+                dataset_name=ds_meta.get("name") or dataset_id,
+                pipeline_type="live",
+                source_filename=csv_source.name,
+                execution_target="remote" if config.REMOTE_MODEL_URL else "cpu",
+                config_snapshot={"batch_size": batch_size},
+                model_versions={"embedding": config.EMBEDDING_MODEL},
                 metadata={"csv_file": csv_source.name, "batch_size": batch_size, "schema": schema},
             )
             exec_record_id = exec_rec.id
+            tracer = PipelineTracer(db, exec_record_id, planned_stages=[
+                ("csv_parsing", 1),
+                ("validation_and_cleaning", 2),
+                ("article_storage", 3),
+                ("embedding_generation", 4),
+                ("transaction_commit", 5),
+            ])
         except Exception as mon_err:
+            db.rollback()
+            if resource_monitor:
+                resource_monitor.stop()
+                resource_monitor = None
             print(f"[Live CSV Monitoring] {mon_err}")
 
-        # 1. PARSE — chunked read so the row count visibly climbs on a 132 MB file.
+        # 1. PARSE
+        if tracer:
+            tracer.start_stage("csv_parsing", message="Streaming CSV chunks")
         est_rows = 0
         try:
             with open(csv_source, "rb") as fh:
@@ -515,31 +618,47 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
             progress.set(base_total=est_rows)
         frames = []
         rows_read = 0
+        parse_chunks = 0
         for chunk_df in pd.read_csv(csv_source, low_memory=False, chunksize=5000):
             _check_cancel(job_id)
             frames.append(chunk_df)
+            parse_chunks += 1
             rows_read += len(chunk_df)
             progress.set(
                 done=rows_read, total=est_rows or None,
                 detail=f"Reading CSV — {rows_read:,} / {est_rows:,} rows",
             )
         raw_df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+        raw_count = len(raw_df)
         del frames
         _check_cancel(job_id)
+        if tracer:
+            tracer.finish_stage("csv_parsing", articles_processed=raw_count, batch_count=parse_chunks)
 
-        # 2. CLEAN — the authoritative cleaner reports sub-progress via callback.
+        # 2. CLEAN & STORY METADATA PREP
         def on_clean(done, total, label):
             _check_cancel(job_id)
             progress.set(done=done, total=total, detail=f"{label} — {done:,} / {total:,}")
 
-        progress.set(stage="CLEAN", done=0, total=len(raw_df), detail="Preparing text...")
+        if tracer:
+            tracer.start_stage("validation_and_cleaning", message="Cleaning & extracting lexical/story signals")
+        progress.set(stage="CLEAN", done=0, total=raw_count, detail="Preparing text...")
         clean_df = clean_dataframe_live(raw_df, progress_callback=on_clean)
         total_clean = len(clean_df)
+        dup_count = max(0, raw_count - total_clean)
         progress.set(base_total=total_clean)
         del raw_df
         _check_cancel(job_id)
+        if tracer:
+            tracer.finish_stage(
+                "validation_and_cleaning",
+                articles_processed=total_clean,
+                extra={"raw_rows": raw_count, "duplicates_dropped": dup_count},
+            )
 
-        # 3. STORAGE — report every 500-row upsert chunk (and during row build).
+        # 3. STORAGE (PostgreSQL maintains HNSW & GIN indexes incrementally during upsert)
+        if tracer:
+            tracer.start_stage("article_storage", message=f"Upserting {total_clean} articles with story signals")
         progress.set(
             stage="STORAGE", done=0, total=total_clean,
             detail=f"Preparing 0 / {total_clean:,} rows for storage",
@@ -572,20 +691,28 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
             if idx % 5000 == 0:
                 progress.set(done=idx, detail=f"Preparing {idx:,} / {total_clean:,} rows for storage")
 
+        store_batches = 0
         for chunk_start in range(0, len(rows_to_insert), 500):
             _check_cancel(job_id)
             ArticleRepository.bulk_upsert_articles_fast(db, rows_to_insert[chunk_start:chunk_start + 500])
+            store_batches += 1
             done = min(chunk_start + 500, len(rows_to_insert))
             progress.set(done=done, detail=f"Upserting {done:,} / {len(rows_to_insert):,} articles into PostgreSQL")
+        if tracer:
+            tracer.finish_stage(
+                "article_storage",
+                articles_processed=len(rows_to_insert),
+                batch_count=store_batches,
+                extra={"index_maintenance": "incremental_pg_hnsw_gin"},
+            )
 
-        # 4. EMBED — keep the exact "Embedded N / M" wording the UI also parses.
-        progress.set(
-            stage="EMBED", done=0, total=total_clean,
-            detail="Loading BGE embedding model...",
-        )
+        # 4. EMBED
+        if tracer:
+            tracer.start_stage("embedding_generation", message=f"Encoding {total_clean} live articles")
+        progress.set(stage="EMBED", done=0, total=total_clean, detail="Loading BGE embedding model...")
         embedder = get_embedder()
         progress.set(detail=f"Generating embeddings — 0 / {total_clean} articles (0.0%)")
-        processed_count = 0
+        emb_batches = 0
         for i in range(0, total_clean, batch_size):
             _check_cancel(job_id)
             chunk = clean_df.iloc[i:i + batch_size]
@@ -593,23 +720,37 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
             ids = [str(x) for x in chunk["id"].tolist()]
             vecs = embedder.encode(texts, batch_size=len(texts), normalize_embeddings=True)
             ArticleRepository.bulk_set_embeddings(db, ids, vecs)
+            emb_batches += 1
             processed_count += len(chunk)
             progress.set(
                 done=processed_count,
                 detail=f"Embedded {processed_count} / {total_clean} articles ({round(processed_count / max(total_clean, 1) * 100, 1)}%)",
             )
+            if tracer:
+                tracer.maybe_record_resource_sample(take_snapshot().to_dict())
+        if tracer:
+            tracer.finish_stage(
+                "embedding_generation",
+                articles_processed=processed_count,
+                batch_count=emb_batches,
+                extra={"batch_size": batch_size},
+            )
 
-        # Stop the heartbeat before writing the terminal row so it cannot be
-        # overwritten by a late beat.
+        # 5. Finalize
+        if tracer:
+            tracer.start_stage("transaction_commit", message="Finalizing job and refreshing runtime caches")
         progress.stop()
-        elapsed = round(time.time() - t_start, 2)
+        elapsed = round(time.perf_counter() - t_start_perf, 2)
         throughput = round(total_clean / max(elapsed, 0.001), 1)
+        _reload_live_engine(dataset_id=dataset_id)
+        if tracer:
+            tracer.finish_stage("transaction_commit", articles_processed=total_clean)
 
         if exec_record_id:
-            from db.pipeline import _finish_monitoring
             _finish_monitoring(
                 db, exec_record_id, resource_monitor, "completed",
-                t_start, total_clean, 0, {"embed_total_ms": elapsed * 1000, "throughput_art_per_sec": throughput}
+                t_start_perf, total_clean, 0, tracer.stage_timings() if tracer else {},
+                articles_total=total_clean, duplicates_skipped=dup_count, embeddings_generated=processed_count,
             )
 
         ArticleRepository.update_job(
@@ -617,23 +758,47 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
             message=f"STAGE:COMPLETE|Successfully ingested and embedded {total_clean} articles in {elapsed}s ({throughput} art/s). Ready for live search."
         )
 
-        _reload_live_engine(dataset_id=dataset_id)
-
     except Exception as e:
         progress.stop()
-        print(f"[Live CSV Ingestion Error] {e}")
-        ArticleRepository.update_job(
-            db, job_id, status="failed", message=f"Live CSV ingestion failed: {e}", error=str(e)
-        )
+        final_status = "cancelled" if isinstance(e, InterruptedError) else "failed"
+        safe_err = sanitize_log_message(str(e), 1500)
+        print(f"[Live CSV Ingestion {final_status}] {safe_err}")
+        try:
+            db.rollback()
+            if tracer:
+                tracer.abort_running_stages(status=final_status)
+            ArticleRepository.update_job(
+                db, job_id,
+                status=final_status,
+                message="Live CSV ingestion stopped by user." if final_status == "cancelled" else "Live CSV ingestion failed.",
+                error=safe_err,
+            )
+        except Exception:
+            pass
         if exec_record_id:
             try:
-                from db.pipeline import _finish_monitoring
-                _finish_monitoring(db, exec_record_id, resource_monitor, "failed", t_start, 0, 0, {}, error_message=str(e))
+                _finish_monitoring(
+                    db, exec_record_id, resource_monitor, final_status,
+                    t_start_perf, processed_count, max(0, total_clean - processed_count),
+                    tracer.stage_timings() if tracer else {}, error_message=safe_err,
+                    articles_total=total_clean, duplicates_skipped=dup_count, embeddings_generated=processed_count,
+                )
             except Exception:
                 pass
     finally:
         progress.stop()
+        _clear_cancel(job_id)
+        if resource_monitor and resource_monitor.end_snapshot is None:
+            try:
+                resource_monitor.stop()
+            except Exception:
+                pass
         db.close()
+        try:
+            if "uploads" in csv_source.parts and csv_source.exists():
+                csv_source.unlink(missing_ok=True)
+        except Exception:
+            pass
 
 
 @router.post("/upload-live-csv", dependencies=[Depends(require_models)])
@@ -1095,35 +1260,43 @@ def add_manual_article(payload: ManualArticlePayload, db: Session = Depends(get_
     except Exception as e:
         print(f"[Manual Article] Live engine reload failed: {e}")
 
-    # 5. Record monitoring telemetry
+    # 5. Record monitoring telemetry with exact fields & stage breakdown
     dur_ms = round((time.perf_counter() - t_start) * 1000, 2)
     snap_end = take_snapshot()
     try:
+        ds_meta = DatasetRepository.get_dataset(db, target_ds) or {}
         exec_rec = MonitoringRepository.create_record(
             db,
             job_type="manual_ingestion",
             pipeline_version=config.get_pipeline_version(),
             dataset_id=target_ds,
+            dataset_name=ds_meta.get("name") or target_ds,
+            pipeline_type="cached",
+            source_filename=title[:200],
+            execution_target="remote" if config.REMOTE_MODEL_URL else "cpu",
             articles_total=1,
             metadata={"article_id": art_id, "title": title, "schema": schema},
         )
-        MonitoringRepository.close_record(
+        MonitoringRepository.finish_record(
             db,
             exec_rec.id,
             status="completed",
             duration_ms=dur_ms,
             articles_success=1,
             articles_failed=0,
+            embeddings_generated=1,
+            recommendations_saved=len(recs),
+            reverse_updates_committed=len(refreshed_infos),
             resource_summary={
                 "cpu_start_pct": snap_start.cpu_percent,
                 "cpu_peak_pct": snap_end.cpu_percent,
-                "ram_start_mb": snap_start.ram_rss_mb,
-                "ram_peak_mb": snap_end.ram_rss_mb,
-                "ram_end_mb": snap_end.ram_rss_mb,
+                "ram_start_mb": snap_start.ram_mb,
+                "ram_peak_mb": snap_end.ram_mb,
+                "ram_end_mb": snap_end.ram_mb,
                 "gpu_available": snap_end.gpu_available,
-                "gpu_peak_mem_mb": snap_end.gpu_memory_used_mb,
+                "gpu_peak_mem_mb": snap_end.gpu_mem_used_mb,
             },
-            stage_timings={"total_ms": dur_ms, "recs_count": len(recs)},
+            stage_timings={"total_ms": dur_ms, "recs_count": len(recs), "reverse_articles": len(refreshed_infos)},
         )
     except Exception as mon_err:
         print(f"[Manual Article Monitoring] {mon_err}")
@@ -1259,31 +1432,37 @@ def add_manual_live_article(payload: ManualLiveArticlePayload, db: Session = Dep
     dur_ms = round((time.perf_counter() - t_start) * 1000, 2)
     snap_end = take_snapshot()
     try:
+        ds_meta = DatasetRepository.get_dataset(db, target_ds) or {}
         exec_rec = MonitoringRepository.create_record(
             db,
             job_type="live_manual_ingestion",
             pipeline_version=config.get_pipeline_version(),
             dataset_id=target_ds,
+            dataset_name=ds_meta.get("name") or target_ds,
+            pipeline_type="live",
+            source_filename=title[:200],
+            execution_target="remote" if config.REMOTE_MODEL_URL else "cpu",
             articles_total=1,
             metadata={"article_id": art_id, "title": title, "schema": schema},
         )
-        MonitoringRepository.close_record(
+        MonitoringRepository.finish_record(
             db,
             exec_rec.id,
             status="completed",
             duration_ms=dur_ms,
             articles_success=1,
             articles_failed=0,
+            embeddings_generated=1 if "embedding" in row_dict else 0,
             resource_summary={
                 "cpu_start_pct": snap_start.cpu_percent,
                 "cpu_peak_pct": snap_end.cpu_percent,
-                "ram_start_mb": snap_start.ram_rss_mb,
-                "ram_peak_mb": snap_end.ram_rss_mb,
-                "ram_end_mb": snap_end.ram_rss_mb,
+                "ram_start_mb": snap_start.ram_mb,
+                "ram_peak_mb": snap_end.ram_mb,
+                "ram_end_mb": snap_end.ram_mb,
                 "gpu_available": snap_end.gpu_available,
-                "gpu_peak_mem_mb": snap_end.gpu_memory_used_mb,
+                "gpu_peak_mem_mb": snap_end.gpu_mem_used_mb,
             },
-            stage_timings={"total_ms": dur_ms, "embed_ms": dur_ms},
+            stage_timings={"total_ms": dur_ms},
         )
     except Exception as mon_err:
         print(f"[Manual Live Monitoring] {mon_err}")

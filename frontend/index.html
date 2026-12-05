@@ -4,14 +4,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Newsroom Workbench — Article Retrieval, Recommendation &amp; Ranking</title>
+  <title>Newsroom Recommender — Article discovery, recommendation and editorial intelligence</title>
   <meta name="description"
-    content="Newsroom Workbench: editorial article discovery, precomputed and live PostgreSQL hybrid retrieval, ranking inspection, and pipeline operations." />
+    content="Newsroom Recommender: Indian Express editorial article discovery, precomputed and live PostgreSQL hybrid retrieval, ranking inspection, and pipeline observability." />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
-    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Manrope:wght@500;600;700;800&family=Public+Sans:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400..700;1,8..60,400..600&display=swap"
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Lato:wght@400;600;700;900&family=Source+Serif+4:ital,opsz,wght@0,8..60,400..700;1,8..60,400..600&display=swap"
     rel="stylesheet" />
 
   <!-- Preserved CSS Load Order -->
@@ -37,66 +37,165 @@
 
 <body>
   <div id="app" class="app-shell">
-    <!-- Persistent Horizontal Chrome: Compact Graphite Header + White Primary Navigation -->
+    <!-- Persistent Horizontal Chrome: Deep Ocean Header + White Primary Navigation -->
     <div class="wb-chrome">
       <header class="navbar" id="navbar">
         <div class="navbar-left">
-          <a href="#home" id="wb-brand-link" class="navbar-brand" title="Return to Home">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <rect x="2" y="2" width="20" height="20" rx="4" fill="#232936" stroke="#3B4457" stroke-width="1.2" />
-              <rect x="5" y="6" width="6" height="12" rx="1.5" fill="#3459C7" />
-              <rect x="13" y="6" width="6" height="5" rx="1.2" fill="#E6E9F2" />
-              <rect x="13" y="13" width="6" height="5" rx="1.2" fill="#8D98B0" />
+          <a href="#home" id="wb-brand-link" class="navbar-brand" title="Return to Overview">
+            <svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+              <rect x="1.5" y="1.5" width="29" height="29" rx="6" fill="#0F2634" stroke="#2D5166" stroke-width="1.2" />
+              <circle cx="9.5" cy="10" r="3.2" fill="#236B73" stroke="#F2E8D9" stroke-width="1.4" />
+              <circle cx="22.5" cy="10" r="3.2" fill="#B47A4C" stroke="#F2E8D9" stroke-width="1.4" />
+              <circle cx="16" cy="22" r="3.4" fill="#F2E8D9" />
+              <path d="M12.3 10H19.7M11.2 12.6L14.4 19.2M20.8 12.6L17.6 19.2" stroke="#F2E8D9" stroke-width="1.5" stroke-linecap="round" />
             </svg>
-            <span class="navbar-brand-name">Newsroom Workbench</span>
+            <div class="navbar-brand-text">
+              <span class="navbar-brand-name">Newsroom Recommender</span>
+              <span class="navbar-brand-sub">Article discovery, recommendation and editorial intelligence</span>
+            </div>
           </a>
           <span class="navbar-divider" aria-hidden="true"></span>
-          <span class="header-page-title" id="header-page-title">Home</span>
+          <span class="header-page-title" id="header-page-title">Overview</span>
         </div>
 
         <div class="navbar-right">
-          <button id="connection-status-badge" class="status-pill status-pill-button" type="button"
-            title="Select database connection (AWS RDS or Local PostgreSQL)">
-            <span class="status-dot"></span>
-            <span id="connection-status-text">Checking DB</span>
-          </button>
+          <!-- Database Control -->
+          <div class="hdr-control-wrap" id="hdr-db-wrap">
+            <button id="connection-status-badge" class="status-pill status-pill-button" type="button"
+              aria-expanded="false" aria-controls="hdr-db-popover"
+              title="Inspect or switch PostgreSQL database target">
+              <span class="status-dot"></span>
+              <span id="connection-status-text">Checking DB</span>
+            </button>
+            <div id="hdr-db-popover" class="hdr-popover hidden" role="dialog" aria-label="Database Control">
+              <div class="hdr-popover-head">
+                <strong>Database Control</strong>
+                <span id="hdr-db-env-badge" class="hdr-popover-tag">Checking</span>
+              </div>
+              <dl class="hdr-popover-kv">
+                <div><dt>Active target</dt><dd id="hdr-db-target">—</dd></div>
+                <div><dt>PostgreSQL</dt><dd id="hdr-db-pg">—</dd></div>
+                <div><dt>Active archive</dt><dd id="hdr-db-schema">—</dd></div>
+              </dl>
+              <div class="hdr-popover-actions">
+                <button id="hdr-db-switch-btn" class="btn btn-sm btn-primary" type="button">Switch connection</button>
+                <button id="hdr-db-settings-btn" class="btn btn-sm" type="button">AWS RDS control</button>
+              </div>
+            </div>
+          </div>
 
-          <span id="worker-live-indicator" class="worker-live-pill hidden" aria-live="polite"></span>
+          <!-- Model Control -->
+          <div class="hdr-control-wrap" id="hdr-model-wrap">
+            <button id="model-power" class="header-worker-btn" type="button"
+              aria-expanded="false" aria-controls="hdr-model-popover"
+              title="Inspect and load/unload Embedder and Cross-Encoder models">
+              <span class="worker-dot"></span>
+              <span id="model-power-status">Models idle</span>
+              <span id="model-power-label" class="sr-only">Model control</span>
+            </button>
+            <div id="hdr-model-popover" class="hdr-popover hidden" role="dialog" aria-label="Model Control">
+              <div class="hdr-popover-head">
+                <strong>Model Control</strong>
+                <span id="hdr-model-target-badge" class="hdr-popover-tag">Checking</span>
+              </div>
+              <div class="hdr-model-row">
+                <div>
+                  <div class="hdr-model-name">Embedder (bge-small)</div>
+                  <div id="hdr-emb-meta" class="hdr-model-sub">Not loaded</div>
+                </div>
+                <div class="hdr-model-btns">
+                  <button id="hdr-emb-load" class="btn btn-sm btn-primary" type="button">Load</button>
+                  <button id="hdr-emb-unload" class="btn btn-sm" type="button">Unload</button>
+                </div>
+              </div>
+              <div class="hdr-model-row">
+                <div>
+                  <div class="hdr-model-name">Cross-Encoder (MiniLM)</div>
+                  <div id="hdr-rerank-meta" class="hdr-model-sub">Not loaded</div>
+                </div>
+                <div class="hdr-model-btns">
+                  <button id="hdr-rerank-load" class="btn btn-sm btn-primary" type="button">Load</button>
+                  <button id="hdr-rerank-unload" class="btn btn-sm" type="button">Unload</button>
+                </div>
+              </div>
+              <div class="hdr-model-row" style="border-bottom:none;padding-bottom:0;">
+                <div>
+                  <div class="hdr-model-name">Remote Worker</div>
+                  <div id="hdr-remote-meta" class="hdr-model-sub">Not configured</div>
+                </div>
+                <div class="hdr-model-btns">
+                  <button id="hdr-remote-settings" class="btn btn-sm" type="button">Configure</button>
+                </div>
+              </div>
+            </div>
+          </div>
 
-          <button id="model-power" class="header-worker-btn" type="button" title="Toggle neural worker status">
-            <span class="worker-dot"></span>
-            <span id="model-power-status">Worker off</span>
-            <span id="model-power-label" class="sr-only">Start worker</span>
-          </button>
+          <!-- Active Processing Indicator -->
+          <div class="hdr-control-wrap" id="hdr-jobs-wrap">
+            <button id="hdr-jobs-btn" class="hdr-jobs-pill hidden" type="button" aria-expanded="false"
+              aria-controls="hdr-jobs-popover" title="Active background processing jobs">
+              <span id="worker-live-indicator" class="worker-live-pill">0 active</span>
+            </button>
+            <div id="hdr-jobs-popover" class="hdr-popover hidden" role="dialog" aria-label="Active Processing">
+              <div class="hdr-popover-head">
+                <strong>Active Processing</strong>
+                <button id="hdr-jobs-goto-studio" class="btn btn-sm" type="button">Open Data Studio</button>
+              </div>
+              <div id="hdr-jobs-list" class="hdr-events-list">
+                <div class="hdr-event-empty">No active background jobs.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Real Activity Events -->
+          <div class="hdr-control-wrap" id="hdr-activity-wrap">
+            <button id="hdr-activity-btn" class="hdr-icon-btn" type="button" aria-expanded="false"
+              aria-controls="hdr-activity-popover" title="Recent system activity">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+              </svg>
+              <span id="hdr-activity-dot" class="hdr-activity-dot hidden"></span>
+            </button>
+            <div id="hdr-activity-popover" class="hdr-popover hidden" role="dialog" aria-label="Recent Activity">
+              <div class="hdr-popover-head">
+                <strong>System Activity</strong>
+                <button id="hdr-activity-monitor" class="btn btn-sm" type="button">Open Monitor</button>
+              </div>
+              <div id="hdr-activity-list" class="hdr-events-list">
+                <div class="hdr-event-empty">Loading recent activity…</div>
+              </div>
+            </div>
+          </div>
 
           <button id="role-btn-admin" class="header-settings-btn" type="button" data-role="admin"
-            title="Open System settings">
+            title="Open Settings">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <circle cx="12" cy="12" r="3" />
               <path
                 d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
             </svg>
-            <span>System settings</span>
+            <span>Settings</span>
           </button>
         </div>
       </header>
 
       <nav class="wb-subnav" aria-label="Primary sections">
         <div class="wb-subnav-links">
-          <button type="button" class="wb-nav-tab active" id="nav-btn-overview" data-wb-section="overview">Home</button>
-          <button type="button" class="wb-nav-tab" id="role-btn-reader" data-wb-section="reader">Recommend</button>
+          <button type="button" class="wb-nav-tab active" id="nav-btn-overview" data-wb-section="overview">Overview</button>
+          <button type="button" class="wb-nav-tab" id="role-btn-reader" data-wb-section="reader">Recommendations</button>
           <button type="button" class="wb-nav-tab" id="nav-btn-search" data-wb-section="search">Search</button>
           <button type="button" class="wb-nav-tab" id="nav-btn-compare" data-wb-section="compare">Compare</button>
-          <button type="button" class="wb-nav-tab" id="role-btn-editor" data-wb-section="editor">Data</button>
+          <button type="button" class="wb-nav-tab" id="role-btn-editor" data-wb-section="editor">Data Studio</button>
           <button type="button" class="wb-nav-tab" id="role-btn-monitor" data-wb-section="monitor">Monitor</button>
         </div>
 
         <div class="wb-subnav-meta">
-          <span class="wb-meta-stat" title="Active recommendation dataset"><strong id="total-articles">—</strong>
+          <span class="wb-meta-stat" title="Active recommendation archive"><strong id="total-articles">—</strong>
             articles</span>
           <span class="wb-meta-stat" id="engine-info" hidden><span id="engine-name">PostgreSQL</span></span>
           <div class="header-dataset-wrap" id="header-dataset-wrap">
-            <label class="header-dataset-label" for="header-dataset-select" id="header-dataset-label">Dataset</label>
+            <label class="header-dataset-label" for="header-dataset-select" id="header-dataset-label">Archive</label>
             <select id="header-dataset-select" class="select-input header-dataset-select" aria-label="Active dataset">
               <option value="default">Default</option>
             </select>
@@ -107,111 +206,151 @@
 
     <!-- Main Full-Width Workbench Canvas (No Permanent Left Sidebar) -->
     <main class="workbench-main">
-      <!-- ═══ 1. HOME (Task Launcher) ═══════════════════════════════════════ -->
-      <section id="overview-view" class="role-view" aria-label="Home">
+      <!-- ═══ 1. OVERVIEW (Editorial & Infrastructure Dashboard) ════════════ -->
+      <section id="overview-view" class="role-view" aria-label="Overview">
         <div class="home-shell">
-          <div class="home-launcher-card">
-            <div class="home-launcher-head">
-              <h1>What would you like to explore?</h1>
-              <p>Search archive stories by topic, inspect saved recommendations, run live hybrid retrieval, or compare
-                ranking behavior side by side.</p>
+          <!-- Workspace Header + Quick Story Search -->
+          <div class="overview-top-bar">
+            <div class="overview-top-copy">
+              <h1>Newsroom Overview</h1>
+              <p>Article discovery, precomputed &amp; live hybrid recommendations, and processing telemetry for the active environment.</p>
             </div>
-
-            <form id="home-search-form" class="home-search-bar" role="search">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                aria-hidden="true">
-                <circle cx="11" cy="11" r="8" />
-                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-              </svg>
-              <input id="home-search-input" type="search" autocomplete="off"
-                placeholder="Search stories, headlines, entities, or topics (e.g. Monetary policy, Parliament session, Cricket world cup)..." />
-              <button type="submit" id="home-search-btn" class="btn btn-primary">Search</button>
-            </form>
-
-            <div class="home-shortcuts-grid">
-              <button type="button" id="ov-btn-precomp" class="home-shortcut-btn">
-                <span class="home-shortcut-title">Browse saved recommendations</span>
-                <span class="home-shortcut-sub">Open curated precomputed story layouts and inspect ranking
-                  evidence.</span>
-              </button>
-              <button type="button" id="ov-btn-live" class="home-shortcut-btn">
-                <span class="home-shortcut-title">Find related articles</span>
-                <span class="home-shortcut-sub">Run live PostgreSQL hybrid retrieval over recent and full archive
-                  corpora.</span>
-              </button>
-              <button type="button" id="ov-btn-compare" class="home-shortcut-btn">
-                <span class="home-shortcut-title">Compare engines</span>
-                <span class="home-shortcut-sub">Benchmark rankings and signal overlap across two datasets or
-                  methods.</span>
-              </button>
-              <button type="button" id="ov-btn-data" class="home-shortcut-btn">
-                <span class="home-shortcut-title">Manage the archive</span>
-                <span class="home-shortcut-sub">Import CSV batches, publish individual stories, and track
-                  embeddings.</span>
-              </button>
+            <div class="overview-quick-actions">
+              <button type="button" id="ov-btn-compare" class="btn btn-sm">Compare engines</button>
+              <button type="button" id="ov-btn-data" class="btn btn-sm">Open Data Studio</button>
             </div>
           </div>
 
-          <div class="home-stats-strip" aria-label="Workspace telemetry summary">
-            <div class="home-stat-cell">
-              <span class="home-stat-label">Total articles</span>
-              <strong id="ov-total-articles" class="home-stat-value">—</strong>
-              <span class="home-stat-sub" id="ov-active-dataset-name">Loading datasets…</span>
+          <form id="home-search-form" class="home-search-bar" role="search">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              aria-hidden="true">
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <input id="home-search-input" type="search" autocomplete="off"
+              placeholder="Search stories, headlines, entities, or topics across the archive (e.g. Monetary policy, Parliament session, Cricket world cup)..." />
+            <button type="submit" id="home-search-btn" class="btn btn-primary">Search</button>
+          </form>
+
+          <!-- Environment-Scoped 6-Cell KPI Strip -->
+          <div class="overview-kpi-grid" aria-label="Environment KPI summary">
+            <div class="overview-kpi-cell">
+              <span class="overview-kpi-label">Active Archive</span>
+              <strong id="ov-total-articles" class="overview-kpi-value">—</strong>
+              <span class="overview-kpi-sub" id="ov-active-dataset-name">Loading archive…</span>
             </div>
-            <div class="home-stat-cell">
-              <span class="home-stat-label">Saved datasets</span>
-              <strong id="ov-cached-count" class="home-stat-value">—</strong>
-              <span class="home-stat-sub">Precomputed shelves</span>
+            <div class="overview-kpi-cell">
+              <span class="overview-kpi-label">Saved Archives</span>
+              <strong id="ov-cached-count" class="overview-kpi-value">—</strong>
+              <span class="overview-kpi-sub">Precomputed top-10</span>
             </div>
-            <div class="home-stat-cell">
-              <span class="home-stat-label">Live datasets</span>
-              <strong id="ov-live-count" class="home-stat-value">—</strong>
-              <span class="home-stat-sub">PostgreSQL pgvector + GIN</span>
+            <div class="overview-kpi-cell">
+              <span class="overview-kpi-label">Live Corpora</span>
+              <strong id="ov-live-count" class="overview-kpi-value">—</strong>
+              <span class="overview-kpi-sub">pgvector HNSW + GIN</span>
             </div>
-            <div class="home-stat-cell">
-              <span class="home-stat-label">Database &amp; worker</span>
-              <strong id="ov-model-status" class="home-stat-value">—</strong>
-              <span class="home-stat-sub"><span id="ov-status-pg">DB: —</span> · <span id="ov-db-status"
-                  hidden>—</span><span id="ov-status-worker">Worker: —</span></span>
+            <div class="overview-kpi-cell">
+              <span class="overview-kpi-label">Vector Coverage</span>
+              <strong id="ov-vector-coverage" class="overview-kpi-value">—</strong>
+              <span class="overview-kpi-sub" id="ov-vector-detail">384-dim embeddings</span>
+            </div>
+            <div class="overview-kpi-cell">
+              <span class="overview-kpi-label">Database &amp; Models</span>
+              <strong id="ov-model-status" class="overview-kpi-value">—</strong>
+              <span class="overview-kpi-sub"><span id="ov-status-pg">DB: —</span> · <span id="ov-db-status" hidden>—</span><span id="ov-status-worker">Worker: —</span></span>
+            </div>
+            <div class="overview-kpi-cell">
+              <span class="overview-kpi-label">Active Processing</span>
+              <strong id="ov-active-jobs-kpi" class="overview-kpi-value">0</strong>
+              <span class="overview-kpi-sub" id="ov-env-label">Checking environment…</span>
             </div>
           </div>
 
-          <div class="home-activity-grid">
-            <section class="home-panel" aria-label="Recent articles">
-              <div class="home-panel-head">
+          <!-- 4-Up Recent Articles Photo Cards -->
+          <section class="home-panel" aria-label="Recent articles">
+            <div class="home-panel-head">
+              <div>
                 <h2>Recent articles</h2>
-                <button type="button" class="btn btn-sm" id="ov-goto-discover">Open Recommend</button>
+                <span class="home-panel-sub">Latest stories from the active archive with quick inspection links</span>
               </div>
-              <div id="home-recent-articles-list" class="home-recent-list">
-                <div class="home-recent-empty">Loading recent articles…</div>
+              <button type="button" class="btn btn-sm btn-primary" id="ov-goto-discover">Open Recommendations</button>
+            </div>
+            <div id="home-recent-articles-list" class="overview-articles-grid">
+              <div class="home-recent-empty">Loading recent articles…</div>
+            </div>
+          </section>
+
+          <!-- Coordinated Precomputed & Live Engine Comparison -->
+          <div class="overview-engines-grid">
+            <section class="engine-overview-card is-precomputed">
+              <div class="engine-overview-head">
+                <div>
+                  <span class="engine-kicker">Pipeline A · Offline Batch</span>
+                  <h3>Precomputed Recommendations</h3>
+                </div>
+                <span id="ov-precomp-badge" class="stat-badge ready">Ready</span>
+              </div>
+              <p class="engine-overview-desc">
+                Deduplicates CSV exports, encodes 384-dim dense vectors, shortlists BM25 + vector candidates, cross-encodes, and commits precomputed top-10 shelves + reverse updates to PostgreSQL.
+              </p>
+              <dl class="engine-overview-stats">
+                <div><dt>Active shelves</dt><dd id="ov-precomp-coverage">—</dd></div>
+                <div><dt>Measured serve (p50)</dt><dd id="ov-precomp-latency">—</dd></div>
+              </dl>
+              <div class="engine-overview-foot">
+                <button type="button" id="ov-btn-precomp" class="btn btn-primary btn-sm">Open Saved Preview</button>
               </div>
             </section>
 
-            <section class="home-panel" aria-label="Recent processing activity">
-              <div class="home-panel-head">
-                <h2>Recent processing activity</h2>
-                <button type="button" class="btn btn-sm" id="ov-goto-perf">Open Monitor</button>
+            <section class="engine-overview-card is-live">
+              <div class="engine-overview-head">
+                <div>
+                  <span class="engine-kicker">Pipeline B · Real-Time PG</span>
+                  <h3>Live Hybrid Retrieval</h3>
+                </div>
+                <span id="ov-live-badge" class="stat-badge ready">Zero-Model Runtime</span>
               </div>
-              <div class="rec-table-wrap">
-                <table class="rec-table">
-                  <thead>
-                    <tr>
-                      <th>Job / Pipeline</th>
-                      <th>Dataset</th>
-                      <th>Status</th>
-                      <th>Processed</th>
-                    </tr>
-                  </thead>
-                  <tbody id="ov-recent-activity-body">
-                    <tr>
-                      <td colspan="4" style="text-align:center;color:var(--ink-muted);padding:18px;">Loading activity…
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
+              <p class="engine-overview-desc">
+                Blends adaptive HNSW/exact vector similarity, compact GIN lexical text, shared story entities, and normalized editorial links inside PostgreSQL — without corpus RAM loading.
+              </p>
+              <dl class="engine-overview-stats">
+                <div><dt>Live vectors ready</dt><dd id="ov-live-coverage">—</dd></div>
+                <div><dt>Measured live (p50)</dt><dd id="ov-live-latency">—</dd></div>
+              </dl>
+              <div class="engine-overview-foot">
+                <button type="button" id="ov-btn-live" class="btn btn-sm">Open Live Workbench</button>
               </div>
             </section>
           </div>
+
+          <!-- Recent Processing Activity (Environment-Scoped) -->
+          <section class="home-panel" aria-label="Recent processing activity">
+            <div class="home-panel-head">
+              <div>
+                <h2>Recent processing activity</h2>
+                <span class="home-panel-sub">Click any run to inspect stage durations, bottlenecks, and events</span>
+              </div>
+              <button type="button" class="btn btn-sm" id="ov-goto-perf">Open Monitor</button>
+            </div>
+            <div class="rec-table-wrap">
+              <table class="rec-table">
+                <thead>
+                  <tr>
+                    <th>Job / Pipeline</th>
+                    <th>Dataset</th>
+                    <th>Status</th>
+                    <th>Processed</th>
+                    <th>Inspect</th>
+                  </tr>
+                </thead>
+                <tbody id="ov-recent-activity-body">
+                  <tr>
+                    <td colspan="5" style="text-align:center;color:var(--ink-muted);padding:18px;">Loading activity…</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
 
           <details class="home-arch-details">
             <summary>Pipeline &amp; retrieval architecture notes</summary>
@@ -714,24 +853,24 @@
         <div class="editor-container">
           <div class="editor-hero-header">
             <div class="editor-hero-title">
-              <h1>Data</h1>
-              <p>Manage saved and live PostgreSQL datasets, import CSV archives, publish individual articles, and
-                inspect ranking evidence.</p>
+              <h1>Data Studio</h1>
+              <p>Manage saved and live PostgreSQL archives, stream CSV batches with file validation, publish individual articles with live preview, and inspect embedding &amp; processing pipelines.</p>
             </div>
             <div class="editor-subnav" id="editor-subnav" role="tablist" aria-label="Pipeline mode">
               <button id="tab-btn-cached" class="editor-subnav-btn active" type="button" data-studio="cached">Saved
-                Datasets</button>
-              <button id="tab-btn-live" class="editor-subnav-btn" type="button" data-studio="live">Live Corpus</button>
+                Archives</button>
+              <button id="tab-btn-live" class="editor-subnav-btn" type="button" data-studio="live">Live Corpora</button>
             </div>
           </div>
 
-          <!-- Contextual Horizontal Sub-Nav inside Data -->
-          <div class="data-subnav-bar" id="data-section-nav" role="tablist" aria-label="Data workspace sections">
+          <!-- Contextual Horizontal Sub-Nav inside Data Studio -->
+          <div class="data-subnav-bar" id="data-section-nav" role="tablist" aria-label="Data Studio sections">
             <div class="data-section-tabs">
-              <button type="button" class="data-section-tab active" data-data-tab="datasets">Datasets</button>
-              <button type="button" class="data-section-tab" data-data-tab="import">Import</button>
-              <button type="button" class="data-section-tab" data-data-tab="publish">Publish</button>
+              <button type="button" class="data-section-tab active" data-data-tab="datasets">Archives</button>
+              <button type="button" class="data-section-tab" data-data-tab="import">Import articles</button>
+              <button type="button" class="data-section-tab" data-data-tab="publish">Publish article</button>
               <button type="button" class="data-section-tab" data-data-tab="embeddings">Embeddings</button>
+              <button type="button" class="data-section-tab" data-data-tab="history">Processing history</button>
             </div>
           </div>
 
@@ -768,17 +907,18 @@
                   <table class="rec-table">
                     <thead>
                       <tr>
-                        <th>Dataset</th>
+                        <th>Archive</th>
                         <th>Schema</th>
                         <th>Articles</th>
-                        <th>Vectors</th>
+                        <th>Vectors &amp; Coverage</th>
                         <th>Saved Recs</th>
+                        <th>Date Span &amp; Size</th>
                         <th>Actions</th>
                       </tr>
                     </thead>
                     <tbody id="cached-datasets-table-body">
                       <tr>
-                        <td colspan="6" style="text-align:center;color:var(--ink-muted);padding:14px;">Loading datasets…
+                        <td colspan="7" style="text-align:center;color:var(--ink-muted);padding:14px;">Loading archives…
                         </td>
                       </tr>
                     </tbody>
@@ -882,6 +1022,8 @@
                     Precompute</button>
                 </div>
 
+                <div id="cached-import-meta-preview" class="import-meta-preview hidden" style="margin-top:10px;"></div>
+
                 <div id="cached-job-controls" style="margin-top:12px;">
                   <span id="cached-device-detail">Compute target:</span>
                 </div>
@@ -983,74 +1125,87 @@
                 <div class="upload-card-header">
                   <div class="upload-card-title">Publish Individual Article (Saved Pipeline)</div>
                   <button id="toggle-manual-form-btn" class="btn btn-sm" type="button">
-                    <span id="manual-form-toggle-icon">▼</span> Toggle Form
+                    <span id="manual-form-toggle-icon">▾</span> Toggle Form
                   </button>
                 </div>
                 <div id="manual-alert-box" class="alert hidden"></div>
-                <form id="manual-article-form" class="manual-form cms-paper-form">
-                  <div class="form-row">
-                    <div class="form-group">
-                      <label for="manual-title">Headline</label>
-                      <input id="manual-title" type="text" required placeholder="Article headline" />
-                    </div>
-                    <div class="form-group">
-                      <label for="manual-section">Section</label>
-                      <input id="manual-section" type="text" placeholder="e.g. India, Business, Sports" />
-                    </div>
-                  </div>
-                  <div class="form-group">
-                    <label for="manual-description">Lead summary</label>
-                    <input id="manual-description" type="text" placeholder="Brief lead summary" />
-                  </div>
-                  <div class="form-group">
-                    <label for="manual-body">Article body</label>
-                    <textarea id="manual-body" placeholder="Full article text…"></textarea>
-                  </div>
-
-                  <details class="cms-meta-details">
-                    <summary>Optional publishing metadata (Date, Subsection, URL, Image, Page views)</summary>
-                    <div class="form-row" style="margin-top:10px;">
-                      <div class="form-group">
-                        <label for="manual-subsection">Subsection</label>
-                        <input id="manual-subsection" type="text" placeholder="Optional subsection" />
-                      </div>
-                      <div class="form-group">
-                        <label for="manual-date">Published date</label>
-                        <input id="manual-date" type="date" />
-                      </div>
-                    </div>
+                <div class="cms-publish-grid">
+                  <form id="manual-article-form" class="manual-form cms-paper-form">
                     <div class="form-row">
                       <div class="form-group">
-                        <label for="manual-url">Article URL</label>
-                        <input id="manual-url" type="url" placeholder="https://indianexpress.com/..." />
+                        <label for="manual-title">Headline</label>
+                        <input id="manual-title" type="text" required placeholder="Article headline" />
                       </div>
                       <div class="form-group">
-                        <label for="manual-image">Image URL</label>
-                        <input id="manual-image" type="url" placeholder="https://..." />
+                        <label for="manual-section">Section</label>
+                        <input id="manual-section" type="text" placeholder="e.g. India, Business, Sports" />
                       </div>
                     </div>
-                    <div class="form-group" style="max-width:200px;">
-                      <label for="manual-views">Page views</label>
-                      <input id="manual-views" type="number" min="0" value="0" />
+                    <div class="form-group">
+                      <label for="manual-description">Lead summary</label>
+                      <input id="manual-description" type="text" placeholder="Brief lead summary" />
                     </div>
-                  </details>
+                    <div class="form-group">
+                      <label for="manual-body">Article body</label>
+                      <textarea id="manual-body" placeholder="Full article text…"></textarea>
+                    </div>
 
-                  <div
-                    style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:14px;">
-                    <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:0.84rem;">
-                      <label><input type="checkbox" id="manual-precompute" checked /> Precompute recommendations</label>
-                      <label><input type="checkbox" id="manual-reverse-push" checked /> Reverse-refresh older
-                        articles</label>
+                    <details class="cms-meta-details">
+                      <summary>Optional publishing metadata (Date, Subsection, URL, Image, Page views)</summary>
+                      <div class="form-row" style="margin-top:10px;">
+                        <div class="form-group">
+                          <label for="manual-subsection">Subsection</label>
+                          <input id="manual-subsection" type="text" placeholder="Optional subsection" />
+                        </div>
+                        <div class="form-group">
+                          <label for="manual-date">Published date</label>
+                          <input id="manual-date" type="date" />
+                        </div>
+                      </div>
+                      <div class="form-row">
+                        <div class="form-group">
+                          <label for="manual-url">Article URL</label>
+                          <input id="manual-url" type="url" placeholder="https://indianexpress.com/..." />
+                        </div>
+                        <div class="form-group">
+                          <label for="manual-image">Image URL</label>
+                          <input id="manual-image" type="url" placeholder="https://..." />
+                        </div>
+                      </div>
+                      <div class="form-group" style="max-width:200px;">
+                        <label for="manual-views">Page views</label>
+                        <input id="manual-views" type="number" min="0" value="0" />
+                      </div>
+                    </details>
+
+                    <div
+                      style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:14px;">
+                      <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:0.84rem;">
+                        <label><input type="checkbox" id="manual-precompute" checked /> Precompute recommendations</label>
+                        <label><input type="checkbox" id="manual-reverse-push" checked /> Reverse-refresh older
+                          articles</label>
+                      </div>
+                      <button id="manual-submit-btn" class="btn btn-primary" type="submit">Publish &amp; Index
+                        Article</button>
                     </div>
-                    <button id="manual-submit-btn" class="btn btn-primary" type="submit">Publish &amp; Index
-                      Article</button>
-                  </div>
-                </form>
+                  </form>
+
+                  <aside id="manual-live-preview" class="cms-preview-pane" aria-label="Live editorial card preview">
+                    <div class="cms-preview-kicker">Editorial card preview</div>
+                    <div class="cms-preview-media hidden" id="manual-preview-media">
+                      <img id="manual-preview-img" src="" alt="" />
+                    </div>
+                    <div class="cms-preview-meta" id="manual-preview-meta">Section · Today</div>
+                    <h4 class="cms-preview-headline" id="manual-preview-title">Headline preview appears as you type</h4>
+                    <p class="cms-preview-desc" id="manual-preview-desc">Lead summary and publication metadata will appear here before saving.</p>
+                  </aside>
+                </div>
               </div>
             </div>
 
             <!-- Embeddings & Ranking Evidence Inspector Section -->
             <div data-data-panel="embeddings">
+              <div id="emb-summary-strip" class="emb-summary-card"></div>
               <div class="inspector-card">
                 <div class="upload-card-header">
                   <div class="upload-card-title">Ranking evidence inspector</div>
@@ -1124,18 +1279,19 @@
                   <table class="rec-table">
                     <thead>
                       <tr>
-                        <th>Dataset</th>
+                        <th>Corpus</th>
                         <th>Schema</th>
                         <th>Articles</th>
-                        <th>Vectors</th>
+                        <th>Vectors &amp; Coverage</th>
                         <th>Links</th>
+                        <th>Date Span &amp; Size</th>
                         <th>Actions</th>
                       </tr>
                     </thead>
                     <tbody id="live-datasets-table-body">
                       <tr>
-                        <td colspan="6" style="text-align:center;color:var(--ink-muted);padding:14px;">Loading live
-                          datasets…</td>
+                        <td colspan="7" style="text-align:center;color:var(--ink-muted);padding:14px;">Loading live
+                          corpora…</td>
                       </tr>
                     </tbody>
                   </table>
@@ -1214,6 +1370,8 @@
                   <button id="live-start-csv-btn" class="btn btn-primary btn-sm" type="button">Start Live Stream
                     Import</button>
                 </div>
+
+                <div id="live-import-meta-preview" class="import-meta-preview hidden" style="margin-top:10px;"></div>
               </div>
 
               <div id="live-csv-progress-card" class="pipeline-visualizer-card hidden" style="margin-bottom:14px;">
@@ -1284,68 +1442,81 @@
                 <div class="upload-card-header">
                   <div class="upload-card-title">Publish Individual Article (Live Corpus)</div>
                   <button id="toggle-manual-live-form-btn" class="btn btn-sm" type="button">
-                    <span id="manual-live-toggle-icon">▼</span> Toggle Form
+                    <span id="manual-live-toggle-icon">▾</span> Toggle Form
                   </button>
                 </div>
                 <div id="manual-live-alert-box" class="alert hidden"></div>
-                <form id="manual-live-form" class="manual-form cms-paper-form">
-                  <div class="form-row">
-                    <div class="form-group">
-                      <label for="manual-live-title">Headline</label>
-                      <input id="manual-live-title" type="text" required placeholder="Article headline" />
-                    </div>
-                    <div class="form-group">
-                      <label for="manual-live-section">Section</label>
-                      <input id="manual-live-section" type="text" placeholder="e.g. India, World, Technology" />
-                    </div>
-                  </div>
-                  <div class="form-group">
-                    <label for="manual-live-description">Lead summary</label>
-                    <input id="manual-live-description" type="text" placeholder="Brief summary" />
-                  </div>
-                  <div class="form-group">
-                    <label for="manual-live-body">Article body</label>
-                    <textarea id="manual-live-body" placeholder="Full story content…"></textarea>
-                  </div>
-
-                  <details class="cms-meta-details">
-                    <summary>Optional publishing metadata (Date, Subsection, URL, Image, Page views)</summary>
-                    <div class="form-row" style="margin-top:10px;">
-                      <div class="form-group">
-                        <label for="manual-live-subsection">Subsection</label>
-                        <input id="manual-live-subsection" type="text" placeholder="Optional subsection" />
-                      </div>
-                      <div class="form-group">
-                        <label for="manual-live-date">Published date</label>
-                        <input id="manual-live-date" type="date" />
-                      </div>
-                    </div>
+                <div class="cms-publish-grid">
+                  <form id="manual-live-form" class="manual-form cms-paper-form">
                     <div class="form-row">
                       <div class="form-group">
-                        <label for="manual-live-url">Article URL</label>
-                        <input id="manual-live-url" type="url" placeholder="https://indianexpress.com/..." />
+                        <label for="manual-live-title">Headline</label>
+                        <input id="manual-live-title" type="text" required placeholder="Article headline" />
                       </div>
                       <div class="form-group">
-                        <label for="manual-live-image">Image URL</label>
-                        <input id="manual-live-image" type="url" placeholder="https://..." />
+                        <label for="manual-live-section">Section</label>
+                        <input id="manual-live-section" type="text" placeholder="e.g. India, World, Technology" />
                       </div>
                     </div>
-                    <div class="form-group" style="max-width:200px;">
-                      <label for="manual-live-views">Page views</label>
-                      <input id="manual-live-views" type="number" min="0" value="0" />
+                    <div class="form-group">
+                      <label for="manual-live-description">Lead summary</label>
+                      <input id="manual-live-description" type="text" placeholder="Brief summary" />
                     </div>
-                  </details>
+                    <div class="form-group">
+                      <label for="manual-live-body">Article body</label>
+                      <textarea id="manual-live-body" placeholder="Full story content…"></textarea>
+                    </div>
 
-                  <div style="display:flex;justify-content:flex-end;margin-top:14px;">
-                    <button id="manual-live-submit-btn" class="btn btn-primary" type="submit">Publish to Live
-                      Corpus</button>
-                  </div>
-                </form>
+                    <details class="cms-meta-details">
+                      <summary>Optional publishing metadata (Date, Subsection, URL, Image, Page views)</summary>
+                      <div class="form-row" style="margin-top:10px;">
+                        <div class="form-group">
+                          <label for="manual-live-subsection">Subsection</label>
+                          <input id="manual-live-subsection" type="text" placeholder="Optional subsection" />
+                        </div>
+                        <div class="form-group">
+                          <label for="manual-live-date">Published date</label>
+                          <input id="manual-live-date" type="date" />
+                        </div>
+                      </div>
+                      <div class="form-row">
+                        <div class="form-group">
+                          <label for="manual-live-url">Article URL</label>
+                          <input id="manual-live-url" type="url" placeholder="https://indianexpress.com/..." />
+                        </div>
+                        <div class="form-group">
+                          <label for="manual-live-image">Image URL</label>
+                          <input id="manual-live-image" type="url" placeholder="https://..." />
+                        </div>
+                      </div>
+                      <div class="form-group" style="max-width:200px;">
+                        <label for="manual-live-views">Page views</label>
+                        <input id="manual-live-views" type="number" min="0" value="0" />
+                      </div>
+                    </details>
+
+                    <div style="display:flex;justify-content:flex-end;margin-top:14px;">
+                      <button id="manual-live-submit-btn" class="btn btn-primary" type="submit">Publish to Live
+                        Corpus</button>
+                    </div>
+                  </form>
+
+                  <aside id="manual-live-cms-preview" class="cms-preview-pane" aria-label="Live article card preview">
+                    <div class="cms-preview-kicker">Editorial card preview</div>
+                    <div class="cms-preview-media hidden" id="manual-live-preview-media">
+                      <img id="manual-live-preview-img" src="" alt="" />
+                    </div>
+                    <div class="cms-preview-meta" id="manual-live-preview-meta">Section · Today</div>
+                    <h4 class="cms-preview-headline" id="manual-live-preview-title">Headline preview appears as you type</h4>
+                    <p class="cms-preview-desc" id="manual-live-preview-desc">Lead summary and publication metadata will appear here before saving.</p>
+                  </aside>
+                </div>
               </div>
             </div>
 
             <!-- Embeddings & Index Preparation Section (Live) -->
             <div data-data-panel="embeddings">
+              <div id="live-emb-summary-strip" class="emb-summary-card"></div>
               <div class="upload-card">
                 <div class="upload-card-header">
                   <div class="upload-card-title">Live Embedding &amp; Index Preparation</div>
@@ -1399,17 +1570,46 @@
               </div>
             </div>
           </div>
+
+          <!-- Unified Processing History & Live Stage Inspector (Shared Across Saved & Live) -->
+          <div id="studio-history-panel" class="upload-card hidden" style="margin-top:14px;">
+            <div class="upload-card-header">
+              <div>
+                <div class="upload-card-title">Processing History</div>
+                <span style="font-size:0.78rem;color:var(--ink-secondary);">Environment-scoped ingestion, publish, and embedding execution runs — click any row to inspect stage timelines</span>
+              </div>
+              <button id="studio-history-refresh" class="btn btn-sm" type="button">Refresh runs</button>
+            </div>
+            <div class="rec-table-wrap">
+              <table class="rec-table">
+                <thead>
+                  <tr>
+                    <th>Pipeline / Job</th>
+                    <th>Dataset</th>
+                    <th>Status</th>
+                    <th>Processed</th>
+                    <th>Duration</th>
+                    <th>Started</th>
+                    <th>Report</th>
+                  </tr>
+                </thead>
+                <tbody id="studio-history-body">
+                  <tr><td colspan="7" style="text-align:center;color:var(--ink-muted);padding:14px;">Select Processing history to load runs…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       </section>
 
-      <!-- ═══ 4. MONITOR WORKSPACE ═══════════════════════════════════════════ -->
+      <!-- ═══ 4. MONITOR WORKSPACE (System Health, Performance, Database) ═ -->
       <section id="monitoring-view" class="role-view hidden" aria-label="Monitor">
         <div class="monitoring-container">
           <div class="monitoring-header">
             <div class="monitoring-title">
               <h1>Monitor</h1>
-              <p>System resource telemetry, query latency percentiles, PostgreSQL storage breakdown, and execution
-                history.</p>
+              <p>System health &amp; process telemetry, segregated recommendation latency, and persistent PostgreSQL
+                execution history.</p>
             </div>
             <div style="display:flex;align-items:center;gap:12px;">
               <label style="font-size:0.82rem;display:flex;align-items:center;gap:6px;cursor:pointer;">
@@ -1419,108 +1619,129 @@
             </div>
           </div>
 
-          <!-- 1. System Resources -->
-          <div class="telemetry-grid">
-            <div class="telemetry-card">
-              <div class="telemetry-card-hdr">
-                <span class="telemetry-card-label">CPU Usage</span>
-                <span id="tele-cpu-badge" class="stat-badge ready">Nominal</span>
+          <!-- Section 1: System Health & Resource Sources -->
+          <div class="monitoring-card" aria-label="System health">
+            <div class="monitoring-card-hdr">
+              <div>
+                <div class="monitoring-card-title">1. System health</div>
+                <span class="mon-card-sub">Backend host telemetry and independent service readiness</span>
               </div>
-              <div class="telemetry-value-wrap">
-                <span id="tele-cpu-val" class="telemetry-val">—</span>
-                <span class="telemetry-unit">%</span>
-              </div>
-              <div class="telemetry-progress-track">
-                <div id="tele-cpu-bar" class="telemetry-progress-bar bar-cpu" style="width:0%;"></div>
-              </div>
-              <div class="telemetry-sub">
-                <span>User: <strong id="tele-cpu-user">—</strong></span>
-                <span>Sys: <strong id="tele-cpu-sys">—</strong></span>
-              </div>
+              <span id="mon-resource-source-note" class="mon-source-tag">Measured from backend process</span>
             </div>
 
-            <div class="telemetry-card">
-              <div class="telemetry-card-hdr">
-                <span class="telemetry-card-label">Memory (RSS)</span>
-              </div>
-              <div class="telemetry-value-wrap">
-                <span id="tele-ram-val" class="telemetry-val">—</span>
-                <span class="telemetry-unit">MB</span>
-              </div>
-              <div class="telemetry-progress-track">
-                <div id="tele-ram-bar" class="telemetry-progress-bar bar-ram" style="width:0%;"></div>
-              </div>
-              <div class="telemetry-sub">
-                <span>VMS: <strong id="tele-ram-vms">—</strong></span>
-                <span>Threads: <strong id="tele-threads">—</strong></span>
-              </div>
-            </div>
+            <div id="mon-services-grid" class="health-services-grid"></div>
 
-            <div class="telemetry-card">
-              <div class="telemetry-card-hdr">
-                <span class="telemetry-card-label">Accelerator / Worker</span>
-                <span id="tele-gpu-badge" class="stat-badge ready">CPU</span>
+            <div class="telemetry-grid">
+              <div class="telemetry-card">
+                <div class="telemetry-card-hdr">
+                  <span class="telemetry-card-label">Backend CPU Usage</span>
+                  <span id="tele-cpu-badge" class="stat-badge ready">Nominal</span>
+                </div>
+                <div class="telemetry-value-wrap">
+                  <span id="tele-cpu-val" class="telemetry-val">—</span>
+                  <span class="telemetry-unit">%</span>
+                </div>
+                <div class="telemetry-progress-track">
+                  <div id="tele-cpu-bar" class="telemetry-progress-bar bar-cpu" style="width:0%;"></div>
+                </div>
+                <div class="telemetry-sub">
+                  <span>User: <strong id="tele-cpu-user">—</strong></span>
+                  <span>Sys: <strong id="tele-cpu-sys">—</strong></span>
+                </div>
               </div>
-              <div class="telemetry-value-wrap">
-                <span id="tele-gpu-val" class="telemetry-val">—</span>
-                <span id="tele-gpu-unit" class="telemetry-unit">MB</span>
-              </div>
-              <div class="telemetry-progress-track">
-                <div id="tele-gpu-bar" class="telemetry-progress-bar bar-gpu" style="width:0%;"></div>
-              </div>
-              <div class="telemetry-sub">
-                <span id="tele-gpu-sub1">—</span>
-                <span id="tele-gpu-sub2">—</span>
-              </div>
-            </div>
 
-            <div class="telemetry-card">
-              <div class="telemetry-card-hdr">
-                <span class="telemetry-card-label">Disk I/O &amp; Process</span>
+              <div class="telemetry-card">
+                <div class="telemetry-card-hdr">
+                  <span class="telemetry-card-label">Process Memory (RSS)</span>
+                </div>
+                <div class="telemetry-value-wrap">
+                  <span id="tele-ram-val" class="telemetry-val">—</span>
+                  <span class="telemetry-unit">MB</span>
+                </div>
+                <div class="telemetry-progress-track">
+                  <div id="tele-ram-bar" class="telemetry-progress-bar bar-ram" style="width:0%;"></div>
+                </div>
+                <div class="telemetry-sub">
+                  <span id="tele-ram-limit">VMS: <strong id="tele-ram-vms">—</strong></span>
+                  <span>Threads: <strong id="tele-threads">—</strong></span>
+                </div>
               </div>
-              <div class="telemetry-value-wrap">
-                <span id="tele-pid" class="telemetry-val">—</span>
-                <span class="telemetry-unit">PID</span>
+
+              <div class="telemetry-card">
+                <div class="telemetry-card-hdr">
+                  <span class="telemetry-card-label">Accelerator / Worker</span>
+                  <span id="tele-gpu-badge" class="stat-badge ready">CPU</span>
+                </div>
+                <div class="telemetry-value-wrap">
+                  <span id="tele-gpu-val" class="telemetry-val">—</span>
+                  <span id="tele-gpu-unit" class="telemetry-unit">MB</span>
+                </div>
+                <div class="telemetry-progress-track">
+                  <div id="tele-gpu-bar" class="telemetry-progress-bar bar-gpu" style="width:0%;"></div>
+                </div>
+                <div class="telemetry-sub">
+                  <span id="tele-gpu-sub1">—</span>
+                  <span id="tele-gpu-sub2">—</span>
+                </div>
               </div>
-              <div class="telemetry-progress-track">
-                <div class="telemetry-progress-bar bar-disk" style="width:35%;"></div>
-              </div>
-              <div class="telemetry-sub">
-                <span>Read: <strong id="tele-disk-read">—</strong></span>
-                <span>Write: <strong id="tele-disk-write">—</strong></span>
+
+              <div class="telemetry-card">
+                <div class="telemetry-card-hdr">
+                  <span class="telemetry-card-label">Process Disk I/O (Cumulative)</span>
+                </div>
+                <div class="telemetry-value-wrap">
+                  <span id="tele-pid" class="telemetry-val">—</span>
+                  <span class="telemetry-unit">PID</span>
+                </div>
+                <div class="telemetry-progress-track">
+                  <div class="telemetry-progress-bar bar-disk" style="width:35%;"></div>
+                </div>
+                <div class="telemetry-sub">
+                  <span>Read: <strong id="tele-disk-read">—</strong></span>
+                  <span>Write: <strong id="tele-disk-write">—</strong></span>
+                </div>
               </div>
             </div>
           </div>
 
-          <!-- 2. Query Latency -->
-          <div class="monitoring-card">
+          <!-- Section 2: Recommendation Performance (Segregated Endpoints) -->
+          <div class="monitoring-card" aria-label="Recommendation performance">
             <div class="monitoring-card-hdr">
-              <div class="monitoring-card-title">Query latency</div>
-              <span style="font-size:0.78rem;color:var(--ink-muted);">Live recommendation endpoints</span>
+              <div>
+                <div class="monitoring-card-title">2. Recommendation performance</div>
+                <span class="mon-card-sub">Segregated by path so fast precomputed lookups never mix with live search or recommendation latency</span>
+              </div>
+              <span id="live-recs-meta" style="font-size:0.78rem;color:var(--ink-secondary);"></span>
             </div>
-            <div class="storage-stats-row">
-              <div class="storage-stat-pill">
-                <div class="storage-pill-label">p50 Median</div>
-                <div id="live-p50" class="storage-pill-val">—</div>
+
+            <div id="mon-endpoint-cards" class="perf-endpoints-grid"></div>
+
+            <details class="mon-expand-details">
+              <summary>Combined window percentiles &amp; stage latency breakdown</summary>
+              <div class="storage-stats-row" style="margin-top:12px;">
+                <div class="storage-stat-pill">
+                  <div class="storage-pill-label">p50 Median</div>
+                  <div id="live-p50" class="storage-pill-val">—</div>
+                </div>
+                <div class="storage-stat-pill">
+                  <div class="storage-pill-label">p90</div>
+                  <div id="live-p90" class="storage-pill-val">—</div>
+                </div>
+                <div class="storage-stat-pill">
+                  <div class="storage-pill-label">p95</div>
+                  <div id="live-p95" class="storage-pill-val">—</div>
+                </div>
+                <div class="storage-stat-pill">
+                  <div class="storage-pill-label">p99</div>
+                  <div id="live-p99" class="storage-pill-val">—</div>
+                </div>
+                <div class="storage-stat-pill">
+                  <div class="storage-pill-label">Mean</div>
+                  <div id="live-avg" class="storage-pill-val">—</div>
+                </div>
               </div>
-              <div class="storage-stat-pill">
-                <div class="storage-pill-label">p90</div>
-                <div id="live-p90" class="storage-pill-val">—</div>
-              </div>
-              <div class="storage-stat-pill">
-                <div class="storage-pill-label">p95</div>
-                <div id="live-p95" class="storage-pill-val">—</div>
-              </div>
-              <div class="storage-stat-pill">
-                <div class="storage-pill-label">p99</div>
-                <div id="live-p99" class="storage-pill-val">—</div>
-              </div>
-              <div class="storage-stat-pill">
-                <div class="storage-pill-label">Mean</div>
-                <div id="live-avg" class="storage-pill-val">—</div>
-              </div>
-            </div>
-            <div id="live-recs-meta" style="font-size:0.78rem;color:var(--ink-secondary);margin-bottom:8px;"></div>
+            </details>
+
             <div id="mon-chart-wrap" class="mon-chart-wrap hidden">
               <div
                 style="display:flex;justify-content:space-between;font-size:0.78rem;color:var(--ink-secondary);margin-bottom:6px;">
@@ -1531,18 +1752,28 @@
             </div>
           </div>
 
-          <!-- 3. Database Storage -->
-          <div class="monitoring-card">
+          <!-- Section 3: Database & Operations -->
+          <div class="monitoring-card" aria-label="Database and operations">
             <div class="monitoring-card-hdr">
-              <div class="monitoring-card-title">Database storage</div>
+              <div>
+                <div class="monitoring-card-title">3. Database &amp; operations</div>
+                <span class="mon-card-sub">Dataset-scoped PostgreSQL storage diagnostics and execution history</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <label style="font-size:0.78rem;font-weight:600;color:var(--ink-secondary);" for="mon-storage-dataset-select">Scope</label>
+                <select id="mon-storage-dataset-select" class="select-input">
+                  <option value="">Active dataset</option>
+                </select>
+              </div>
             </div>
+
             <div class="storage-stats-row">
               <div class="storage-stat-pill">
                 <div class="storage-pill-label">Total DB Size</div>
                 <div id="storage-db-size" class="storage-pill-val">—</div>
               </div>
               <div class="storage-stat-pill">
-                <div class="storage-pill-label">Total Articles</div>
+                <div class="storage-pill-label">Scope Articles</div>
                 <div id="storage-articles-count" class="storage-pill-val">—</div>
               </div>
               <div class="storage-stat-pill">
@@ -1554,35 +1785,39 @@
                 <div id="storage-recs-count" class="storage-pill-val">—</div>
               </div>
             </div>
-            <div class="rec-table-wrap">
-              <table id="storage-tables-table" class="rec-table">
-                <thead>
-                  <tr>
-                    <th>Table</th>
-                    <th>Row Estimate</th>
-                    <th>Data Size</th>
-                    <th>Index Size</th>
-                    <th>Total Size</th>
-                  </tr>
-                </thead>
-                <tbody id="storage-tables-body">
-                  <tr>
-                    <td colspan="5" style="text-align:center;color:var(--ink-muted);padding:14px;">Loading PostgreSQL
-                      storage metrics…</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
 
-          <!-- 4. Execution History -->
-          <div class="monitoring-card">
-            <div class="monitoring-card-hdr">
-              <div class="monitoring-card-title">Execution history</div>
+            <details class="mon-expand-details" style="margin-bottom:14px;">
+              <summary>PostgreSQL table sizes &amp; row statistics <span id="mon-storage-scope-label" style="font-family:var(--font-mono);color:var(--ink-muted);margin-left:8px;"></span></summary>
+              <div class="rec-table-wrap" style="margin-top:10px;">
+                <table id="storage-tables-table" class="rec-table">
+                  <thead>
+                    <tr>
+                      <th>Table</th>
+                      <th>Exact / Estimated Rows</th>
+                      <th>Data Size</th>
+                      <th>Index Size</th>
+                      <th>Total Size</th>
+                    </tr>
+                  </thead>
+                  <tbody id="storage-tables-body">
+                    <tr>
+                      <td colspan="5" style="text-align:center;color:var(--ink-muted);padding:14px;">Loading PostgreSQL
+                        storage metrics…</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </details>
+
+            <div class="monitoring-card-hdr" style="margin-top:12px;">
+              <div class="monitoring-card-title" style="font-size:0.96rem;">Execution history</div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                 <select id="filter-job-type" class="select-input" aria-label="Job type filter">
                   <option value="">All operations</option>
-                  <option value="ingestion">CSV ingestion</option>
+                  <option value="ingestion">Saved CSV ingestion</option>
+                  <option value="live_ingestion">Live CSV ingestion</option>
+                  <option value="embedding_backfill">Embedding pass</option>
+                  <option value="manual_ingestion">Single article publish</option>
                   <option value="live_recommend">Live recommend</option>
                   <option value="live_search">Live search</option>
                 </select>
@@ -1590,6 +1825,8 @@
                   <option value="">All statuses</option>
                   <option value="completed">Completed</option>
                   <option value="running">Running</option>
+                  <option value="interrupted">Interrupted</option>
+                  <option value="cancelled">Cancelled</option>
                   <option value="failed">Failed</option>
                 </select>
                 <input id="filter-version" class="select-input" type="text" placeholder="Pipeline version…"
@@ -1607,12 +1844,12 @@
                   <tr>
                     <th><input type="checkbox" id="select-all-execs" aria-label="Select all" /></th>
                     <th>Job / Action</th>
-                    <th>Version</th>
+                    <th>Dataset &amp; Env</th>
                     <th>Status</th>
                     <th>Rows / Items</th>
                     <th>Duration</th>
                     <th>Started</th>
-                    <th>Inspect</th>
+                    <th>Report</th>
                   </tr>
                 </thead>
                 <tbody id="execution-history-body">
@@ -1644,140 +1881,191 @@
         </div>
       </section>
 
-      <!-- ═══ 5. SYSTEM SETTINGS ════════════════════════════════════════════ -->
-      <section id="admin-view" class="role-view hidden" aria-label="System settings">
+      <!-- ═══ 5. SETTINGS (Connections, AWS RDS, Models, Billing, Maintenance) ═ -->
+      <section id="admin-view" class="role-view hidden" aria-label="Settings">
         <div class="admin-control-shell">
           <div class="admin-control-head">
             <div>
-              <h1>System settings</h1>
-              <p>Configure PostgreSQL connection target, AWS RDS lifecycle, self-hosted neural worker, and schema
-                maintenance.</p>
+              <h1>Settings</h1>
+              <p>Configure PostgreSQL connection target, AWS RDS lifecycle, Embedder &amp; Cross-Encoder models, billing
+                visibility, diagnostics, and maintenance.</p>
             </div>
             <button id="admin-refresh" class="btn btn-sm" type="button">Refresh status</button>
           </div>
 
           <div id="admin-login" class="admin-login-card">
-            <h2>Operator unlock</h2>
-            <p>Enter the operator control token to inspect infrastructure billing details, start/stop AWS RDS, or pair
-              the GPU model worker.</p>
+            <h2>Owner Session Unlock</h2>
+            <p>Unlock once per browser session (signed 12-hour HttpOnly cookie) to manage AWS RDS power controls, view
+              billing figures, and pair a remote GPU model worker.</p>
             <div class="admin-inline">
               <input id="admin-token" type="password" placeholder="Admin control token"
                 autocomplete="current-password" />
-              <button id="admin-unlock" class="btn btn-primary" type="button">Unlock</button>
+              <button id="admin-unlock" class="btn btn-primary" type="button">Unlock session</button>
             </div>
             <p id="admin-auth-error" class="admin-error" role="alert"></p>
           </div>
 
           <div id="admin-dashboard" class="hidden">
-            <div id="admin-dashboard">
-              <div class="admin-status-strip">
-                <div>
-                  <span>Active database</span>
-                  <strong id="admin-active-connection">—</strong>
-                </div>
-                <div>
-                  <span>Backend target</span>
-                  <strong id="admin-backend-state">—</strong>
-                </div>
-                <div>
-                  <span>AWS RDS instance</span>
-                  <strong id="admin-rds-state">—</strong>
-                </div>
-                <div>
-                  <span>Neural worker</span>
-                  <strong id="admin-worker-state">—</strong>
-                </div>
+            <div class="settings-session-bar">
+              <div>
+                <strong style="font-size:0.86rem;">Owner Session Active</strong>
+                <span id="admin-session-desc" style="font-size:0.78rem;color:var(--ink-secondary);margin-left:8px;">Authenticated via secure session cookie</span>
               </div>
-
-              <div class="admin-control-grid">
-                <!-- Database Connection -->
-                <section class="admin-panel">
-                  <div class="admin-panel-title">
-                    <div>
-                      <h2>Database connection</h2>
-                      <p>Switch active API backend between AWS RDS and local PostgreSQL.</p>
-                    </div>
-                  </div>
-                  <p id="admin-rds-detail" class="admin-note" style="margin-top:0;">—</p>
-                  <div class="admin-actions">
-                    <button id="admin-change-connection" class="btn btn-sm" type="button">Change connection…</button>
-                  </div>
-                </section>
-
-                <!-- AWS Infrastructure -->
-                <section class="admin-panel">
-                  <div class="admin-panel-title">
-                    <div>
-                      <h2>AWS infrastructure</h2>
-                      <p>Monitor RDS instance power state and billing credits.</p>
-                    </div>
-                  </div>
-                  <dl class="admin-metrics">
-                    <div>
-                      <dt>Monthly RDS estimate</dt>
-                      <dd id="admin-rds-cost">—</dd>
-                    </div>
-                    <div>
-                      <dt>Credit status</dt>
-                      <dd id="admin-credit-state">—</dd>
-                    </div>
-                    <div>
-                      <dt>Remaining credits</dt>
-                      <dd id="admin-credit-remaining">—</dd>
-                    </div>
-                    <div>
-                      <dt>Expiration</dt>
-                      <dd id="admin-credit-expiry">—</dd>
-                    </div>
-                  </dl>
-                  <div class="admin-actions">
-                    <button id="admin-rds-start" class="btn btn-primary btn-sm" type="button">Start AWS RDS</button>
-                    <button id="admin-rds-stop" class="btn btn-sm admin-danger" type="button">Stop AWS RDS</button>
-                  </div>
-                  <p id="admin-rds-restart-note" class="admin-note"></p>
-                  <p id="admin-billing-freshness" class="admin-note"></p>
-                  <p id="admin-billing-error" class="admin-error"></p>
-                </section>
-
-                <!-- Remote Model Worker -->
-                <section class="admin-panel">
-                  <div class="admin-panel-title">
-                    <div>
-                      <h2>Remote model worker</h2>
-                      <p>Pair a GPU Colab or local tunnel for cross-encoder reranking and query embeddings.</p>
-                    </div>
-                  </div>
-                  <p id="admin-worker-detail" class="admin-note" style="margin-top:0;">—</p>
-                  <label class="admin-label" for="admin-worker-url">Worker base URL</label>
-                  <div class="admin-inline">
-                    <input id="admin-worker-url" type="url" placeholder="https://your-worker.trycloudflare.com" />
-                    <button id="admin-worker-connect" class="btn btn-primary btn-sm" type="button">Connect</button>
-                  </div>
-                </section>
-
-                <!-- Maintenance -->
-                <section class="admin-panel">
-                  <div class="admin-panel-title">
-                    <div>
-                      <h2>Maintenance</h2>
-                      <p>Verify database schema readiness or reset the currently selected dataset.</p>
-                    </div>
-                  </div>
-                  <div class="admin-actions">
-                    <button id="init-db-btn" class="btn btn-sm" type="button">Verify PostgreSQL Schema</button>
-                    <button id="clear-db-btn" class="btn btn-sm admin-danger" type="button">Clear Active
-                      Dataset</button>
-                  </div>
-                  <div class="admin-warning">
-                    Clearing the active dataset permanently deletes stored articles and recommendations for the selected
-                    schema.
-                  </div>
-                </section>
-              </div>
-
-              <p id="admin-action-message" class="admin-action-message" role="status"></p>
+              <button id="admin-lock-btn" class="btn btn-sm" type="button">Lock session</button>
             </div>
+
+            <div class="admin-status-strip">
+              <div>
+                <span>Active database</span>
+                <strong id="admin-active-connection">—</strong>
+              </div>
+              <div>
+                <span>Backend target</span>
+                <strong id="admin-backend-state">—</strong>
+              </div>
+              <div>
+                <span>AWS RDS instance</span>
+                <strong id="admin-rds-state">—</strong>
+              </div>
+              <div>
+                <span>Neural worker</span>
+                <strong id="admin-worker-state">—</strong>
+              </div>
+            </div>
+
+            <div class="settings-subnav" id="settings-subnav" role="tablist" aria-label="Settings categories">
+              <button type="button" class="settings-nav-btn active" data-settings-sec="all">All panels</button>
+              <button type="button" class="settings-nav-btn" data-settings-sec="connections">Connections</button>
+              <button type="button" class="settings-nav-btn" data-settings-sec="aws">AWS database</button>
+              <button type="button" class="settings-nav-btn" data-settings-sec="models">Model management</button>
+              <button type="button" class="settings-nav-btn" data-settings-sec="billing">Billing &amp; credits</button>
+              <button type="button" class="settings-nav-btn" data-settings-sec="diagnostics">Diagnostics</button>
+              <button type="button" class="settings-nav-btn" data-settings-sec="maintenance">Maintenance</button>
+            </div>
+
+            <div class="admin-control-grid">
+              <!-- Connections -->
+              <section class="admin-panel" data-settings-panel="connections">
+                <div class="admin-panel-title">
+                  <div>
+                    <h2>Connections</h2>
+                    <p>Switch active API backend between AWS RDS and local PostgreSQL.</p>
+                  </div>
+                </div>
+                <p id="admin-rds-detail" class="admin-note" style="margin-top:0;">—</p>
+                <div class="admin-actions">
+                  <button id="admin-change-connection" class="btn btn-sm btn-primary" type="button">Change connection…</button>
+                </div>
+              </section>
+
+              <!-- AWS Database -->
+              <section class="admin-panel" data-settings-panel="aws">
+                <div class="admin-panel-title">
+                  <div>
+                    <h2>AWS database</h2>
+                    <p>Start or stop AWS RDS with active-job protection.</p>
+                  </div>
+                </div>
+                <div id="admin-rds-active-jobs-warn" class="admin-warning hidden">
+                  Active processing jobs detected. Wait for jobs to finish before stopping AWS RDS.
+                </div>
+                <div class="admin-actions">
+                  <button id="admin-rds-start" class="btn btn-primary btn-sm" type="button">Start AWS RDS</button>
+                  <button id="admin-rds-stop" class="btn btn-sm admin-danger" type="button">Stop AWS RDS</button>
+                </div>
+                <p id="admin-rds-restart-note" class="admin-note"></p>
+              </section>
+
+              <!-- Model Management -->
+              <section class="admin-panel" data-settings-panel="models">
+                <div class="admin-panel-title">
+                  <div>
+                    <h2>Model management</h2>
+                    <p>Inspect independent Embedder &amp; Cross-Encoder state or pair a remote GPU worker.</p>
+                  </div>
+                </div>
+                <dl class="admin-metrics" id="settings-model-metrics">
+                  <div><dt>Embedder (bge-small)</dt><dd id="settings-emb-state">—</dd></div>
+                  <div><dt>Cross-Encoder (MiniLM)</dt><dd id="settings-rerank-state">—</dd></div>
+                </dl>
+                <div class="admin-actions">
+                  <button id="settings-emb-load" class="btn btn-sm btn-primary" type="button">Load Embedder</button>
+                  <button id="settings-emb-unload" class="btn btn-sm" type="button">Unload Embedder</button>
+                  <button id="settings-rerank-load" class="btn btn-sm btn-primary" type="button">Load Cross-Encoder</button>
+                  <button id="settings-rerank-unload" class="btn btn-sm" type="button">Unload Cross-Encoder</button>
+                </div>
+                <p id="admin-worker-detail" class="admin-note" style="margin-top:4px;">—</p>
+                <label class="admin-label" for="admin-worker-url">Remote GPU worker URL</label>
+                <div class="admin-inline">
+                  <input id="admin-worker-url" type="url" placeholder="https://your-worker.trycloudflare.com" />
+                  <button id="admin-worker-connect" class="btn btn-primary btn-sm" type="button">Connect</button>
+                </div>
+              </section>
+
+              <!-- Billing & Credits -->
+              <section class="admin-panel" data-settings-panel="billing">
+                <div class="admin-panel-title">
+                  <div>
+                    <h2>Billing &amp; credits</h2>
+                    <p>AWS Cost Explorer reporting with explicit billed vs estimated separation.</p>
+                  </div>
+                </div>
+                <dl class="admin-metrics">
+                  <div>
+                    <dt>RDS cost <span id="admin-cost-kind-badge" class="admin-badge-estimated hidden">Estimated</span></dt>
+                    <dd id="admin-rds-cost">—</dd>
+                  </div>
+                  <div>
+                    <dt>Credit status</dt>
+                    <dd id="admin-credit-state">—</dd>
+                  </div>
+                  <div>
+                    <dt>Remaining credits</dt>
+                    <dd id="admin-credit-remaining">—</dd>
+                  </div>
+                  <div>
+                    <dt>Expiration</dt>
+                    <dd id="admin-credit-expiry">—</dd>
+                  </div>
+                </dl>
+                <p id="admin-billing-freshness" class="admin-note"></p>
+                <p id="admin-billing-error" class="admin-error"></p>
+              </section>
+
+              <!-- Diagnostics -->
+              <section class="admin-panel" data-settings-panel="diagnostics">
+                <div class="admin-panel-title">
+                  <div>
+                    <h2>Diagnostics</h2>
+                    <p>Inspect backend telemetry readiness, active jobs, and environment status.</p>
+                  </div>
+                </div>
+                <div id="settings-diagnostics-body" class="admin-metrics"></div>
+              </section>
+
+              <!-- Maintenance -->
+              <section class="admin-panel" data-settings-panel="maintenance">
+                <div class="admin-panel-title">
+                  <div>
+                    <h2>Maintenance</h2>
+                    <p>Verify database schema readiness or reset the currently selected dataset.</p>
+                  </div>
+                </div>
+                <div class="admin-actions">
+                  <button id="init-db-btn" class="btn btn-sm" type="button">Verify PostgreSQL Schema</button>
+                  <button id="clear-db-btn" class="btn btn-sm admin-danger" type="button">Clear Active
+                    Dataset</button>
+                </div>
+                <div class="admin-warning">
+                  Clearing the active dataset permanently deletes stored articles and recommendations for the selected
+                  schema.
+                </div>
+              </section>
+            </div>
+
+            <p id="admin-action-message" class="admin-action-message" role="status"></p>
           </div>
+        </div>
       </section>
     </main>
   </div>
@@ -1814,8 +2102,7 @@
   </div>
 
   <!-- Database Connection Chooser Dialog -->
-  <div id="connection-chooser" class="modal-backdrop hidden" role="dialog" aria-modal="true" <div
-    id="connection-chooser" class="modal-backdrop" hidden role="dialog" aria-modal="true"
+  <div id="connection-chooser" class="modal-backdrop" hidden role="dialog" aria-modal="true"
     aria-labelledby="connection-chooser-title">
     <div class="connection-modal">
       <button id="connection-chooser-close" class="connection-close" type="button" aria-label="Close">×</button>

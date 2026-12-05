@@ -36,7 +36,8 @@ class ResourceSnapshot:
     timestamp: float = field(default_factory=time.time)
 
     # CPU
-    cpu_percent: Optional[float] = None        # process CPU % (cumulative, not instantaneous)
+    cpu_percent: Optional[float] = None        # process CPU % (can exceed 100% on multi-core; None until primed)
+    cpu_count: Optional[int] = None            # logical CPU cores visible to host/container
     cpu_time_user: Optional[float] = None      # seconds of user CPU time
     cpu_time_sys: Optional[float] = None       # seconds of system CPU time
 
@@ -44,6 +45,8 @@ class ResourceSnapshot:
     ram_mb: Optional[float] = None             # current RSS in MB
     ram_vms_mb: Optional[float] = None         # virtual memory size in MB
     ram_peak_mb: Optional[float] = None        # peak RSS observed (None unless tracked externally)
+    host_ram_total_mb: Optional[float] = None  # total host physical RAM in MB
+    container_mem_limit_mb: Optional[float] = None  # cgroup limit if running in constrained container
 
     # GPU (all None on a CPU-only machine)
     gpu_available: bool = False
@@ -55,6 +58,8 @@ class ResourceSnapshot:
     # Disk I/O since process start (cumulative)
     disk_read_mb: Optional[float] = None
     disk_write_mb: Optional[float] = None
+    disk_io_scope: str = "cumulative_process_total"
+    measurement_source: str = "backend_process"
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -66,17 +71,50 @@ class ResourceSnapshot:
 
 # ─── Single snapshot ──────────────────────────────────────────────────────────
 
+# Prime psutil process CPU counter once at module load without spawning/blocking
+_PROC_HANDLE = None
+_CPU_PRIMED_AT = 0.0
+try:
+    _PROC_HANDLE = psutil.Process(os.getpid())
+    _PROC_HANDLE.cpu_percent(interval=None)
+    _CPU_PRIMED_AT = time.monotonic()
+except Exception:
+    _PROC_HANDLE = None
+
+
+def _detect_container_mem_limit_mb() -> Optional[float]:
+    """Read Linux cgroup v2/v1 memory cap if set to a real finite value."""
+    for path in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                val = fh.read().strip()
+            if val and val != "max":
+                num = int(val)
+                # Ignore sentinel values >= 64 TiB
+                if 0 < num < (64 * 1024 ** 4):
+                    return round(num / 1024 / 1024, 1)
+        except Exception:
+            continue
+    return None
+
+
 def take_snapshot() -> ResourceSnapshot:
     """
-    Take a lightweight point-in-time resource snapshot of the current process.
+    Take a lightweight point-in-time resource snapshot of the current backend process.
     Safe to call from any thread. Never raises.
     """
     snap = ResourceSnapshot()
     try:
-        proc = psutil.Process(os.getpid())
+        snap.cpu_count = os.cpu_count()
+        snap.host_ram_total_mb = round(psutil.virtual_memory().total / 1024 / 1024, 1)
+        snap.container_mem_limit_mb = _detect_container_mem_limit_mb()
+        proc = _PROC_HANDLE or psutil.Process(os.getpid())
         with proc.oneshot():
             try:
-                snap.cpu_percent = proc.cpu_percent(interval=None)
+                pct = proc.cpu_percent(interval=None)
+                # First call right after initialization within ~50ms reads 0.0; keep None until a real interval elapsed
+                if (time.monotonic() - _CPU_PRIMED_AT) >= 0.05 or pct > 0.0:
+                    snap.cpu_percent = round(float(pct), 2)
             except Exception:
                 pass
             try:

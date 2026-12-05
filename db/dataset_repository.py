@@ -75,22 +75,57 @@ class DatasetRepository:
                 return stats
 
             # 1. Row counts
-            art_cnt = db.execute(text(f"SELECT count(*) FROM {safe_schema}.articles")).scalar() or 0
-            emb_cnt = db.execute(text(f"SELECT count(*) FROM {safe_schema}.articles WHERE embedding IS NOT NULL")).scalar() or 0
-            
-            # Check if recommendations table exists (present in precomputed, omitted/empty in live)
+            art_cnt = int(db.execute(text(f"SELECT count(*) FROM {safe_schema}.articles")).scalar() or 0)
+            emb_cnt = int(db.execute(text(f"SELECT count(*) FROM {safe_schema}.articles WHERE embedding IS NOT NULL")).scalar() or 0)
+
+            date_row = db.execute(text(f"""
+                SELECT
+                    (SELECT date FROM {safe_schema}.articles WHERE date IS NOT NULL ORDER BY date ASC LIMIT 1),
+                    (SELECT date FROM {safe_schema}.articles WHERE date IS NOT NULL ORDER BY date DESC LIMIT 1)
+            """)).fetchone()
+            earliest_date = date_row[0].isoformat() if date_row and date_row[0] else None
+            latest_date = date_row[1].isoformat() if date_row and date_row[1] else None
+
             rec_tbl_exists = db.execute(
                 text("SELECT to_regclass(:tbl)"),
                 {"tbl": f"{safe_schema}.article_recommendations"}
             ).scalar()
             rec_cnt = (
-                db.execute(text(f"SELECT count(*) FROM {safe_schema}.article_recommendations")).scalar() or 0
+                int(db.execute(text(f"SELECT count(*) FROM {safe_schema}.article_recommendations")).scalar() or 0)
                 if rec_tbl_exists else 0
             )
 
-            stats["article_count"] = int(art_cnt)
-            stats["embedded_count"] = int(emb_cnt)
-            stats["recommendation_count"] = int(rec_cnt)
+            last_job = None
+            jobs_tbl_exists = db.execute(
+                text("SELECT to_regclass(:tbl)"),
+                {"tbl": f"{safe_schema}.ingestion_jobs"}
+            ).scalar()
+            if jobs_tbl_exists:
+                jrow = db.execute(text(f"""
+                    SELECT id, filename, status, completed_at, updated_at
+                    FROM (
+                        SELECT id, filename, status, updated_at AS completed_at, updated_at
+                        FROM {safe_schema}.ingestion_jobs
+                        WHERE status = 'completed'
+                        ORDER BY updated_at DESC NULLS LAST, created_at DESC NULLS LAST
+                        LIMIT 1
+                    ) t
+                """)).fetchone()
+                if jrow:
+                    last_job = {
+                        "id": jrow[0],
+                        "filename": jrow[1],
+                        "status": jrow[2],
+                        "completed_at": jrow[3].isoformat() if jrow[3] else None,
+                    }
+
+            stats["article_count"] = art_cnt
+            stats["embedded_count"] = emb_cnt
+            stats["embedding_coverage_pct"] = round((emb_cnt / art_cnt) * 100.0, 1) if art_cnt > 0 else None
+            stats["recommendation_count"] = rec_cnt
+            stats["earliest_date"] = earliest_date
+            stats["latest_date"] = latest_date
+            stats["last_completed_job"] = last_job
 
             # 2. Table sizes in this schema
             size_query = text("""
@@ -256,7 +291,29 @@ class DatasetRepository:
         if ds.is_protected or ds.schema_name == "public":
             raise ValueError(f"Cannot delete protected dataset '{ds.name}' ({ds.schema_name}).")
 
-        schema_to_drop = ds.schema_name
+        schema_to_drop = re.sub(r"[^a-zA-Z0-9_]", "", str(ds.schema_name or ""))
+        if not schema_to_drop:
+            raise ValueError("Invalid dataset schema.")
+
+        # Prevent deleting while a background ingestion/embedding job is active
+        jobs_tbl = db.execute(text("SELECT to_regclass(:tbl)"), {"tbl": f"{schema_to_drop}.ingestion_jobs"}).scalar()
+        if jobs_tbl:
+            active_cnt = db.execute(text(
+                f"SELECT count(*) FROM {schema_to_drop}.ingestion_jobs WHERE status IN ('pending', 'processing')"
+            )).scalar() or 0
+            if active_cnt > 0:
+                raise ValueError(f"Cannot delete dataset '{ds.name}' while an ingestion job is active.")
+
+        # Preserve historical execution snapshots in public.execution_records
+        try:
+            with db.begin_nested():
+                db.execute(text(
+                    "UPDATE public.execution_records SET dataset_name = COALESCE(dataset_name, :name) "
+                    "WHERE dataset_id = :did"
+                ), {"name": ds.name, "did": ds.id})
+        except Exception:
+            pass
+
         # 1. Drop schema CASCADE
         db.execute(text(f"DROP SCHEMA IF EXISTS {schema_to_drop} CASCADE"))
 

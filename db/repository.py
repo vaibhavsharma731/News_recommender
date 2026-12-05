@@ -809,12 +809,14 @@ class ArticleRepository:
     def clear_all_data(db: Session) -> Dict[str, int]:
         """
         Clears all articles, precomputed recommendations, and ingestion jobs from PostgreSQL.
+        Also clears live article_links if present so stale links do not remain.
         """
-        # The maintenance cache has no foreign keys by design, so it can stay
-        # compact and be created independently in older dataset schemas.
         cache_exists = db.execute(text("SELECT to_regclass('recommendation_candidate_cache')")).scalar()
         if cache_exists:
             db.execute(text("DELETE FROM recommendation_candidate_cache"))
+        links_exists = db.execute(text("SELECT to_regclass('article_links')")).scalar()
+        if links_exists:
+            db.execute(text("DELETE FROM article_links"))
         n_recs = db.query(ArticleRecommendation).delete()
         n_articles = db.query(Article).delete()
         n_jobs = db.query(IngestionJob).delete()
@@ -929,10 +931,11 @@ class ArticleRepository:
             func.count(IngestionJob.id),
             func.count(IngestionJob.id).filter(done),
             func.count(IngestionJob.id).filter(IngestionJob.status == "failed"),
+            func.count(IngestionJob.id).filter(IngestionJob.status == "cancelled"),
             func.coalesce(func.sum(IngestionJob.total_articles).filter(done), 0),
             func.coalesce(func.sum(IngestionJob.refreshed_articles).filter(done), 0),
         ).one()
-        keys = ("total_jobs", "completed_jobs", "failed_jobs",
+        keys = ("total_jobs", "completed_jobs", "failed_jobs", "cancelled_jobs",
                 "articles_ingested", "refreshed_articles")
         return {key: int(value or 0) for key, value in zip(keys, row)}
 
@@ -947,7 +950,7 @@ class ArticleRepository:
 
     @staticmethod
     def fail_orphaned_jobs(db: Session) -> int:
-        """Mark jobs left in pending/processing after a server restart as failed across all schemas."""
+        """Mark jobs and execution records left in pending/processing/running after a restart or reset."""
         total_failed = 0
         # 1. Clean public schema
         jobs = (
@@ -957,8 +960,9 @@ class ArticleRepository:
         )
         for job in jobs:
             job.status = "failed"
-            job.error = "Interrupted because the API server restarted."
-            job.message = "Processing encountered an error"
+            job.error = "Interrupted because the API server restarted or reset."
+            job.message = "Processing interrupted"
+            job.updated_at = func.clock_timestamp()
         db.commit()
         total_failed += len(jobs)
 
@@ -971,12 +975,20 @@ class ArticleRepository:
                 safe_sch = re.sub(r"[^a-zA-Z0-9_]", "", str(sch))
                 res = db.execute(text(
                     f"UPDATE {safe_sch}.ingestion_jobs SET status = 'failed', "
-                    f"error = 'Interrupted because the API server restarted.', "
-                    f"message = 'Processing encountered an error' "
+                    f"error = 'Interrupted because the API server restarted or reset.', "
+                    f"message = 'Processing interrupted', "
+                    f"updated_at = clock_timestamp() "
                     f"WHERE status IN ('processing', 'pending')"
                 ))
                 db.commit()
                 total_failed += (res.rowcount or 0)
+        except Exception:
+            pass
+
+        # 3. Also mark matching stale running ExecutionRecords honestly as interrupted
+        try:
+            from db.monitoring_repository import MonitoringRepository
+            MonitoringRepository.mark_orphaned_records_interrupted(db)
         except Exception:
             pass
 

@@ -25,6 +25,8 @@ from src.calibration import ConfidenceCalibrator
 from src.evidence import build_evidence_reason, evaluate_signal_agreement, extract_shared_entities
 from src.scoring import blend, boost_parts, json_ids, linked_set, mmr
 
+from monitoring.stage_timer import PipelineTracer, sanitize_log_message
+
 # Monitoring — imported lazily; never breaks the pipeline if unavailable
 try:
     from monitoring.resource_monitor import BackgroundResourceMonitor, take_snapshot
@@ -390,10 +392,10 @@ def _reverse_push_cached(
 
 def _finish_monitoring(
     db, record_id: str, resource_monitor, status: str,
-    t_job_start: float, articles_success: int, articles_failed: int,
-    stage_ms: dict, error_message: str = None,
+    t_job_perf: float, articles_success: int, articles_failed: int,
+    stage_ms: dict, error_message: str = None, **extra_counts,
 ) -> None:
-    """Write final monitoring record. Silently swallows errors to never break the pipeline."""
+    """Write final monitoring record using monotonic elapsed duration."""
     if not _MONITORING_OK or not record_id:
         return
     try:
@@ -402,7 +404,7 @@ def _finish_monitoring(
             rs = resource_monitor.get_summary()
         else:
             rs = {}
-        duration_ms = (time.time() - t_job_start) * 1000
+        duration_ms = (time.perf_counter() - t_job_perf) * 1000.0
         MonitoringRepository.finish_record(
             db,
             record_id=record_id,
@@ -413,9 +415,13 @@ def _finish_monitoring(
             resource_summary=rs,
             stage_timings=stage_ms,
             error_message=error_message,
+            **extra_counts,
         )
     except Exception as e:
-        db.rollback()
+        try:
+            db.rollback()
+        except Exception:
+            pass
         print(f"[Monitoring] Could not close record: {e}")
 
 
@@ -431,36 +437,33 @@ def run_ingestion_pipeline(
     """
     CSV -> clean -> PostgreSQL -> embeddings -> full-corpus BM25+dense -> RRF -> rerank
         -> boosts -> MMR -> top-10 saved.
-
-    Recommendation maintenance is INCREMENTAL by default:
-      * the uploaded (new) articles are precomputed against the WHOLE database, and
-      * existing articles that a new article is close to get a reverse-push update.
-
-    Pass ``recompute_all_recommendations=True`` to rebuild every article's list
-    from scratch (correct but slower — the "Option A" full rebuild).
     """
     control = db = SessionLocal()
     data_connection = None
     from .dataset_repository import DatasetRepository
 
-    t_job = time.time()
+    t_job = time.perf_counter()
     _stage_ms = {"rerank_ms": 0.0, "reverse_ms": 0.0, "reverse_articles": 0}
     exec_record_id = None
     resource_monitor = None
+    tracer = None
     n = 0
     failed = 0
+    dup_count = 0
+    emb_count = 0
+    recs_saved = 0
+    rev_count = 0
 
     try:
-        # Startup and dataset creation own schema DDL. Running migrations on a
-        # second connection here can wait on locks held by this very session.
         schema_name = resolve_schema(db, dataset_id)
         set_search_path(db, schema_name)
+        ds_meta = DatasetRepository.get_dataset(db, dataset_id) or {}
         DatasetRepository.precompute_strategy(db, dataset_id)
         reverse_strategy = "cached"
         _stage_ms.update(reverse_strategy="cached", cached_maintenance_version=2)
+
         def upd(**kw):
             if data_connection is not None and kw.get("status") == "completed":
-                # Serialize publication with the cancel endpoint. Both lock the job row.
                 job_cancel.check(db, job_id, lock=True)
                 ArticleRepository.update_job(db, job_id, **kw)
                 data_connection.commit()
@@ -470,10 +473,12 @@ def run_ingestion_pipeline(
                 if data_connection is not None:
                     job_cancel.check(control, job_id)
                 ArticleRepository.update_job(control, job_id, **kw)
+
         current_version = config.get_pipeline_version()
         upd(pipeline_version=current_version)
 
-        # ── Open monitoring record ────────────────────────────────────────────
+        src_filename = Path(csv_source).name if isinstance(csv_source, (str, Path)) else "upload.csv"
+
         if _MONITORING_OK:
             try:
                 resource_monitor = BackgroundResourceMonitor(interval_s=0.5)
@@ -484,6 +489,22 @@ def run_ingestion_pipeline(
                     pipeline_version=current_version,
                     job_id=job_id,
                     dataset_id=dataset_id,
+                    dataset_name=ds_meta.get("name") or dataset_id,
+                    pipeline_type="cached",
+                    source_filename=src_filename,
+                    execution_target="remote" if config.REMOTE_MODEL_URL else "cpu",
+                    config_snapshot={
+                        "batch_size": 32,
+                        "n_retrieve": config.N_RETRIEVE,
+                        "n_candidates": config.N_CANDIDATES,
+                        "top_k": config.TOP_K,
+                        "recompute_all": recompute_all_recommendations,
+                        "limit": limit,
+                    },
+                    model_versions={
+                        "embedding": config.EMBEDDING_MODEL,
+                        "reranker": config.RERANKER_MODEL,
+                    },
                     metadata={
                         "dataset_id": dataset_id,
                         "schema_name": schema_name,
@@ -493,21 +514,28 @@ def run_ingestion_pipeline(
                     },
                 )
                 exec_record_id = exec_rec.id
-                print(f"[Monitoring] Record opened: {exec_record_id}")
+                tracer = PipelineTracer(control, exec_record_id, planned_stages=[
+                    ("csv_parsing", 1),
+                    ("validation_and_cleaning", 2),
+                    ("article_storage", 3),
+                    ("embedding_generation", 4),
+                    ("bm25_index_build", 5),
+                    ("forward_rerank_and_scoring", 6),
+                    ("reverse_candidate_updates", 7),
+                    ("transaction_commit", 8),
+                ])
             except Exception as mon_err:
                 db.rollback()
                 if resource_monitor:
                     resource_monitor.stop()
+                    resource_monitor = None
                 print(f"[Monitoring] Could not open record: {mon_err}")
 
-        # Repository commits flush this session but cannot publish the outer
-        # transaction. Progress remains visible through the control session.
         data_connection = control.get_bind().connect()
         data_connection.begin()
         db = Session(bind=data_connection, join_transaction_mode="rollback_only")
         set_search_path(db, schema_name)
 
-        # Compare with previous completed ingestion job
         last_job = db.query(IngestionJob).filter(
             IngestionJob.status == "completed",
             IngestionJob.id != job_id
@@ -519,36 +547,41 @@ def run_ingestion_pipeline(
         ).first()
         if stale_rows or (last_job and last_job.pipeline_version != current_version):
             if not recompute_all_recommendations:
-                print(
-                    f"[Pipeline] Notice: Stored recommendation configuration differs from {current_version}. "
-                    f"Forcing full recommendation recompute to maintain score scale integrity."
-                )
                 recompute_all_recommendations = True
 
         # 1. Parse CSV
         upd(status="processing", message="STAGE:PARSE|Parsing and validating CSV records...")
-        _t0 = time.time()
+        if tracer:
+            tracer.start_stage("csv_parsing", message="Reading CSV source")
         raw_df = pd.read_csv(csv_source)
         if limit and limit > 0:
             raw_df = raw_df.head(limit)
-        _stage_ms["parse_ms"] = round((time.time() - _t0) * 1000, 1)
+        if tracer:
+            _stage_ms["parse_ms"] = round(tracer.finish_stage("csv_parsing", articles_processed=len(raw_df)), 1)
         upd(
             total_articles=len(raw_df),
             message=f"STAGE:CLEAN|Cleaning and normalizing {len(raw_df)} articles...",
         )
 
         # 2. Clean records
-        _t0 = time.time()
+        if tracer:
+            tracer.start_stage("validation_and_cleaning", message="Deduplicating and composing text recipes")
         df = clean_dataframe(raw_df)
-        _stage_ms["clean_ms"] = round((time.time() - _t0) * 1000, 1)
         n = len(df)
+        dup_count = max(0, len(raw_df) - n)
         if n == 0:
+            if tracer:
+                tracer.finish_stage("validation_and_cleaning", status="failed", articles_processed=0)
             raise ValueError("CSV contained no usable articles.")
+        if tracer:
+            _stage_ms["clean_ms"] = round(tracer.finish_stage(
+                "validation_and_cleaning", articles_processed=n,
+                extra={"raw_rows": len(raw_df), "duplicates_dropped": dup_count},
+            ), 1)
 
         records = df.to_dict("records")
         ids = [str(r["id"]) for r in records]
 
-        # Check existing state in PostgreSQL for validation and skip-unchanged optimization
         existing_rows = db.query(Article.id, Article.text_embed, Article.embedding).filter(
             Article.id.in_(ids)
         ).all()
@@ -570,17 +603,16 @@ def run_ingestion_pipeline(
         }
         ArticleRepository.invalidate_candidate_pairs(db, list(changed_ids))
 
-        dup_count = len(raw_df) - len(df)
         val_summary = (
             f"{len(raw_df)} parsed -> {len(df)} unique articles "
             f"({dup_count} dupes dropped, {len(new_ids)} new, {len(changed_ids)} modified, "
             f"{len(existing_map) - len(changed_ids)} unchanged)"
         )
-        print(f"[Pipeline] Validation: {val_summary}")
         upd(total_articles=n, message=f"STAGE:STORAGE|Validation: {val_summary}. Saving to DB...")
 
-        # 3. Persist articles with batched INSERT ... ON CONFLICT
-        _t0 = time.time()
+        # 3. Persist articles
+        if tracer:
+            tracer.start_stage("article_storage", message=f"Upserting {n} articles")
         ArticleRepository.bulk_upsert_articles_fast(db, [{
             "id": str(r["id"]),
             "title": str(r["title"]),
@@ -604,18 +636,23 @@ def run_ingestion_pipeline(
             "is_truncated": bool(r.get("is_truncated", False)),
             "recipe_version": str(r.get("recipe_version", config.TEXT_RECIPE_VERSION)),
         } for r in records])
-        _stage_ms["storage_ms"] = round((time.time() - _t0) * 1000, 1)
+        if tracer:
+            _stage_ms["storage_ms"] = round(tracer.finish_stage(
+                "article_storage", articles_processed=n, batch_count=max(1, (n + 499) // 500),
+                extra={"new_articles": len(new_ids), "updated_articles": len(changed_ids)},
+            ), 1)
 
-        # 4. Build and persist embeddings (only for new, modified, or missing-vector articles)
-        _t0 = time.time()
+        # 4. Build and persist embeddings
         if needs_emb_ids:
+            if tracer:
+                tracer.start_stage("embedding_generation", message=f"Encoding {len(needs_emb_ids)} articles")
             upd(message=f"STAGE:EMBEDDING|Embedding {len(needs_emb_ids)} articles (skipping {len(ids) - len(needs_emb_ids)} unchanged)...")
             embedder = get_embedder()
             emb_records = [r for r in records if r["id"] in needs_emb_ids]
             emb_ids = [r["id"] for r in emb_records]
             emb_texts = [r["text_embed"] for r in emb_records]
 
-            chunks, chunk_size, t0 = [], 128, time.time()
+            chunks, chunk_size, t0_emb, emb_batches = [], 128, time.perf_counter(), 0
             for i in range(0, len(emb_texts), chunk_size):
                 if data_connection is not None:
                     job_cancel.check(control, job_id)
@@ -625,64 +662,82 @@ def run_ingestion_pipeline(
                     normalize_embeddings=True,
                     show_progress_bar=False,
                 ))
+                emb_batches += 1
                 done_emb = min(i + chunk_size, len(emb_texts))
-                eta = (time.time() - t0) / done_emb * (len(emb_texts) - done_emb)
+                eta = (time.perf_counter() - t0_emb) / done_emb * (len(emb_texts) - done_emb)
                 upd(
                     processed_articles=int(0.40 * done_emb),
                     message=f"STAGE:EMBEDDING|Embedded {done_emb}/{len(emb_texts)} articles (ETA {_fmt_eta(eta)})...",
                 )
+                if tracer:
+                    tracer.maybe_record_resource_sample(take_snapshot().to_dict())
             emb = np.vstack(chunks).astype(np.float32)
             ArticleRepository.bulk_set_embeddings(db, emb_ids, emb)
+            emb_count = len(emb_ids)
+            if tracer:
+                _stage_ms["embedding_ms"] = round(tracer.finish_stage(
+                    "embedding_generation", articles_processed=emb_count, batch_count=emb_batches,
+                    extra={"skipped_unchanged": len(ids) - emb_count, "batch_size": 32},
+                ), 1)
         else:
-            print(f"[Pipeline] All {len(ids)} articles have up-to-date embeddings. Skipping embedding stage.")
             upd(message="STAGE:EMBEDDING|All embeddings up-to-date. Skipped embedding step.")
+            _stage_ms["embedding_ms"] = 0.0
+            if tracer:
+                tracer.skip_stage("embedding_generation", reason="All articles already have current embeddings")
 
-        _stage_ms["embedding_ms"] = round((time.time() - _t0) * 1000, 1)
-        _stage_ms["embedding_articles"] = len(needs_emb_ids)
-        if needs_emb_ids and _stage_ms["embedding_ms"] > 0:
-            _stage_ms["embed_ms_per_article"] = round(
-                _stage_ms["embedding_ms"] / max(len(needs_emb_ids), 1), 2
-            )
+        _stage_ms["embedding_articles"] = emb_count
+        if emb_count and _stage_ms["embedding_ms"] > 0:
+            _stage_ms["embed_ms_per_article"] = round(_stage_ms["embedding_ms"] / emb_count, 2)
 
-        # 5. Build a FULL-corpus index (already-stored articles + the new ones).
+        # 5. Build FULL-corpus BM25 index
         upd(message="STAGE:INDEX|Building full-corpus BM25 index...")
-        _t0 = time.time()
+        if tracer:
+            tracer.start_stage("bm25_index_build", message="Loading corpus and building BM25 index")
         full_records, full_emb, id_to_pos = _load_full_corpus(db)
         n_total = len(full_records)
-        if n_total == 1:
-            print("[Pipeline] Only one article in the corpus; no neighbours to precompute.")
         bm25 = BM25Index(full_records)
-        _stage_ms["index_ms"] = round((time.time() - _t0) * 1000, 1)
+        if tracer:
+            _stage_ms["index_ms"] = round(tracer.finish_stage(
+                "bm25_index_build", articles_processed=n_total, extra={"corpus_size": n_total},
+            ), 1)
         _stage_ms["corpus_size"] = n_total
 
-        # 6. Determine articles needing recommendations
         new_id_set = set(ids)
         if recompute_all_recommendations:
-            target_positions = list(range(n_total))                       # Option A: full rebuild
+            target_positions = list(range(n_total))
         else:
-            # Only articles that are brand new, had text changes, or don't have valid current recommendations
             needs_recs_ids = new_ids | changed_ids | (set(ids) - has_current_recs_set)
             target_positions = [id_to_pos[i] for i in needs_recs_ids if i in id_to_pos]
 
-        # Positions of genuinely new or changed articles that need to reverse-push into older articles
         new_or_changed_positions = [id_to_pos[i] for i in (new_ids | changed_ids) if i in id_to_pos]
 
-        # Early exit if everything is already precomputed (perfectly idempotent re-upload)
         if not target_positions and not new_or_changed_positions:
-            if exec_record_id:
-                _finish_monitoring(control, exec_record_id, resource_monitor, "completed",
-                                   t_job, n, 0, _stage_ms)
+            if tracer:
+                tracer.skip_stage("forward_rerank_and_scoring", reason="Recommendations already current")
+                tracer.skip_stage("reverse_candidate_updates", reason="No new or modified articles")
+                tracer.start_stage("transaction_commit")
             upd(
                 status="completed",
                 processed_articles=n,
                 refreshed_articles=0,
                 message=f"STAGE:COMPLETE|All {n} articles and recommendations already up-to-date ({val_summary}).",
             )
-            print(f"[Pipeline] Idempotent upload: no articles needed embedding or recommendation recalculation.")
+            if tracer:
+                tracer.finish_stage("transaction_commit", articles_processed=n)
+                _stage_ms.update(tracer.stage_timings())
+            if exec_record_id:
+                _finish_monitoring(
+                    control, exec_record_id, resource_monitor, "completed",
+                    t_job, n, 0, _stage_ms,
+                    articles_total=n, duplicates_skipped=dup_count,
+                    embeddings_generated=emb_count, recommendations_saved=0, reverse_updates_committed=0,
+                )
             return job_id
 
-        # 6a. Rerank candidates and save recommendations in batches
-        upd(message="STAGE:RERANK|Loading cross-encoder (first run downloads ~1 GB, can take minutes)...")
+        # 6a. Rerank candidates and save recommendations
+        upd(message="STAGE:RERANK|Loading cross-encoder...")
+        if tracer:
+            tracer.start_stage("forward_rerank_and_scoring", message=f"Scoring {len(target_positions)} target articles")
         reranker = Reranker()
         if data_connection is not None:
             reranker.score_pairs = job_cancel.tracked_scorer(job_id, reranker, control)
@@ -693,13 +748,11 @@ def run_ingestion_pipeline(
         n_cand = min(config.N_CANDIDATES, max(n_total - 1, 0))
 
         candidate_map: Dict[int, List[int]] = {}
-        # Distinct EXISTING articles that any new article is close to. This grows as
-        # the precompute loop runs, which lets us estimate the reverse-update
-        # workload (and therefore an honest, whole-job time-left) BEFORE that pass.
         reverse_seen: set = set()
         track_reverse = (not recompute_all_recommendations) and config.INCREMENTAL_RECOMMENDATIONS
-        failed, t0 = 0, time.time()
+        failed, t0_rerank = 0, time.perf_counter()
         total_targets = max(len(target_positions), 1)
+        pairs_scored_forward = 0
 
         for done, pos in enumerate(target_positions, start=1):
             if data_connection is not None:
@@ -710,21 +763,19 @@ def run_ingestion_pipeline(
                     max_views, max_date, n_retrieve, n_cand,
                     include_candidate_cache=True,
                 )
+                pairs_scored_forward += len(cands)
             except InterruptedError:
                 raise
-            except Exception as art_err:  # one bad article must not terminate the entire job
+            except Exception as art_err:
                 failed += 1
                 recs, cands, cache_rows, reverse_candidates = [], [], [], []
                 print(f"[Pipeline] Skipped article {full_records[pos]['id']}: {art_err}")
 
             if recs:
-                ArticleRepository.save_recommendations(
-                    db, str(full_records[pos]["id"]), recs, commit=False
-                )
+                ArticleRepository.save_recommendations(db, str(full_records[pos]["id"]), recs, commit=False)
+                recs_saved += len(recs)
             if cache_rows:
-                ArticleRepository.replace_candidate_cache(
-                    db, str(full_records[pos]["id"]), cache_rows
-                )
+                ArticleRepository.replace_candidate_cache(db, str(full_records[pos]["id"]), cache_rows)
             candidate_map[pos] = reverse_candidates
             if track_reverse:
                 for cpos in reverse_candidates:
@@ -732,12 +783,8 @@ def run_ingestion_pipeline(
                         reverse_seen.add(cpos)
 
             if done % config.PRECOMPUTE_COMMIT_EVERY == 0 or done == total_targets:
-                per = (time.time() - t0) / done
+                per = (time.perf_counter() - t0_rerank) / done
                 eta = per * (total_targets - done)
-
-                # Estimate the upcoming reverse pass so the displayed ETA covers the
-                # WHOLE job, not just this loop. Extrapolate the distinct old articles
-                # seen so far across the full upload.
                 est_rev = len(reverse_seen)
                 if track_reverse:
                     if done < total_targets:
@@ -746,49 +793,45 @@ def run_ingestion_pipeline(
                 eta_txt = f"ETA {_fmt_eta(eta)}"
                 if track_reverse and est_rev:
                     eta_txt += f" (incl. ~{_fmt_eta(per * est_rev)} reverse)"
-
-                # update_job commits and therefore commits pending recommendation writes too.
-                # Reserve the last 5% of the bar for the reverse-update pass (step 6b).
                 upd(
                     processed_articles=int(0.40 * n + 0.55 * n * done / total_targets),
-                    message=(
-                        f"STAGE:RERANK|Precomputed {done}/{total_targets} "
-                        f"({per:.1f}s/article, {eta_txt})"
-                    ),
+                    message=(f"STAGE:RERANK|Precomputed {done}/{total_targets} ({per:.1f}s/article, {eta_txt})"),
                 )
+                if tracer:
+                    tracer.maybe_record_resource_sample(take_snapshot().to_dict())
         db.commit()
-        _stage_ms["rerank_ms"] = round((time.time() - t0) * 1000, 1)
-        _stage_ms["rerank_articles"] = total_targets
+        if tracer:
+            _stage_ms["rerank_ms"] = round(tracer.finish_stage(
+                "forward_rerank_and_scoring",
+                articles_processed=len(target_positions),
+                batch_count=pairs_scored_forward,
+                extra={
+                    "recommendations_saved": recs_saved,
+                    "failed": failed,
+                    "model_version": config.RERANKER_MODEL,
+                },
+            ), 1)
+        _stage_ms["rerank_articles"] = len(target_positions)
         _stage_ms["rerank_failed"] = failed
-        if total_targets > 0 and _stage_ms["rerank_ms"] > 0:
-            _stage_ms["rerank_ms_per_article"] = round(
-                _stage_ms["rerank_ms"] / max(total_targets, 1), 2
-            )
+        if len(target_positions) > 0 and _stage_ms["rerank_ms"] > 0:
+            _stage_ms["rerank_ms_per_article"] = round(_stage_ms["rerank_ms"] / len(target_positions), 2)
 
-        # 6b. Reverse pass: let the new articles flow into the lists of the EXISTING
-        #     articles they are close to (skipped during a full rebuild).
+        # 6b. Reverse pass
         refreshed_infos: List[Dict[str, Any]] = []
         if track_reverse and new_or_changed_positions:
             rev_total = len(reverse_seen)
-            upd(message=(
-                f"STAGE:REVERSE|Re-scoring {rev_total} existing article(s) "
-                f"affected by this upload..."
-            ))
-
+            upd(message=f"STAGE:REVERSE|Re-scoring {rev_total} existing article(s) affected by this upload...")
+            if tracer:
+                tracer.start_stage("reverse_candidate_updates", message=f"Examining {rev_total} reverse candidates")
             t_rev = time.perf_counter()
 
             def _rev_progress(done_rev, total_rev, title):
                 snippet = (title[:48] + "\u2026") if len(title) > 48 else title
                 per_rev = (time.perf_counter() - t_rev) / max(done_rev, 1)
                 eta_rev = per_rev * (total_rev - done_rev)
-                # Walk the bar through its reserved final 5% (95% -> 100%) and show
-                # a live time-left for this, the last, step of the job.
                 upd(
                     processed_articles=int(0.95 * n + 0.05 * n * done_rev / max(total_rev, 1)),
-                    message=(
-                        f"STAGE:REVERSE|Re-scoring existing articles ({done_rev}/{total_rev}, "
-                        f"ETA {_fmt_eta(eta_rev)}) \u2014 checking \u201c{snippet}\u201d..."
-                    ),
+                    message=f"STAGE:REVERSE|Re-scoring existing articles ({done_rev}/{total_rev}, ETA {_fmt_eta(eta_rev)}) \u2014 checking \u201c{snippet}\u201d...",
                 )
 
             refreshed_infos, reused_pairs, scored_pairs = _reverse_push_cached(
@@ -799,60 +842,89 @@ def run_ingestion_pipeline(
             _stage_ms["reverse_reused_pairs"] = reused_pairs
             _stage_ms["reverse_scored_pairs"] = scored_pairs
             db.commit()
-            _stage_ms["reverse_ms"] = round((time.perf_counter() - t_rev) * 1000, 1)
-            _stage_ms["reverse_articles"] = len(refreshed_infos)
+            rev_count = len(refreshed_infos)
+            if tracer:
+                _stage_ms["reverse_ms"] = round(tracer.finish_stage(
+                    "reverse_candidate_updates",
+                    articles_processed=rev_total,
+                    batch_count=scored_pairs,
+                    extra={
+                        "existing_examined": rev_total,
+                        "recommendation_sets_committed": rev_count,
+                        "reused_pairs": reused_pairs,
+                        "scored_pairs": scored_pairs,
+                    },
+                ), 1)
+            _stage_ms["reverse_articles"] = rev_count
             _stage_ms["reverse_strategy"] = reverse_strategy
-
-            count = len(refreshed_infos)
-            upd(refreshed_articles=count)
+            upd(refreshed_articles=rev_count)
             if refreshed_infos:
-                upd(message=(
-                    f"STAGE:REVERSE|Updated precomputed recommendations for {count} "
-                    f"existing article(s): {_titles_summary(refreshed_infos)}"
-                ))
+                upd(message=f"STAGE:REVERSE|Updated precomputed recommendations for {rev_count} existing article(s): {_titles_summary(refreshed_infos)}")
             else:
                 upd(message="STAGE:REVERSE|No existing articles needed refreshing for this upload.")
-            print(f"[Pipeline] Reverse pass refreshed {count} existing article(s).")
+        else:
+            if tracer:
+                tracer.skip_stage("reverse_candidate_updates", reason="Disabled for full recompute or no changed articles")
 
+        # 7. Atomic transaction commit & job completion
         note = f" ({failed} skipped)" if failed else ""
-        extra_msg = ""
-        if refreshed_infos:
-            extra_msg = (f" Reverse-updated {len(refreshed_infos)} existing article(s): "
-                         f"{_titles_summary(refreshed_infos)}.")
-        if exec_record_id:
-            _finish_monitoring(control, exec_record_id, resource_monitor, "completed",
-                               t_job, n - failed, failed, _stage_ms)
+        extra_msg = f" Reverse-updated {rev_count} existing article(s): {_titles_summary(refreshed_infos)}." if refreshed_infos else ""
+        if tracer:
+            tracer.start_stage("transaction_commit", message="Committing transaction and invalidating caches")
         upd(
             status="completed",
             processed_articles=n,
-            refreshed_articles=len(refreshed_infos),
-            message=(f"STAGE:COMPLETE|Processed {n} articles{note} in {_fmt_eta(time.time() - t_job)} "
+            refreshed_articles=rev_count,
+            message=(f"STAGE:COMPLETE|Processed {n} articles{note} in {_fmt_eta(time.perf_counter() - t_job)} "
                      f"using cached reverse maintenance.{extra_msg}"),
         )
+        if tracer:
+            tracer.finish_stage("transaction_commit", articles_processed=n, extra={"recs_saved": recs_saved, "reverse_committed": rev_count})
+            _stage_ms.update(tracer.stage_timings())
+        if exec_record_id:
+            _finish_monitoring(
+                control, exec_record_id, resource_monitor, "completed",
+                t_job, n - failed, failed, _stage_ms,
+                articles_total=n,
+                duplicates_skipped=dup_count,
+                embeddings_generated=emb_count,
+                recommendations_saved=recs_saved,
+                reverse_updates_committed=rev_count,
+            )
 
     except Exception as exc:
         if not isinstance(exc, InterruptedError):
             print(f"[Pipeline Error] {traceback.format_exc()}")
+        final_status = "cancelled" if isinstance(exc, InterruptedError) else "failed"
+        safe_err = sanitize_log_message(str(exc), 1500)
         try:
             if data_connection is not None:
                 data_connection.rollback()
-            control.rollback()  # ensure the failure status can be written after a DB error
+            control.rollback()
+            if tracer:
+                tracer.abort_running_stages(status=final_status)
             ArticleRepository.update_job(
                 control,
                 job_id,
-                status="cancelled" if isinstance(exc, InterruptedError) else "failed",
+                status=final_status,
                 message="Upload cancelled and rolled back." if isinstance(exc, InterruptedError) else "Processing encountered an error",
-                error=str(exc)[:2000],
+                error=safe_err,
             )
         except Exception as inner:
             print(f"[Pipeline] Could not record failure: {inner}")
-        # ── Close monitoring record (failure) ─────────────────────────────────
         if exec_record_id:
             try:
-                _finish_monitoring(control, exec_record_id, resource_monitor,
-                                   "cancelled" if isinstance(exc, InterruptedError) else "failed",
-                                   t_job, max(n - failed, 0), failed, _stage_ms,
-                                   error_message=str(exc)[:2000])
+                _finish_monitoring(
+                    control, exec_record_id, resource_monitor,
+                    final_status,
+                    t_job, max(n - failed, 0), failed, _stage_ms,
+                    error_message=safe_err,
+                    articles_total=n,
+                    duplicates_skipped=dup_count,
+                    embeddings_generated=emb_count,
+                    recommendations_saved=recs_saved,
+                    reverse_updates_committed=rev_count,
+                )
             except Exception:
                 pass
     finally:
@@ -861,3 +933,10 @@ def run_ingestion_pipeline(
             data_connection.close()
             control.close()
         reset_search_path()
+        try:
+            if isinstance(csv_source, (str, Path)):
+                p = Path(csv_source)
+                if "uploads" in p.parts and p.exists():
+                    p.unlink(missing_ok=True)
+        except Exception:
+            pass
