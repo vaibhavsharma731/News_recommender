@@ -877,6 +877,14 @@ const Tabs = (() => {
       document.getElementById('search-empty')?.classList.add('hidden');
       window.syncNewsroomHeader?.();
     });
+    const searchMethodSel = document.getElementById('search-method-select');
+    if (searchMethodSel) {
+      searchMethodSel.addEventListener('change', () => {
+        searchMethodSel.dataset.userSet = '1';
+        const q = document.getElementById('search-query-input')?.value?.trim();
+        if (q && State.get().activeTab === 'search') performSearch(q);
+      });
+    }
   }
 
   function init() {

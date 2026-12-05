@@ -998,18 +998,31 @@ class ArticleRepository:
     ) -> List[Dict[str, Any]]:
         """
         Bounded candidate retrieval directly in PostgreSQL.
-        Uses HNSW index on 384-D embeddings + GIN full-text index on text expressions.
-        Filtered vector retrieval is adaptive: exact cosine KNN for pools proven
-        to contain at most LIVE_EXACT_KNN_MAX_ROWS rows, otherwise bounded HNSW.
+        Uses HNSW index on 384-D embeddings + GIN full-text index on weighted
+        headline/description expressions + story-term quorum fallback when strict
+        matching is sparse. Returns embeddings & story signals on the bounded shortlist
+        to avoid follow-up N+1 hydration queries.
         """
+        from itertools import combinations
+        from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
+
         vec_str = None
+        query_vec = None
         if embedding is not None:
             if isinstance(embedding, str):
                 vec_str = embedding
+                try:
+                    query_vec = np.fromstring(embedding.strip("[]"), sep=",", dtype=np.float32)
+                except Exception:
+                    query_vec = None
             elif hasattr(embedding, "tolist"):
-                vec_str = "[" + ",".join(str(float(x)) for x in embedding.tolist()) + "]"
+                raw_list = [float(x) for x in embedding.tolist()]
+                vec_str = "[" + ",".join(str(x) for x in raw_list) + "]"
+                query_vec = np.asarray(raw_list, dtype=np.float32)
             elif isinstance(embedding, (list, tuple)):
-                vec_str = "[" + ",".join(str(float(x)) for x in embedding) + "]"
+                raw_list = [float(x) for x in embedding]
+                vec_str = "[" + ",".join(str(x) for x in raw_list) + "]"
+                query_vec = np.asarray(raw_list, dtype=np.float32)
 
         q_clean = (query_text or "").strip()
         if not vec_str and not q_clean:
@@ -1037,10 +1050,6 @@ class ArticleRepository:
         exact_threshold = int(config.LIVE_EXACT_KNN_MAX_ROWS)
         vector_pool_probe = None
         use_exact_vector = False
-        # Count only up to threshold + 1 and do not touch the large embedding
-        # values.  Inflating the count with a rare NULL embedding is safe: it
-        # merely chooses HNSW.  Subsection-only queries lack a leading B-tree
-        # key, so they skip this probe rather than risk a metadata table scan.
         if vec_str and has_vector_filter and not (subsection and not section):
             probe_sql = f"""
                 SELECT COUNT(*) FROM (
@@ -1055,13 +1064,9 @@ class ArticleRepository:
             use_exact_vector = vector_pool_probe <= exact_threshold
 
         if vec_str:
-            # ef=200 measured materially better recall than pgvector's default
-            # 40 on this corpus while remaining single-digit milliseconds warm.
             ef_search = max(int(config.LIVE_HNSW_EF_SEARCH), n_retrieve * 4)
             db.execute(text(f"SET LOCAL hnsw.ef_search = {max(40, min(400, ef_search))}"))
             if has_vector_filter and not use_exact_vector:
-                # Relaxed scans avoid strict-order cold-cache tail latency.  The
-                # materialized scan below is sorted exactly before ranks are used.
                 db.execute(text("SET LOCAL hnsw.iterative_scan = 'relaxed_order'"))
                 db.execute(text(
                     f"SET LOCAL hnsw.max_scan_tuples = "
@@ -1071,7 +1076,6 @@ class ArticleRepository:
                 db.execute(text("SET LOCAL hnsw.iterative_scan = 'off'"))
 
         def dense_ctes(limit_parameter: str) -> str:
-            """SQL CTEs for the selected bounded exact/HNSW strategy."""
             if use_exact_vector:
                 return f"""
                 exact_pool AS MATERIALIZED (
@@ -1105,7 +1109,14 @@ class ArticleRepository:
                 )
             """
 
-        # If only vector is present
+        doc_expr = "to_tsvector('english', coalesce(a.title, '') || ' ' || coalesce(a.description, ''))"
+        weighted_expr = (
+            "setweight(to_tsvector('english', coalesce(a.title, '')), 'A') || "
+            "setweight(to_tsvector('english', coalesce(a.description, '')), 'B')"
+        )
+        tsq_expr = "websearch_to_tsquery('english', :q)"
+        phrase_expr = "phraseto_tsquery('english', :q)"
+
         if vec_str and not q_clean:
             sql = f"""
                 WITH {dense_ctes('limit')}
@@ -1114,46 +1125,81 @@ class ArticleRepository:
                        d.dense_score,
                        0.0 AS bm25_score,
                        (1.0 / (60.0 + d.dense_rank)) AS rrf_score,
-                       d.vector_strategy
+                       d.vector_strategy,
+                       vector_send(a.embedding) AS embedding_bin,
+                       a.story_identifiers, a.story_terms, a.story_election_years
                 FROM dense_matches d
                 JOIN articles a ON a.id = d.id
                 ORDER BY d.dense_rank
                 LIMIT :limit;
             """
             rows = db.execute(text(sql), {**params, "v": vec_str}).fetchall()
-        # If only text query is present
         elif q_clean and not vec_str:
             sql = f"""
-                SELECT a.id, a.title, a.description, a.section, a.subsection, a.date, a.url, a.image,
-                       a.page_views, a.unique_users, a.text_rerank, a.linked_ids,
-                       0.0 AS dense_score,
-                       ts_rank_cd(to_tsvector('english', coalesce(a.title, '') || ' ' || coalesce(a.description, '')), plainto_tsquery('english', :q)) AS bm25_score,
-                       (1.0 / (60.0 + ROW_NUMBER() OVER (ORDER BY ts_rank_cd(to_tsvector('english', coalesce(a.title, '') || ' ' || coalesce(a.description, '')), plainto_tsquery('english', :q)) DESC))) AS rrf_score,
-                       'none'::text AS vector_strategy
-                FROM articles a
-                WHERE to_tsvector('english', coalesce(a.title, '') || ' ' || coalesce(a.description, '')) @@ plainto_tsquery('english', :q)
-                  {filters}
-                ORDER BY bm25_score DESC
+                WITH tsq AS (
+                    SELECT {tsq_expr} AS wq, {phrase_expr} AS pq
+                ),
+                lex_raw AS MATERIALIZED (
+                    SELECT a.id,
+                           ts_rank_cd({doc_expr}, tsq.wq) AS raw_bm25,
+                           a.date
+                    FROM articles a, tsq
+                    WHERE {doc_expr} @@ tsq.wq
+                      {filters}
+                    ORDER BY raw_bm25 DESC, a.date DESC NULLS LAST
+                    LIMIT :limit
+                ),
+                lex_scored AS (
+                    SELECT a.id, a.title, a.description, a.section, a.subsection, a.date, a.url, a.image,
+                           a.page_views, a.unique_users, a.text_rerank, a.linked_ids,
+                           0.0 AS dense_score,
+                           (
+                             GREATEST(l.raw_bm25, ts_rank_cd({weighted_expr}, tsq.wq))
+                             + CASE WHEN to_tsvector('english', coalesce(a.title, '')) @@ tsq.pq THEN 0.35 ELSE 0.0 END
+                           ) AS bm25_score,
+                           'none'::text AS vector_strategy,
+                           vector_send(a.embedding) AS embedding_bin,
+                           a.story_identifiers, a.story_terms, a.story_election_years
+                    FROM lex_raw l
+                    JOIN articles a ON a.id = l.id
+                    CROSS JOIN tsq
+                )
+                SELECT id, title, description, section, subsection, date, url, image,
+                       page_views, unique_users, text_rerank, linked_ids,
+                       dense_score, bm25_score,
+                       (1.0 / (60.0 + ROW_NUMBER() OVER (ORDER BY bm25_score DESC, date DESC NULLS LAST))) AS rrf_score,
+                       vector_strategy, embedding_bin,
+                       story_identifiers, story_terms, story_election_years
+                FROM lex_scored
+                ORDER BY bm25_score DESC, date DESC NULLS LAST
                 LIMIT :limit;
             """
             rows = db.execute(text(sql), {**params, "q": q_clean}).fetchall()
-        # Both vector + text are present (Full Hybrid Reciprocal Rank Fusion)
         else:
             sql = f"""
-            WITH {dense_ctes('n_retrieve')},
-            lexical_matches AS (
-                SELECT id,
-                       ts_rank_cd(to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '')), plainto_tsquery('english', :q)) AS bm25_score,
-                       ROW_NUMBER() OVER (ORDER BY ts_rank_cd(to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '')), plainto_tsquery('english', :q)) DESC) AS bm25_rank
-                FROM articles a
-                WHERE to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '')) @@ plainto_tsquery('english', :q)
+            WITH tsq AS (
+                SELECT {tsq_expr} AS wq, {phrase_expr} AS pq
+            ),
+            {dense_ctes('n_retrieve')},
+            lex_raw AS MATERIALIZED (
+                SELECT a.id,
+                       ts_rank_cd({doc_expr}, tsq.wq) AS raw_bm25,
+                       a.date
+                FROM articles a, tsq
+                WHERE {doc_expr} @@ tsq.wq
                   {filters}
+                ORDER BY raw_bm25 DESC, a.date DESC NULLS LAST
                 LIMIT :n_retrieve
+            ),
+            lexical_matches AS (
+                SELECT id, raw_bm25,
+                       ROW_NUMBER() OVER (ORDER BY raw_bm25 DESC, date DESC NULLS LAST) AS bm25_rank
+                FROM lex_raw
             ),
             combined AS (
                 SELECT COALESCE(d.id, l.id) AS id,
                        COALESCE(d.dense_score, 0.0) AS dense_score,
-                       COALESCE(l.bm25_score, 0.0) AS bm25_score,
+                       COALESCE(l.raw_bm25, 0.0) AS raw_bm25,
                        (COALESCE(1.0 / (60.0 + d.dense_rank), 0.0) + COALESCE(1.0 / (60.0 + l.bm25_rank), 0.0)) AS rrf_score,
                        COALESCE(d.vector_strategy, 'none') AS vector_strategy
                 FROM dense_matches d
@@ -1161,16 +1207,95 @@ class ArticleRepository:
             )
             SELECT a.id, a.title, a.description, a.section, a.subsection, a.date, a.url, a.image,
                    a.page_views, a.unique_users, a.text_rerank, a.linked_ids,
-                   c.dense_score, c.bm25_score, c.rrf_score, c.vector_strategy
+                   c.dense_score,
+                   (
+                     CASE
+                       WHEN {doc_expr} @@ tsq.wq THEN
+                         GREATEST(c.raw_bm25, ts_rank_cd({weighted_expr}, tsq.wq))
+                         + CASE WHEN to_tsvector('english', coalesce(a.title, '')) @@ tsq.pq THEN 0.35 ELSE 0.0 END
+                       ELSE 0.0
+                     END
+                   ) AS bm25_score,
+                   c.rrf_score,
+                   c.vector_strategy,
+                   vector_send(a.embedding) AS embedding_bin,
+                   a.story_identifiers, a.story_terms, a.story_election_years
             FROM combined c
             JOIN articles a ON a.id = c.id
+            CROSS JOIN tsq
             ORDER BY c.rrf_score DESC
             LIMIT :limit;
             """
             rows = db.execute(text(sql), {**params, "v": vec_str, "q": q_clean}).fetchall()
 
+        # Tier-2 quorum fallback when strict websearch matching yields fewer than limit rows
+        lexical_hit_count = sum(1 for r in rows if float(r[13] or 0.0) > 0.0)
+        if q_clean and lexical_hit_count < limit:
+            q_tokens = [
+                t for t in dict.fromkeys(re.findall(r"[a-z0-9]+", q_clean.lower()))
+                if len(t) >= 3 and t not in ENGLISH_STOP_WORDS
+            ][:6]
+            if len(q_tokens) >= 2:
+                has_story_search = bool(db.execute(text(
+                    "SELECT to_regclass(format('%I.article_story_search', current_schema())) IS NOT NULL"
+                )).scalar())
+                if has_story_search:
+                    pairs = [f"({a} & {b})" for a, b in list(combinations(q_tokens, 2))[:15]]
+                    quorum_q = " | ".join(pairs)
+                    existing_ids = [str(r[0]) for r in rows]
+                    need = max(1, limit - lexical_hit_count)
+                    quorum_sql = f"""
+                        WITH q_hits AS MATERIALIZED (
+                            SELECT s.id,
+                                   ts_rank_cd(s.document, to_tsquery('simple', :quorum_q)) * 0.45 AS q_score
+                            FROM article_story_search s
+                            WHERE s.document @@ to_tsquery('simple', :quorum_q)
+                              AND NOT (s.id = ANY(:seen_ids))
+                              AND (:exclude_id IS NULL OR s.id != :exclude_id)
+                              AND (:section IS NULL OR s.section = :section)
+                              AND (:date_from IS NULL OR s.date >= :date_from)
+                              AND (:date_to IS NULL OR s.date < :date_to)
+                            ORDER BY q_score DESC, s.date DESC NULLS LAST
+                            LIMIT :need_scan
+                        )
+                        SELECT a.id, a.title, a.description, a.section, a.subsection, a.date, a.url, a.image,
+                               a.page_views, a.unique_users, a.text_rerank, a.linked_ids,
+                               0.0 AS dense_score,
+                               qh.q_score AS bm25_score,
+                               (1.0 / (80.0 + ROW_NUMBER() OVER (ORDER BY qh.q_score DESC))) AS rrf_score,
+                               'none'::text AS vector_strategy,
+                               vector_send(a.embedding) AS embedding_bin,
+                               a.story_identifiers, a.story_terms, a.story_election_years
+                        FROM q_hits qh
+                        JOIN articles a ON a.id = qh.id
+                        WHERE (:subsection IS NULL OR a.subsection = :subsection)
+                        ORDER BY qh.q_score DESC, a.date DESC NULLS LAST
+                        LIMIT :need;
+                    """
+                    extra_rows = db.execute(text(quorum_sql), {
+                        **params,
+                        "quorum_q": quorum_q,
+                        "seen_ids": existing_ids,
+                        "need_scan": need * 2 if subsection else need,
+                        "need": need,
+                    }).fetchall()
+                    if extra_rows:
+                        rows = list(rows) + list(extra_rows)
+
+        q_norm = float(np.linalg.norm(query_vec)) if query_vec is not None else 0.0
         results = []
-        for r in rows:
+        for r in rows[:limit]:
+            emb_bin = r[16]
+            cand_vec = (
+                np.frombuffer(emb_bin, dtype=">f4", offset=4).astype(np.float32)
+                if emb_bin is not None else None
+            )
+            dense_score = float(r[12] or 0.0)
+            if query_vec is not None and cand_vec is not None and q_norm > 0.0 and query_vec.shape == cand_vec.shape:
+                denom = float(q_norm * np.linalg.norm(cand_vec))
+                if denom > 0.0:
+                    dense_score = float(np.clip(np.dot(query_vec, cand_vec) / denom, -1.0, 1.0))
+
             results.append({
                 "id": str(r[0]),
                 "title": str(r[1] or ""),
@@ -1184,10 +1309,14 @@ class ArticleRepository:
                 "unique_users": int(r[9] or 0),
                 "text_rerank": str(r[10] or r[1] or ""),
                 "linked_ids": r[11],
-                "dense_score": float(r[12] or 0.0),
+                "dense_score": dense_score,
                 "bm25_score": float(r[13] or 0.0),
                 "rrf_score": float(r[14] or 0.0),
                 "vector_strategy": str(r[15] or "none"),
+                "embedding": cand_vec,
+                "story_identifiers": r[17] or [],
+                "story_terms_list": r[18] or [],
+                "story_election_years": r[19] or [],
                 "vector_pool_probe": vector_pool_probe,
                 "vector_pool_probe_capped": vector_pool_probe == exact_threshold + 1,
             })

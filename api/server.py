@@ -168,6 +168,19 @@ rec: Optional[Recommender] = None
 articles: pd.DataFrame = pd.DataFrame()
 _recommenders: Dict[str, Recommender] = {}
 _dataset_identities: Dict[str, dict] = {}
+_schema_bounds_cache: Dict[str, tuple[float, int, Any]] = {}
+
+
+def _get_schema_bounds(db, schema: str) -> tuple[int, Any]:
+    """Cached per-schema (max_views, max_date) to eliminate 2 aggregate scans per search."""
+    now = time.monotonic()
+    cached = _schema_bounds_cache.get(schema)
+    if cached and now < cached[0]:
+        return cached[1], cached[2]
+    max_views = int(db.query(func.max(Article.page_views)).scalar() or 1)
+    max_date = db.query(func.max(Article.date)).scalar()
+    _schema_bounds_cache[schema] = (now + 120.0, max_views, max_date)
+    return max_views, max_date
 
 
 def _get_dataset_identity(dataset_id: str) -> Optional[dict]:
@@ -191,6 +204,7 @@ def invalidate_dataset_runtime(dataset_id: str = "default") -> None:
     _rec_cache.clear()
     with _reload_lock:
         _dataset_identities.clear()
+        _schema_bounds_cache.clear()
         _recommenders.pop(ds_key, None)
         if ds_key in ("default", "public"):
             rec, articles = None, pd.DataFrame()
@@ -876,6 +890,8 @@ def _compute_db_backed_recommendations(body: RecommendRequest) -> dict:
         embedding = None
         query_text = body.query
         retrieval_query_text = query_text
+        raw_method = (body.method or "hybrid+rerank").lower().strip()
+        effective_method = {"tfidf": "bm25", "dense": "semantic"}.get(raw_method, raw_method)
 
         if body.article_id:
             source_art = ArticleRepository.get_article(db, str(body.article_id))
@@ -883,7 +899,7 @@ def _compute_db_backed_recommendations(body: RecommendRequest) -> dict:
                 return _compute_live_article_recommendations(db, body, source_art, t_start)
             raise HTTPException(status_code=404, detail="Article not found in the selected live dataset.")
         elif body.query:
-            if body.method != "bm25":
+            if effective_method != "bm25":
                 require_models()
                 try:
                     from src.model_registry import get_embedder
@@ -892,18 +908,20 @@ def _compute_db_backed_recommendations(body: RecommendRequest) -> dict:
                 except Exception as e:
                     print(f"[IndustrialLive] Embedding query fallback: {e}")
                     embedding = None
-            if body.method == "semantic":
+            if effective_method == "semantic":
                 retrieval_query_text = None
 
         if not source_dict and not query_text:
             raise HTTPException(status_code=400, detail="Invalid request parameters.")
 
         t_retrieval_start = time.perf_counter()
+        search_limit = min(max(body.top_k * 3, 20), config.N_CANDIDATES)
         candidates = ArticleRepository.retrieve_hybrid_candidates(
             db,
             embedding=embedding,
             query_text=retrieval_query_text,
-            limit=min(body.top_k * 3, config.N_CANDIDATES),
+            limit=search_limit,
+            n_retrieve=max(search_limit, 50),
             section=body.section,
             subsection=body.subsection,
             date_from=range_start,
@@ -939,10 +957,14 @@ def _compute_db_backed_recommendations(body: RecommendRequest) -> dict:
             }
             return _sort_search_payload(empty_payload, body.result_sort) if body.query else empty_payload
 
+        if effective_method == "hybrid+rerank" and body.query:
+            ce_cap = min(max(body.top_k + 6, 12), 18)
+            candidates = candidates[:ce_cap]
+
         t_rerank_ms = 0.0
         rerank_scores = []
         is_gpu = False
-        if body.method == "hybrid+rerank":
+        if effective_method == "hybrid+rerank":
             t_rerank_start = time.perf_counter()
             try:
                 from src.reranker import Reranker
@@ -956,18 +978,29 @@ def _compute_db_backed_recommendations(body: RecommendRequest) -> dict:
                 rerank_scores = []
             t_rerank_ms = (time.perf_counter() - t_rerank_start) * 1000
 
-        # Hydrate only the bounded candidate pool for canonical boosts, MMR and evidence.
-        cand_ids = [c["id"] for c in candidates]
-        cand_rows = db.query(Article).filter(Article.id.in_(cand_ids)).all()
-        row_by_id = {str(a.id): a for a in cand_rows}
-        max_views = int(db.query(func.max(Article.page_views)).scalar() or 1)
-        max_date = db.query(func.max(Article.date)).scalar()
-        source_row = source_art.to_dict() if source_art else {
-            "title": query_text or "", "description": "", "body": ""
-        }
+        # Reuse vectors & metadata projected during retrieval; fall back to ORM only if absent.
+        need_hydrate = any("embedding" not in c for c in candidates)
+        row_by_id = {}
+        if need_hydrate:
+            cand_ids = [c["id"] for c in candidates]
+            cand_rows = db.query(Article).filter(Article.id.in_(cand_ids)).all()
+            row_by_id = {str(a.id): a for a in cand_rows}
+        max_views, max_date = _get_schema_bounds(db, schema)
         if source_art:
+            source_row = source_art.to_dict()
             # ORM serializer formats dates for the API; scoring requires datetime arithmetic.
             source_row["date"] = source_art.date
+        else:
+            from src.story_signals import extract_story_signals
+            q_sig = extract_story_signals(query_text or "", "", "")
+            source_row = {
+                "title": query_text or "",
+                "description": "",
+                "body": "",
+                "story_terms_list": q_sig["terms"],
+                "story_identifiers": q_sig["identifiers"],
+                "story_election_years": q_sig["election_years"],
+            }
         dense_vals = np.asarray([float(c.get("dense_score", 0.0)) for c in candidates])
         bm25_vals = np.asarray([float(c.get("bm25_score", 0.0)) for c in candidates])
         dense_order = list(np.argsort(-dense_vals))
@@ -976,7 +1009,7 @@ def _compute_db_backed_recommendations(body: RecommendRequest) -> dict:
         bm25_rank = {i: r + 1 for r, i in enumerate(bm25_order)}
         dense_norm = rank_adjusted_dense_norm(dense_vals, [dense_rank[i] for i in range(len(candidates))])
         bm25_norm = self_normalized_bm25(bm25_vals)
-        has_ce = body.method == "hybrid+rerank" and len(rerank_scores) == len(candidates)
+        has_ce = effective_method == "hybrid+rerank" and len(rerank_scores) == len(candidates)
         if has_ce:
             rerank_arr = np.asarray(rerank_scores, dtype=float)
             relevance = (config.WEIGHT_RERANK * rerank_arr + config.WEIGHT_BM25 * bm25_norm
@@ -984,9 +1017,9 @@ def _compute_db_backed_recommendations(body: RecommendRequest) -> dict:
             ce_rank = {int(i): r + 1 for r, i in enumerate(np.argsort(-rerank_arr))}
         else:
             rerank_arr = None
-            if body.method == "bm25":
+            if effective_method == "bm25":
                 relevance = bm25_norm
-            elif body.method == "semantic":
+            elif effective_method == "semantic":
                 relevance = dense_norm
             else:
                 relevance = config.LIVE_WEIGHT_DENSE * dense_norm + config.LIVE_WEIGHT_BM25 * bm25_norm
@@ -1001,8 +1034,11 @@ def _compute_db_backed_recommendations(body: RecommendRequest) -> dict:
         raw_order = list(np.argsort(-final_scores))
         raw_rank = {int(i): r + 1 for r, i in enumerate(raw_order)}
         vectors = np.asarray([
-            row_by_id[c["id"]].embedding if row_by_id.get(c["id"]) and row_by_id[c["id"]].embedding is not None
-            else [0.0] * config.EMBEDDING_DIM for c in candidates
+            c["embedding"] if c.get("embedding") is not None else (
+                row_by_id[c["id"]].embedding if row_by_id.get(c["id"]) and row_by_id[c["id"]].embedding is not None
+                else [0.0] * config.EMBEDDING_DIM
+            )
+            for c in candidates
         ], dtype=np.float32)
         order = (mmr(final_scores, vectors @ vectors.T, body.top_k,
                      config.MMR_LAMBDA_SEARCH if body.query else config.MMR_LAMBDA,
@@ -1012,6 +1048,10 @@ def _compute_db_backed_recommendations(body: RecommendRequest) -> dict:
         for out_rank, i in enumerate(order, start=1):
             i = int(i)
             c, art = candidates[i], row_by_id.get(candidates[i]["id"])
+            article_payload = {
+                k: v for k, v in c.items()
+                if k not in ("embedding", "story_identifiers", "story_terms_list", "story_election_years")
+            }
             cand_row = art.to_dict() if art else c
             raw_ce = float(rerank_arr[i]) if has_ce else None
             agree, _ = evaluate_signal_agreement(bm25_rank.get(i), dense_rank.get(i), raw_ce, ce_rank.get(i))
@@ -1025,7 +1065,7 @@ def _compute_db_backed_recommendations(body: RecommendRequest) -> dict:
                         "boosted_raw": float(final_scores[i]), "platt_calibrated": conf["calibrated_prob"]},
                 rank_raw=raw_rank[i], final_rank=out_rank, bm25_query=query_text,
                 cosine=float(dense_vals[i]), rerank_rank=ce_rank.get(i))
-            recs.append({"article": c, "score": conf["calibrated_prob"],
+            recs.append({"article": article_payload, "score": conf["calibrated_prob"],
                          "boosted_score": round(float(final_scores[i]), 4),
                          "rerank_score": round(raw_ce, 4) if raw_ce is not None else 0.0,
                          "rank": out_rank, "rank_raw": raw_rank[i],

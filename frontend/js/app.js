@@ -37,6 +37,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     const ovWorker = document.getElementById('ov-status-worker');
     if (ovModel) ovModel.textContent = `Model: ${label}`;
     if (ovWorker) ovWorker.textContent = state === 'ready' ? provider : label;
+    const searchMethodSel = document.getElementById('search-method-select');
+    if (searchMethodSel && !searchMethodSel.dataset.userSet) {
+      searchMethodSel.value = state === 'ready' ? 'hybrid+rerank' : 'tfidf';
+    }
     updateRankingControls();
   }
 

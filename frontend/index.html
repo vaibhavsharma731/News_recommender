@@ -519,9 +519,9 @@
               <label>
                 <span>Retrieval method</span>
                 <select id="search-method-select" class="select-input">
-                  <option value="hybrid+rerank">Hybrid + Rerank (Recommended)</option>
-                  <option value="hybrid">Hybrid (BM25 + Vector)</option>
-                  <option value="tfidf">Lexical (BM25 / TF-IDF)</option>
+                  <option value="hybrid+rerank">Hybrid + Rerank (Cross-Encoder)</option>
+                  <option value="hybrid">Hybrid Fast (Vector + Lexical)</option>
+                  <option value="tfidf">Lexical Smart (PostgreSQL, Zero-Model)</option>
                   <option value="dense">Dense Vector Only</option>
                 </select>
               </label>
@@ -1668,114 +1668,116 @@
             <p id="admin-auth-error" class="admin-error" role="alert"></p>
           </div>
 
-          <div id="admin-dashboard">
-            <div class="admin-status-strip">
-              <div>
-                <span>Active database</span>
-                <strong id="admin-active-connection">—</strong>
+          <div id="admin-dashboard" class="hidden">
+            <div id="admin-dashboard">
+              <div class="admin-status-strip">
+                <div>
+                  <span>Active database</span>
+                  <strong id="admin-active-connection">—</strong>
+                </div>
+                <div>
+                  <span>Backend target</span>
+                  <strong id="admin-backend-state">—</strong>
+                </div>
+                <div>
+                  <span>AWS RDS instance</span>
+                  <strong id="admin-rds-state">—</strong>
+                </div>
+                <div>
+                  <span>Neural worker</span>
+                  <strong id="admin-worker-state">—</strong>
+                </div>
               </div>
-              <div>
-                <span>Backend target</span>
-                <strong id="admin-backend-state">—</strong>
+
+              <div class="admin-control-grid">
+                <!-- Database Connection -->
+                <section class="admin-panel">
+                  <div class="admin-panel-title">
+                    <div>
+                      <h2>Database connection</h2>
+                      <p>Switch active API backend between AWS RDS and local PostgreSQL.</p>
+                    </div>
+                  </div>
+                  <p id="admin-rds-detail" class="admin-note" style="margin-top:0;">—</p>
+                  <div class="admin-actions">
+                    <button id="admin-change-connection" class="btn btn-sm" type="button">Change connection…</button>
+                  </div>
+                </section>
+
+                <!-- AWS Infrastructure -->
+                <section class="admin-panel">
+                  <div class="admin-panel-title">
+                    <div>
+                      <h2>AWS infrastructure</h2>
+                      <p>Monitor RDS instance power state and billing credits.</p>
+                    </div>
+                  </div>
+                  <dl class="admin-metrics">
+                    <div>
+                      <dt>Monthly RDS estimate</dt>
+                      <dd id="admin-rds-cost">—</dd>
+                    </div>
+                    <div>
+                      <dt>Credit status</dt>
+                      <dd id="admin-credit-state">—</dd>
+                    </div>
+                    <div>
+                      <dt>Remaining credits</dt>
+                      <dd id="admin-credit-remaining">—</dd>
+                    </div>
+                    <div>
+                      <dt>Expiration</dt>
+                      <dd id="admin-credit-expiry">—</dd>
+                    </div>
+                  </dl>
+                  <div class="admin-actions">
+                    <button id="admin-rds-start" class="btn btn-primary btn-sm" type="button">Start AWS RDS</button>
+                    <button id="admin-rds-stop" class="btn btn-sm admin-danger" type="button">Stop AWS RDS</button>
+                  </div>
+                  <p id="admin-rds-restart-note" class="admin-note"></p>
+                  <p id="admin-billing-freshness" class="admin-note"></p>
+                  <p id="admin-billing-error" class="admin-error"></p>
+                </section>
+
+                <!-- Remote Model Worker -->
+                <section class="admin-panel">
+                  <div class="admin-panel-title">
+                    <div>
+                      <h2>Remote model worker</h2>
+                      <p>Pair a GPU Colab or local tunnel for cross-encoder reranking and query embeddings.</p>
+                    </div>
+                  </div>
+                  <p id="admin-worker-detail" class="admin-note" style="margin-top:0;">—</p>
+                  <label class="admin-label" for="admin-worker-url">Worker base URL</label>
+                  <div class="admin-inline">
+                    <input id="admin-worker-url" type="url" placeholder="https://your-worker.trycloudflare.com" />
+                    <button id="admin-worker-connect" class="btn btn-primary btn-sm" type="button">Connect</button>
+                  </div>
+                </section>
+
+                <!-- Maintenance -->
+                <section class="admin-panel">
+                  <div class="admin-panel-title">
+                    <div>
+                      <h2>Maintenance</h2>
+                      <p>Verify database schema readiness or reset the currently selected dataset.</p>
+                    </div>
+                  </div>
+                  <div class="admin-actions">
+                    <button id="init-db-btn" class="btn btn-sm" type="button">Verify PostgreSQL Schema</button>
+                    <button id="clear-db-btn" class="btn btn-sm admin-danger" type="button">Clear Active
+                      Dataset</button>
+                  </div>
+                  <div class="admin-warning">
+                    Clearing the active dataset permanently deletes stored articles and recommendations for the selected
+                    schema.
+                  </div>
+                </section>
               </div>
-              <div>
-                <span>AWS RDS instance</span>
-                <strong id="admin-rds-state">—</strong>
-              </div>
-              <div>
-                <span>Neural worker</span>
-                <strong id="admin-worker-state">—</strong>
-              </div>
+
+              <p id="admin-action-message" class="admin-action-message" role="status"></p>
             </div>
-
-            <div class="admin-control-grid">
-              <!-- Database Connection -->
-              <section class="admin-panel">
-                <div class="admin-panel-title">
-                  <div>
-                    <h2>Database connection</h2>
-                    <p>Switch active API backend between AWS RDS and local PostgreSQL.</p>
-                  </div>
-                </div>
-                <p id="admin-rds-detail" class="admin-note" style="margin-top:0;">—</p>
-                <div class="admin-actions">
-                  <button id="admin-change-connection" class="btn btn-sm" type="button">Change connection…</button>
-                </div>
-              </section>
-
-              <!-- AWS Infrastructure -->
-              <section class="admin-panel">
-                <div class="admin-panel-title">
-                  <div>
-                    <h2>AWS infrastructure</h2>
-                    <p>Monitor RDS instance power state and billing credits.</p>
-                  </div>
-                </div>
-                <dl class="admin-metrics">
-                  <div>
-                    <dt>Monthly RDS estimate</dt>
-                    <dd id="admin-rds-cost">—</dd>
-                  </div>
-                  <div>
-                    <dt>Credit status</dt>
-                    <dd id="admin-credit-state">—</dd>
-                  </div>
-                  <div>
-                    <dt>Remaining credits</dt>
-                    <dd id="admin-credit-remaining">—</dd>
-                  </div>
-                  <div>
-                    <dt>Expiration</dt>
-                    <dd id="admin-credit-expiry">—</dd>
-                  </div>
-                </dl>
-                <div class="admin-actions">
-                  <button id="admin-rds-start" class="btn btn-primary btn-sm" type="button">Start AWS RDS</button>
-                  <button id="admin-rds-stop" class="btn btn-sm admin-danger" type="button">Stop AWS RDS</button>
-                </div>
-                <p id="admin-rds-restart-note" class="admin-note"></p>
-                <p id="admin-billing-freshness" class="admin-note"></p>
-                <p id="admin-billing-error" class="admin-error"></p>
-              </section>
-
-              <!-- Remote Model Worker -->
-              <section class="admin-panel">
-                <div class="admin-panel-title">
-                  <div>
-                    <h2>Remote model worker</h2>
-                    <p>Pair a GPU Colab or local tunnel for cross-encoder reranking and query embeddings.</p>
-                  </div>
-                </div>
-                <p id="admin-worker-detail" class="admin-note" style="margin-top:0;">—</p>
-                <label class="admin-label" for="admin-worker-url">Worker base URL</label>
-                <div class="admin-inline">
-                  <input id="admin-worker-url" type="url" placeholder="https://your-worker.trycloudflare.com" />
-                  <button id="admin-worker-connect" class="btn btn-primary btn-sm" type="button">Connect</button>
-                </div>
-              </section>
-
-              <!-- Maintenance -->
-              <section class="admin-panel">
-                <div class="admin-panel-title">
-                  <div>
-                    <h2>Maintenance</h2>
-                    <p>Verify database schema readiness or reset the currently selected dataset.</p>
-                  </div>
-                </div>
-                <div class="admin-actions">
-                  <button id="init-db-btn" class="btn btn-sm" type="button">Verify PostgreSQL Schema</button>
-                  <button id="clear-db-btn" class="btn btn-sm admin-danger" type="button">Clear Active Dataset</button>
-                </div>
-                <div class="admin-warning">
-                  Clearing the active dataset permanently deletes stored articles and recommendations for the selected
-                  schema.
-                </div>
-              </section>
-            </div>
-
-            <p id="admin-action-message" class="admin-action-message" role="status"></p>
           </div>
-        </div>
       </section>
     </main>
   </div>
@@ -1812,7 +1814,8 @@
   </div>
 
   <!-- Database Connection Chooser Dialog -->
-  <div id="connection-chooser" class="modal-backdrop" hidden role="dialog" aria-modal="true"
+  <div id="connection-chooser" class="modal-backdrop hidden" role="dialog" aria-modal="true" <div
+    id="connection-chooser" class="modal-backdrop" hidden role="dialog" aria-modal="true"
     aria-labelledby="connection-chooser-title">
     <div class="connection-modal">
       <button id="connection-chooser-close" class="connection-close" type="button" aria-label="Close">×</button>
