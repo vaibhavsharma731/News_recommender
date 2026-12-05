@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import hmac
 import os
+import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 import config
@@ -14,6 +16,8 @@ from src import model_registry
 
 
 router = APIRouter(prefix="/api/admin/control", tags=["Admin Control"])
+_billing_cache: dict = {"expires": 0.0, "payload": None}
+_billing_lock = threading.Lock()
 
 
 class WorkerPayload(BaseModel):
@@ -52,8 +56,67 @@ def _money(value) -> float:
         return 0.0
 
 
+def _billing_status(ce, free, created, force: bool = False) -> dict:
+    now = time.monotonic()
+    with _billing_lock:
+        if not force and _billing_cache["payload"] and now < _billing_cache["expires"]:
+            return {**_billing_cache["payload"], "from_cache": True}
+
+    checked_at = datetime.now(timezone.utc).isoformat()
+    payload = {
+        "credits": {"available": False, "checked_at": checked_at},
+        "costs": {"available": False, "checked_at": checked_at},
+    }
+    try:
+        plan = free.get_account_plan_state()
+        remaining = plan.get("accountPlanRemainingCredits") or {}
+        expires = plan.get("accountPlanExpirationDate")
+        payload["credits"] = {
+            "available": True,
+            "remaining": _money(remaining.get("amount")),
+            "unit": remaining.get("unit", "USD"),
+            "plan": plan.get("accountPlanType"),
+            "status": plan.get("accountPlanStatus"),
+            "expires_at": expires.isoformat() if expires else None,
+            "checked_at": checked_at,
+        }
+    except Exception as exc:
+        payload["credits"]["error"] = str(exc)
+
+    try:
+        start = (created.date() if created else date.today().replace(day=1)).isoformat()
+        data_through = date.today().isoformat()
+        result = ce.get_cost_and_usage(
+            TimePeriod={"Start": start, "End": (date.today() + timedelta(days=1)).isoformat()},
+            Granularity="MONTHLY",
+            Metrics=["UnblendedCost"],
+            Filter={"Dimensions": {"Key": "SERVICE", "Values": ["Amazon Relational Database Service"]}},
+        )
+        rows = result["ResultsByTime"]
+        total = sum(_money(row.get("Total", {}).get("UnblendedCost", {}).get("Amount")) for row in rows)
+        payload["costs"] = {
+            "available": True,
+            "rds_total_to_date": round(total, 4),
+            "unit": "USD",
+            "since": start,
+            "data_through": data_through,
+            "estimated": any(bool(row.get("Estimated")) for row in rows),
+            "checked_at": checked_at,
+            "note": "AWS Cost Explorer can lag behind current usage by several hours.",
+        }
+    except Exception as exc:
+        payload["costs"]["error"] = str(exc)
+
+    with _billing_lock:
+        _billing_cache.update({"expires": time.monotonic() + 900, "payload": payload})
+    return {**payload, "from_cache": False}
+
+
 @router.get("/status")
-def control_status(x_admin_token: str | None = Header(None)):
+def control_status(
+    refresh_billing: bool = Query(False),
+    x_admin_token: str | None = Header(None),
+):
     _authorize(x_admin_token)
     rds, ce, free = _aws_clients()
     instance_id = _instance_id()
@@ -76,40 +139,14 @@ def control_status(x_admin_token: str | None = Header(None)):
             "storage_gb": db.get("AllocatedStorage"),
             "publicly_accessible": db.get("PubliclyAccessible", False),
             "endpoint": (db.get("Endpoint") or {}).get("Address"),
+            "automatic_restart_at": (
+                db.get("AutomaticRestartTime").isoformat() if db.get("AutomaticRestartTime") else None
+            ),
         })
     except Exception as exc:
         response["rds"]["error"] = str(exc)
 
-    try:
-        plan = free.get_account_plan_state()
-        remaining = plan.get("accountPlanRemainingCredits") or {}
-        expires = plan.get("accountPlanExpirationDate")
-        response["credits"] = {
-            "available": True,
-            "remaining": _money(remaining.get("amount")),
-            "unit": remaining.get("unit", "USD"),
-            "plan": plan.get("accountPlanType"),
-            "status": plan.get("accountPlanStatus"),
-            "expires_at": expires.isoformat() if expires else None,
-        }
-    except Exception as exc:
-        response["credits"]["error"] = str(exc)
-
-    try:
-        start = (created.date() if created else date.today().replace(day=1)).isoformat()
-        end = (date.today() + timedelta(days=1)).isoformat()
-        if start == end:
-            start = date.today().replace(day=1).isoformat()
-        result = ce.get_cost_and_usage(
-            TimePeriod={"Start": start, "End": end},
-            Granularity="MONTHLY",
-            Metrics=["UnblendedCost"],
-            Filter={"Dimensions": {"Key": "SERVICE", "Values": ["Amazon Relational Database Service"]}},
-        )
-        total = sum(_money(row.get("Total", {}).get("UnblendedCost", {}).get("Amount")) for row in result["ResultsByTime"])
-        response["costs"] = {"available": True, "rds_total_to_date": round(total, 4), "unit": "USD", "since": start}
-    except Exception as exc:
-        response["costs"]["error"] = str(exc)
+    response.update(_billing_status(ce, free, created, force=refresh_billing))
 
     if config.REMOTE_MODEL_URL:
         try:

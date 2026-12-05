@@ -10,11 +10,19 @@ const AdminControl = (() => {
     node.textContent = text;
     if (online !== null) node.dataset.online = String(online);
   };
+  const rdsLabel = status => ({
+    available: ['Online', true],
+    stopped: ['Offline · Stopped', false],
+    starting: ['Starting…', false],
+    stopping: ['Stopping…', false],
+    rebooting: ['Restarting…', false],
+    backing_up: ['Online · Backing up', true],
+  })[String(status || '').replace('-', '_')] || [status || 'Unknown', false];
 
-  async function refresh() {
+  async function refresh(refreshBilling = false) {
     if (!token()) return false;
     try {
-      const data = await Api.adminStatus(token());
+      const data = await Api.adminStatus(token(), refreshBilling);
       el('admin-login').classList.add('hidden');
       el('admin-dashboard').classList.remove('hidden');
       el('admin-auth-error').textContent = '';
@@ -24,11 +32,20 @@ const AdminControl = (() => {
       el('admin-active-connection').textContent = local ? 'Laptop backend → Local PostgreSQL' : 'Render backend → AWS RDS';
 
       const rds = data.rds || {};
-      const rdsOnline = rds.status === 'available';
-      state(el('admin-rds-state'), rds.status || 'Unknown', rdsOnline);
-      el('admin-rds-detail').textContent = `${rds.instance_id || 'RDS'} · ${rds.class || 'unknown class'} · ${rds.storage_gb || '?'} GB`;
-      el('admin-rds-start').disabled = ['available', 'starting', 'backing-up'].includes(rds.status);
-      el('admin-rds-stop').disabled = ['stopped', 'stopping'].includes(rds.status);
+      const [label, labelOnline] = rdsLabel(rds.status);
+      state(el('admin-rds-state'), label, labelOnline);
+      el('admin-rds-detail').textContent = rds.error
+        ? `Status unavailable: ${rds.error}`
+        : `${rds.instance_id || 'RDS'} · ${rds.class || 'unknown class'} · ${rds.storage_gb || '?'} GB · ${label}`;
+      const startButton = el('admin-rds-start');
+      const stopButton = el('admin-rds-stop');
+      startButton.disabled = ['available', 'starting', 'backing-up'].includes(rds.status);
+      stopButton.disabled = ['stopped', 'stopping'].includes(rds.status);
+      startButton.textContent = rds.status === 'available' ? 'Already running' : rds.status === 'starting' ? 'Starting…' : 'Start RDS';
+      stopButton.textContent = rds.status === 'stopped' ? 'Already stopped' : rds.status === 'stopping' ? 'Stopping…' : 'Stop RDS';
+      el('admin-rds-restart-note').textContent = rds.automatic_restart_at
+        ? ` AWS currently plans to restart it on ${new Date(rds.automatic_restart_at).toLocaleString()}.`
+        : '';
 
       const worker = data.worker || {};
       state(el('admin-worker-state'), worker.online ? `Online · ${worker.device || 'GPU'}` : 'Offline', Boolean(worker.online));
@@ -43,6 +60,12 @@ const AdminControl = (() => {
       el('admin-credit-expiry').textContent = credits.expires_at ? new Date(credits.expires_at).toLocaleDateString() : 'Unavailable';
       const costs = data.costs || {};
       el('admin-rds-cost').textContent = costs.available ? money(costs.rds_total_to_date) : 'Unavailable';
+      const checkedAt = costs.checked_at || credits.checked_at || data.checked_at;
+      el('admin-billing-freshness').textContent = checkedAt
+        ? `Checked ${new Date(checkedAt).toLocaleString()}${data.from_cache ? ' · cached for up to 15 minutes' : ' · refreshed from AWS'}${costs.estimated ? ' · current period estimated by AWS' : ''}. Cost Explorer may lag by several hours.`
+        : 'Billing freshness unavailable.';
+      const billingErrors = [credits.error && `Credits: ${credits.error}`, costs.error && `Costs: ${costs.error}`].filter(Boolean);
+      el('admin-billing-error').textContent = billingErrors.join(' ');
       return true;
     } catch (err) {
       el('admin-auth-error').textContent = err.message;
@@ -59,7 +82,7 @@ const AdminControl = (() => {
     try {
       const result = await Api.adminRdsAction(token(), action);
       message.textContent = `RDS is ${result.status}. Status will refresh automatically.`;
-      await refresh();
+      await refresh(false);
     } catch (err) { message.textContent = err.message; }
   }
 
@@ -70,17 +93,17 @@ const AdminControl = (() => {
     try {
       await Api.adminConnectWorker(token(), url);
       message.textContent = 'Kaggle model worker connected.';
-      await refresh();
+      await refresh(false);
     } catch (err) { message.textContent = err.message; }
   }
 
   function init() {
     el('admin-unlock')?.addEventListener('click', async () => {
       sessionStorage.setItem(TOKEN_KEY, el('admin-token').value);
-      if (!(await refresh())) sessionStorage.removeItem(TOKEN_KEY);
+      if (!(await refresh(true))) sessionStorage.removeItem(TOKEN_KEY);
     });
     el('admin-token')?.addEventListener('keydown', event => { if (event.key === 'Enter') el('admin-unlock').click(); });
-    el('admin-refresh')?.addEventListener('click', refresh);
+    el('admin-refresh')?.addEventListener('click', () => refresh(true));
     el('admin-change-connection')?.addEventListener('click', () => ConnectionManager.show(true));
     el('admin-rds-start')?.addEventListener('click', () => rdsAction('start'));
     el('admin-rds-stop')?.addEventListener('click', () => rdsAction('stop'));
@@ -88,9 +111,9 @@ const AdminControl = (() => {
   }
 
   function activate() {
-    refresh();
+    refresh(false);
     clearInterval(timer);
-    timer = setInterval(refresh, 15000);
+    timer = setInterval(() => refresh(false), 30000);
   }
 
   function deactivate() { clearInterval(timer); timer = null; }

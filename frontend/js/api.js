@@ -450,8 +450,8 @@ const Api = (() => {
     return opts;
   }
 
-  async function adminStatus(token) {
-    return _fetch('/admin/control/status', adminOptions(token));
+  async function adminStatus(token, refreshBilling = false) {
+    return _fetch(`/admin/control/status?refresh_billing=${refreshBilling ? 'true' : 'false'}`, adminOptions(token));
   }
 
   async function adminRdsAction(token, action) {

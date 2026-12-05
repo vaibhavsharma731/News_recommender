@@ -2002,15 +2002,16 @@
               <div class="admin-panel-title"><span>☁️</span><div><h2>AWS RDS power</h2><p id="admin-rds-detail">Loading instance…</p></div></div>
               <div class="admin-actions"><button id="admin-rds-start" class="btn btn-primary" type="button">Start RDS</button>
                 <button id="admin-rds-stop" class="btn btn-secondary admin-danger" type="button">Stop RDS</button></div>
-              <div class="admin-warning"><strong>7-day reminder:</strong> AWS automatically restarts a stopped RDS instance after seven consecutive days. Stop it again if you still do not need it.</div>
+              <div class="admin-warning"><strong>7-day reminder:</strong> AWS automatically restarts a stopped RDS instance after seven consecutive days. Stop it again if you still do not need it.<span id="admin-rds-restart-note"></span></div>
             </section>
 
             <section class="admin-panel">
               <div class="admin-panel-title"><span>💳</span><div><h2>AWS credit monitor</h2><p>Account credit and RDS billed usage.</p></div></div>
               <dl class="admin-metrics"><div><dt>Remaining credit</dt><dd id="admin-credit-remaining">—</dd></div>
-                <div><dt>RDS cost to date</dt><dd id="admin-rds-cost">—</dd></div>
+                <div><dt>Billed RDS cost to date</dt><dd id="admin-rds-cost">—</dd></div>
                 <div><dt>Credit expiry</dt><dd id="admin-credit-expiry">—</dd></div></dl>
-              <p class="admin-note">Cost Explorer can update several hours after usage occurs.</p>
+              <p id="admin-billing-freshness" class="admin-note">Billing status has not been checked.</p>
+              <p id="admin-billing-error" class="admin-error" role="status"></p>
             </section>
 
             <section class="admin-panel">

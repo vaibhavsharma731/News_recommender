@@ -177,6 +177,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       select.disabled = !datasets.length;
     }
     applyReaderDataset(live, id);
+    if (live && datasets.length && !State.get().activePrecompDataset && State.get().activeTab === 'similar') {
+      Tabs.switchTab('hybrid-lab');
+    }
   };
   for (const select of [precompSelectSidebar, precompSelectTab, liveSelectTab]) {
     select.addEventListener('change', () => applyReaderDataset(select === liveSelectTab, select.value));

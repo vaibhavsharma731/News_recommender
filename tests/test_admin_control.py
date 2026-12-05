@@ -42,6 +42,7 @@ class FakeFreeTier:
 
 
 def client(monkeypatch):
+    admin_routes._billing_cache.update({"expires": 0.0, "payload": None})
     monkeypatch.setenv("NEWSREC_ADMIN_TOKEN", "secret-token")
     monkeypatch.setattr(admin_routes, "_aws_clients", lambda: (FakeRds(), FakeCe(), FakeFreeTier()))
     app = FastAPI()
@@ -63,6 +64,7 @@ def test_admin_status_reports_rds_credit_and_cost(monkeypatch):
     assert data["rds"]["status"] == "available"
     assert data["credits"]["remaining"] == 157.65
     assert data["costs"]["rds_total_to_date"] == 4.25
+    assert data["costs"]["checked_at"]
     assert "7" in data["seven_day_warning"]
 
 
