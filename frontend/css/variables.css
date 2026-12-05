@@ -1,104 +1,130 @@
-/* ─── Design Tokens ──────────────────────────────────────────────────────── */
-/* Glass system: every surface is a translucent plate over one shared ambient
-   colour field (see body::before in base.css). Retune here, not per-component. */
+/* ─── Classic Editorial Newsroom Design Tokens ───────────────────────────── */
 :root {
-  /* Brand */
-  --brand-primary:   #a855f7;
-  --brand-secondary: #ec4899;
-  --brand-gradient:  linear-gradient(135deg, #a855f7 0%, #ec4899 100%);
-  --brand-glow:      0 0 28px rgba(168,85,247,0.40);
+  /* Core Palette (Newsroom Paper & Ink) */
+  --app-bg:           #F3F2ED;
+  --surface-paper:    #FFFFFF;
+  --surface-muted:    #EAE9E3;
+  --surface-sidebar:  #F8F7F3;
+  --ink-primary:      #20211F;
+  --ink-secondary:    #62655F;
+  --ink-muted:        #7A7D76;
 
-  /* Background layers — opaque floor, translucent plates */
-  --bg-base:        #07070d;
-  --bg-surface:     rgba(26,26,44,0.52);
-  --bg-card:        rgba(32,32,54,0.46);
-  --bg-card-hover:  rgba(44,44,74,0.58);
-  --bg-glass:       rgba(32,32,54,0.52);
+  /* Editorial Crimson Accent (used sparingly) */
+  --accent-primary:   #A52228;
+  --accent-hover:     #831C22;
+  --accent-tint:      rgba(165, 34, 40, 0.08);
+  --accent-border:    rgba(165, 34, 40, 0.28);
 
-  /* Glass recipe */
-  --glass-blur:     blur(22px);
-  --glass-sat:      160%;
-  --glass-sheen:    inset 0 1px 0 rgba(255,255,255,0.10);
-  --glass-shadow:   0 10px 34px rgba(0,0,0,0.42), var(--glass-sheen);
-  --ambient:
-    radial-gradient(40% 44% at 16% 16%, rgba(168,85,247,0.40), transparent 72%),
-    radial-gradient(36% 40% at 84% 12%, rgba(236,72,153,0.32), transparent 74%),
-    radial-gradient(46% 48% at 78% 86%, rgba(56,189,248,0.26), transparent 72%),
-    radial-gradient(32% 36% at 24% 84%, rgba(34,197,94,0.16), transparent 74%);
+  /* Borders & Dividers */
+  --border-color:     #DFDED7;
+  --border-strong:    #C9C7BE;
 
-  /* Borders — bright hairlines read as glass edges */
-  --border-subtle:  rgba(255,255,255,0.10);
-  --border-default: rgba(255,255,255,0.17);
-  --border-accent:  rgba(168,85,247,0.45);
+  /* Semantic Status */
+  --status-success:   #41654D;
+  --status-warning:   #946B24;
+  --status-error:     #B42318;
 
-  /* Text */
-  --text-primary:   #f1f1f8;
-  --text-secondary: #9b9bb8;
-  --text-muted:     #6e6e90;
-  --text-accent:    #a855f7;
+  /* Compatibility Token Mappings */
+  --brand-primary:    var(--accent-primary);
+  --brand-secondary:  var(--accent-hover);
+  --brand-gradient:   var(--accent-primary);
+  --brand-glow:       none;
 
-  /* Semantic */
-  --color-live:     #ef4444;
-  --color-success:  #22c55e;
-  --color-warning:  #f59e0b;
-  --color-info:     #38bdf8;
-  --color-danger:   #ef4444;
+  --bg-base:          var(--app-bg);
+  --bg-surface:       var(--surface-paper);
+  --bg-card:          var(--surface-paper);
+  --bg-card-hover:    #FAF9F6;
+  --bg-glass:         var(--surface-paper);
+  --bg-elevated:      var(--surface-paper);
+  --bg-hover:         var(--surface-muted);
+  --surface-raised:   var(--surface-paper);
+  --surface-sunken:   var(--surface-muted);
 
-  /* Category colours */
-  --cat-politics:     #f59e0b;
-  --cat-sports:       #22c55e;
-  --cat-technology:   #38bdf8;
-  --cat-business:     #a78bfa;
-  --cat-health:       #fb7185;
-  --cat-entertainment:#f472b6;
-  --cat-environment:  #4ade80;
-  --cat-education:    #60a5fa;
-  --cat-default:      #94a3b8;
+  --glass-blur:       none;
+  --glass-sat:        100%;
+  --glass-sheen:      none;
+  --glass-shadow:     0 1px 2px rgba(32, 33, 31, 0.04);
+  --ambient:          none;
 
-  /* Sizing */
-  --navbar-h:       64px;
-  --sidebar-w:      280px;
-  --rpanel-w:       300px;
-  --radius-sm:      8px;
-  --radius-md:      14px;
-  --radius-lg:      20px;
-  --radius-xl:      28px;
+  --border-subtle:    var(--border-color);
+  --border-default:   var(--border-color);
+  --border-accent:    var(--accent-primary);
 
-  /* Shadows */
-  --shadow-sm:  0 2px 10px rgba(0,0,0,0.35);
-  --shadow-md:  0 10px 28px rgba(0,0,0,0.45);
-  --shadow-lg:  0 20px 50px rgba(0,0,0,0.55);
+  --text-primary:     var(--ink-primary);
+  --text-secondary:   var(--ink-secondary);
+  --text-muted:       var(--ink-muted);
+  --text-accent:      var(--accent-primary);
+
+  --color-live:       var(--accent-primary);
+  --color-success:    var(--status-success);
+  --color-warning:    var(--status-warning);
+  --color-info:       #3B5B6D;
+  --color-danger:     var(--status-error);
+  --danger:           var(--status-error);
+
+  /* Section indicator tones (restrained editorial print hues) */
+  --cat-politics:     #8B5E20;
+  --cat-sports:       #355E44;
+  --cat-technology:   #2D566B;
+  --cat-business:     #5A4E6E;
+  --cat-health:       #8F3B46;
+  --cat-entertainment:#7E4863;
+  --cat-environment:  #41654D;
+  --cat-education:    #3B5B6D;
+  --cat-default:      #62655F;
+
+  /* Typography */
+  --font-serif:       'Source Serif 4', Georgia, 'Times New Roman', serif;
+  --font-sans:        'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono:        ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Sizing & Spacing */
+  --navbar-h:         56px;
+  --sidebar-w:        228px;
+  --sidebar-collapsed-w: 60px;
+  --rpanel-w:         280px;
+  --radius-xs:        2px;
+  --radius-sm:        3px;
+  --radius-md:        4px;
+  --radius-lg:        6px;
+  --radius-xl:        6px;
+
+  /* Minimal Shadows */
+  --shadow-sm:        0 1px 2px rgba(32, 33, 31, 0.05);
+  --shadow-md:        0 2px 6px rgba(32, 33, 31, 0.08);
+  --shadow-lg:        0 8px 24px rgba(32, 33, 31, 0.12);
+  --shadow-xl:        0 12px 32px rgba(32, 33, 31, 0.16);
 
   /* Transitions */
-  --transition-fast: 150ms ease;
-  --transition-med:  250ms ease;
-  --transition-slow: 400ms ease;
+  --transition-fast:  140ms ease;
+  --transition-med:   220ms ease;
+  --transition-slow:  300ms ease;
 
   /* Scrollbar */
-  --scrollbar-thumb: rgba(168,85,247,0.3);
-  --scrollbar-track: rgba(255,255,255,0.04);
+  --scrollbar-thumb:  #C9C7BE;
+  --scrollbar-track:  #F3F2ED;
 }
 
-/* Light theme — same glass recipe, milled from white instead of smoke */
-[data-theme="light"] {
-  --bg-base:        #e9ebf9;
-  --bg-surface:     rgba(255,255,255,0.58);
-  --bg-card:        rgba(255,255,255,0.54);
-  --bg-card-hover:  rgba(255,255,255,0.74);
-  --bg-glass:       rgba(255,255,255,0.58);
-  --glass-sheen:    inset 0 1px 0 rgba(255,255,255,0.95);
-  --glass-shadow:   0 10px 34px rgba(64,72,120,0.16), var(--glass-sheen);
-  --ambient:
-    radial-gradient(40% 44% at 16% 16%, rgba(168,85,247,0.28), transparent 72%),
-    radial-gradient(36% 40% at 84% 12%, rgba(236,72,153,0.22), transparent 74%),
-    radial-gradient(46% 48% at 78% 86%, rgba(56,189,248,0.22), transparent 72%),
-    radial-gradient(32% 36% at 24% 84%, rgba(34,197,94,0.14), transparent 74%);
-  --border-subtle:  rgba(15,20,45,0.10);
-  --border-default: rgba(15,20,45,0.17);
-  --text-primary:   #171730;
-  --text-secondary: #4b4b6b;
-  --text-muted:     #82829e;
-  --shadow-sm:  0 2px 10px rgba(64,72,120,0.10);
-  --shadow-md:  0 10px 28px rgba(64,72,120,0.14);
-  --shadow-lg:  0 20px 50px rgba(64,72,120,0.18);
+/* Optional muted warm charcoal mode if user toggles theme */
+[data-theme="dark"] {
+  --app-bg:           #181817;
+  --surface-paper:    #222220;
+  --surface-muted:    #2B2B28;
+  --surface-sidebar:  #1C1C1A;
+  --ink-primary:      #F2F0EA;
+  --ink-secondary:    #B5B4AC;
+  --ink-muted:        #8E8D85;
+  --accent-primary:   #D24B50;
+  --accent-hover:     #E06367;
+  --accent-tint:      rgba(210, 75, 80, 0.14);
+  --accent-border:    rgba(210, 75, 80, 0.35);
+  --border-color:     #33332F;
+  --border-strong:    #44443F;
+  --status-success:   #629472;
+  --status-warning:   #C49645;
+  --status-error:     #E05A50;
+  --bg-card-hover:    #282825;
+  --glass-shadow:     0 1px 3px rgba(0, 0, 0, 0.28);
+  --scrollbar-thumb:  #44443F;
+  --scrollbar-track:  #181817;
 }

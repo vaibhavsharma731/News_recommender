@@ -21,7 +21,7 @@ const State = (() => {
     modelVersion:  '384d',
     engineInfo:    null,
     allSections:   [],
-    theme:         localStorage.getItem('theme') || 'dark',
+    theme:         localStorage.getItem('newsrec_theme') || 'light',
   };
 
   const _listeners = [];

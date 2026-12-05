@@ -1,34 +1,42 @@
 /**
- * app.js — Main application orchestrator.
- * Coordinates themes, sidebar, controls, initial load, and event listeners.
+ * app.js — Main Newsroom Application Orchestrator.
+ * Coordinates global header, collapsible sidebar, Overview dashboard, theme, and role routing.
  */
 
 document.addEventListener('DOMContentLoaded', async () => {
   await ConnectionManager.ready();
+
   const power = document.getElementById('model-power');
   const powerLabel = document.getElementById('model-power-label');
   const powerStatus = document.getElementById('model-power-status');
   let modelTimer;
   let modelRequest = 0;
+  let currentRole = 'overview';
 
   function showModelState({state, backend, device}) {
     const remoteGpu = /cuda|gpu|tesla|nvidia/i.test(device || '');
     ConnectionManager.updateWorkerIndicator(state === 'ready' && backend === 'remote' && remoteGpu, device || '');
     const provider = backend === 'local' ? 'Local CPU' : remoteGpu ? 'Remote GPU' : 'Remote worker';
     const labels = {
-      off: ['Model On', 'Enable neural search and ingestion. Live related articles work with models off.'],
-      loading: ['Starting model…', 'Connecting to the worker or loading the local CPU model.'],
+      off: ['Model Off', 'Enable neural search and ingestion. Live article-to-article retrieval works with models off.'],
+      loading: ['Starting Model…', 'Connecting to worker or loading local CPU model.'],
       ready: [provider, 'Embedding model ready on ' + provider + '.'],
-      disabled: ['Light mode', 'Neural models are disabled by NEWSREC_NEURAL=0.'],
-      error: ['Retry Model', 'Model loading failed. Check the server log, then retry.'],
-      unknown: ['Check status', 'Could not reach the server. Click to check the model status.'],
+      disabled: ['Light Mode', 'Neural models disabled (NEWSREC_NEURAL=0).'],
+      error: ['Retry Model', 'Model loading failed. Check server logs and retry.'],
+      unknown: ['Check Status', 'Could not reach server. Click to check model status.'],
     };
-    const [label, detail] = labels[state];
-    power.dataset.state = state;
-    power.disabled = ['loading', 'ready', 'disabled'].includes(state);
-    powerLabel.textContent = label;
-    power.title = detail;
-    powerStatus.textContent = detail;
+    const [label, detail] = labels[state] || labels.unknown;
+    if (power) {
+      power.dataset.state = state;
+      power.disabled = ['loading', 'ready', 'disabled'].includes(state);
+      power.title = detail;
+    }
+    if (powerLabel) powerLabel.textContent = label;
+    if (powerStatus) powerStatus.textContent = detail;
+    const ovModel = document.getElementById('ov-model-status');
+    const ovWorker = document.getElementById('ov-status-worker');
+    if (ovModel) ovModel.textContent = `Model: ${label}`;
+    if (ovWorker) ovWorker.textContent = state === 'ready' ? provider : label;
     updateRankingControls();
   }
 
@@ -39,7 +47,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       const model = await (activate ? Api.activateModels() : Api.modelStatus());
       if (request !== modelRequest) return;
-      const wasLoading = power.dataset.state === 'loading';
+      const wasLoading = power?.dataset.state === 'loading';
       showModelState(model);
       if (model.state === 'loading' || model.backend === 'remote') {
         modelTimer = setTimeout(() => syncModel(), model.state === 'loading' ? 1000 : 30000);
@@ -50,63 +58,79 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
   window.refreshModelStatus = () => syncModel();
-  power.addEventListener('click', () => syncModel(power.dataset.state !== 'unknown'));
+  if (power) power.addEventListener('click', () => syncModel(power.dataset.state !== 'unknown'));
   window.addEventListener('focus', () => syncModel());
 
-  // ─── 0. FAILSAFE DISMISSAL ───────────────────────────────────────────────────
-  // Ensure the loading overlay NEVER gets permanently stuck regardless of background delays
+  // ─── 0. FAILSAFE LOADING OVERLAY DISMISSAL ──────────────────────────────────
   setTimeout(() => {
     const overlay = document.getElementById('loading-overlay');
     const appEl = document.getElementById('app');
     if (overlay && !overlay.classList.contains('fade-out')) {
       overlay.classList.add('fade-out');
       if (appEl) appEl.classList.remove('hidden');
-      setTimeout(() => { try { overlay.remove(); } catch (_) {} }, 400);
+      setTimeout(() => { try { overlay.remove(); } catch (_) {} }, 350);
     }
   }, 1200);
 
-  // ─── 1. THEME TOGGLE ────────────────────────────────────────────────────────
+  // ─── 1. THEME TOGGLE (Warm Newspaper Light Default) ─────────────────────────
   const themeToggle = document.getElementById('theme-toggle');
   const themeIcon = document.getElementById('theme-icon');
 
   function applyTheme(theme) {
-    document.documentElement.setAttribute('data-theme', theme);
+    const resolved = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', resolved);
     if (themeIcon) {
-      themeIcon.textContent = theme === 'dark' ? '☀️' : '🌙';
+      themeIcon.textContent = resolved === 'dark' ? '☀' : '◐';
     }
-    localStorage.setItem('theme', theme);
+    localStorage.setItem('newsrec_theme', resolved);
   }
 
-  const savedTheme = localStorage.getItem('theme') || 'dark';
-  applyTheme(savedTheme);
+  applyTheme(localStorage.getItem('newsrec_theme') || 'light');
 
   if (themeToggle) {
     themeToggle.addEventListener('click', () => {
-      const current = document.documentElement.getAttribute('data-theme') || 'dark';
+      const current = document.documentElement.getAttribute('data-theme') || 'light';
       const next = current === 'dark' ? 'light' : 'dark';
       applyTheme(next);
       State.set({ theme: next });
     });
   }
 
-  // ─── 2. MOBILE SIDEBAR TOGGLE ───────────────────────────────────────────────
+  // ─── 2. COLLAPSIBLE GLOBAL SIDEBAR ──────────────────────────────────────────
+  const globalSidebar = document.getElementById('global-sidebar');
   const sidebarToggle = document.getElementById('sidebar-toggle');
-  const sidebar = document.getElementById('sidebar');
+  const sidebarCollapseBtn = document.getElementById('global-sidebar-collapse');
+  const sidebarBackdrop = document.getElementById('sidebar-backdrop');
 
-  if (sidebarToggle && sidebar) {
+  if (globalSidebar && localStorage.getItem('newsrec_sidebar_collapsed') === '1') {
+    globalSidebar.classList.add('collapsed');
+  }
+
+  function closeMobileSidebar() {
+    globalSidebar?.classList.remove('mobile-open');
+    sidebarBackdrop?.classList.remove('open');
+  }
+
+  if (sidebarToggle && globalSidebar) {
     sidebarToggle.addEventListener('click', () => {
-      sidebar.classList.toggle('open');
-    });
-
-    // Close when clicking outside on mobile
-    document.addEventListener('click', (e) => {
-      if (!sidebar.contains(e.target) && !sidebarToggle.contains(e.target) && sidebar.classList.contains('open')) {
-        sidebar.classList.remove('open');
+      if (window.innerWidth <= 900) {
+        const opening = !globalSidebar.classList.contains('mobile-open');
+        globalSidebar.classList.toggle('mobile-open', opening);
+        sidebarBackdrop?.classList.toggle('open', opening);
+      } else {
+        const collapsed = globalSidebar.classList.toggle('collapsed');
+        localStorage.setItem('newsrec_sidebar_collapsed', collapsed ? '1' : '0');
       }
     });
   }
+  sidebarCollapseBtn?.addEventListener('click', () => {
+    if (!globalSidebar) return;
+    const collapsed = globalSidebar.classList.toggle('collapsed');
+    localStorage.setItem('newsrec_sidebar_collapsed', collapsed ? '1' : '0');
+  });
+  sidebarBackdrop?.addEventListener('click', closeMobileSidebar);
 
-  // ─── 3. RECSYS CONTROLS BINDING: DUAL-PIPELINE DATABASE SELECTORS ─────────
+  // ─── 3. RECSYS CONTROLS & DATASET SYNC ──────────────────────────────────────
   const precompSelectSidebar = document.getElementById('reader-precomp-dataset-select');
   const precompSelectTab = document.getElementById('similar-precomp-dataset-select');
   const precompBadgeSidebar = document.getElementById('reader-precomp-dataset-badge');
@@ -124,12 +148,77 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function updateRankingControls() {
     State.set({savedRanksOnly: true});
-    methodSelect.disabled = useBoostsToggle.disabled = true;
-    methodSelect.value = 'hybrid+rerank';
-    useBoostsToggle.checked = true;
+    if (methodSelect) { methodSelect.disabled = true; methodSelect.value = 'hybrid+rerank'; }
+    if (useBoostsToggle) { useBoostsToggle.disabled = true; useBoostsToggle.checked = true; }
   }
   updateRankingControls();
   syncModel();
+
+  // Global Header Page Name & Dataset Selector Synchronization
+  const headerTitleEl = document.getElementById('header-page-title');
+  const headerDatasetWrap = document.getElementById('header-dataset-wrap');
+  const headerDatasetLabel = document.getElementById('header-dataset-label');
+  const headerDatasetSelect = document.getElementById('header-dataset-select');
+  let headerTargetSelect = null;
+
+  function resolveHeaderContext() {
+    const tab = State.get().activeTab;
+    if (currentRole === 'overview') {
+      const hasCached = Boolean(precompSelectTab?.value);
+      return {
+        title: 'Overview',
+        label: hasCached ? 'Cached' : 'Live DB',
+        sourceSelect: hasCached ? precompSelectTab : liveSelectTab,
+        showDataset: true,
+      };
+    }
+    if (currentRole === 'reader') {
+      if (tab === 'hybrid-lab') {
+        return { title: 'Discover · Live Recommendations', label: 'Live DB', sourceSelect: liveSelectTab, showDataset: true };
+      }
+      if (tab === 'search') {
+        return { title: 'Discover · Semantic Search', label: 'Search DB', sourceSelect: document.getElementById('search-dataset-select'), showDataset: true };
+      }
+      return { title: 'Discover · Precomputed', label: 'Cached DB', sourceSelect: precompSelectTab, showDataset: true };
+    }
+    if (currentRole === 'compare') {
+      return { title: 'Algorithm Lab', label: 'System A', sourceSelect: document.getElementById('compare-dataset-a'), showDataset: true };
+    }
+    if (currentRole === 'editor') {
+      const liveStudio = !document.getElementById('editor-panel-live')?.classList.contains('hidden');
+      return {
+        title: liveStudio ? 'Data Studio · Live Pipeline' : 'Data Studio · Cached Pipeline',
+        label: liveStudio ? 'Live DB' : 'Cached DB',
+        sourceSelect: document.getElementById(liveStudio ? 'live-active-dataset-select' : 'editor-active-dataset-select'),
+        showDataset: true,
+      };
+    }
+    if (currentRole === 'monitor') {
+      return { title: 'Performance', label: 'Dataset', sourceSelect: null, showDataset: false };
+    }
+    return { title: 'System Settings', label: 'Dataset', sourceSelect: null, showDataset: false };
+  }
+
+  function syncNewsroomHeader() {
+    const ctx = resolveHeaderContext();
+    if (headerTitleEl) headerTitleEl.textContent = ctx.title;
+    if (headerDatasetWrap) headerDatasetWrap.style.display = ctx.showDataset ? 'inline-flex' : 'none';
+    if (headerDatasetLabel) headerDatasetLabel.textContent = ctx.label;
+    headerTargetSelect = ctx.sourceSelect;
+    if (headerDatasetSelect && ctx.sourceSelect) {
+      const opts = [...ctx.sourceSelect.options].map(o => new Option(o.textContent, o.value, o.defaultSelected, o.selected));
+      headerDatasetSelect.replaceChildren(...opts);
+      headerDatasetSelect.value = ctx.sourceSelect.value;
+      headerDatasetSelect.disabled = ctx.sourceSelect.disabled;
+    }
+  }
+  window.syncNewsroomHeader = syncNewsroomHeader;
+
+  headerDatasetSelect?.addEventListener('change', () => {
+    if (!headerTargetSelect) return;
+    headerTargetSelect.value = headerDatasetSelect.value;
+    headerTargetSelect.dispatchEvent(new Event('change', { bubbles: true }));
+  });
 
   let precompPicker;
   function applyReaderDataset(live, id, force = false) {
@@ -139,13 +228,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     const active = live ? activeTab === 'hybrid-lab' : activeTab !== 'hybrid-lab';
     if (!live && changed) State.set({activeSection: ''});
     const selectors = live ? [liveSelectTab] : [precompSelectTab, precompSelectSidebar];
-    selectors.forEach(select => { select.value = id; });
+    selectors.forEach(select => { if (select) select.value = id; });
     if (!live) updateRankingControls();
     State.set({[key]: id, ...(active ? {activeDataset: id} : {})});
     if (live) {
       HybridLab.setDataset(id, force);
+      if ((changed || force) && !State.get().activePrecompDataset) {
+        Hero.init();
+      }
     } else {
-      precompPicker.setDataset(id, force);
+      precompPicker?.setDataset(id, force);
       Tabs.setSimilarDataset(id, force);
       if (changed || force) {
         Tabs.clearArticlesCache();
@@ -156,14 +248,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     const badge = live ? liveStatsTab : precompStatsTab;
-    badge.textContent = id ? 'Loading…' : 'No dataset available';
-    if (!live) precompBadgeSidebar.textContent = id;
-    if (id) Api.dbHealth(id).then(data => {
-      if (State.get()[key] !== id) return;
-      const n = (data.total_articles || 0).toLocaleString();
-      badge.textContent = live ? n + ' articles' : n + ' articles · ' + (data.total_recommendations || 0).toLocaleString() + ' saved matches';
-    }).catch(() => { if (State.get()[key] === id) badge.textContent = 'Statistics unavailable'; });
+    if (badge) badge.textContent = id ? 'Loading…' : 'No dataset available';
+    if (!live && precompBadgeSidebar) precompBadgeSidebar.textContent = id;
+    if (id) {
+      Api.dbHealth(id).then(data => {
+        if (State.get()[key] !== id) return;
+        const n = (data.total_articles || 0).toLocaleString();
+        if (badge) {
+          badge.textContent = live ? `${n} articles` : `${n} articles · ${(data.total_recommendations || 0).toLocaleString()} saved matches`;
+        }
+      }).catch(() => { if (State.get()[key] === id && badge) badge.textContent = 'Statistics unavailable'; });
+    }
     if (active) refreshRandomizerContext();
+    syncNewsroomHeader();
   }
 
   window.setReaderDatasets = (type, datasets) => {
@@ -171,9 +268,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const saved = State.get()[live ? 'activeLiveDataset' : 'activePrecompDataset'];
     const id = datasets.some(d => d.id === saved) ? saved : datasets[0]?.id || '';
     for (const select of live ? [liveSelectTab] : [precompSelectTab, precompSelectSidebar]) {
-      select.replaceChildren(...datasets.map(d => {
-        return new Option((live ? '' : 'Cached · ') + d.name, d.id);
-      }));
+      if (!select) continue;
+      select.replaceChildren(...datasets.map(d => new Option((live ? '' : 'Cached · ') + d.name, d.id)));
       if (!datasets.length) select.add(new Option('No datasets available', ''));
       select.disabled = !datasets.length;
     }
@@ -181,9 +277,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (live && datasets.length && !State.get().activePrecompDataset && State.get().activeTab === 'similar') {
       Tabs.switchTab('hybrid-lab');
     }
+    if (currentRole === 'overview') refreshOverview();
   };
+
   for (const select of [precompSelectSidebar, precompSelectTab, liveSelectTab]) {
-    select.addEventListener('change', () => applyReaderDataset(select === liveSelectTab, select.value));
+    select?.addEventListener('change', () => applyReaderDataset(select === liveSelectTab, select.value));
   }
 
   if (topKSlider && topKValue) {
@@ -199,77 +297,32 @@ document.addEventListener('DOMContentLoaded', async () => {
         liveValue.textContent = String(val);
       }
     });
-    topKSlider.addEventListener('change', () => {
-      triggerActiveTabReload();
-    });
+    topKSlider.addEventListener('change', () => triggerActiveTabReload());
   }
 
   if (sectionFilter) {
-    sectionFilter.addEventListener('change', (e) => {
-      const sec = e.target.value;
-      Tabs.selectCategory(sec);
-    });
+    sectionFilter.addEventListener('change', (e) => Tabs.selectCategory(e.target.value));
   }
-
   if (methodSelect) {
-    methodSelect.addEventListener('change', (e) => {
-      State.set({ method: e.target.value });
-      triggerActiveTabReload();
-    });
+    methodSelect.addEventListener('change', (e) => { State.set({ method: e.target.value }); triggerActiveTabReload(); });
   }
-
   if (useBoostsToggle) {
-    useBoostsToggle.addEventListener('change', (e) => {
-      State.set({ useBoosts: e.target.checked });
-      triggerActiveTabReload();
-    });
+    useBoostsToggle.addEventListener('change', (e) => { State.set({ useBoosts: e.target.checked }); triggerActiveTabReload(); });
   }
-
   if (useDiversityToggle) {
-    useDiversityToggle.addEventListener('change', (e) => {
-      State.set({ diversify: e.target.checked });
-      triggerActiveTabReload();
-    });
+    useDiversityToggle.addEventListener('change', (e) => { State.set({ diversify: e.target.checked }); triggerActiveTabReload(); });
   }
 
-  // ─── 4. GLOBAL SEARCH BAR IN NAVBAR ────────────────────────────────────────
-  const globalSearchInput = document.getElementById('global-search-input');
-  const searchClearBtn = document.getElementById('search-clear-btn');
-
-  if (globalSearchInput) {
-    globalSearchInput.addEventListener('input', (e) => {
-      if (searchClearBtn) {
-        searchClearBtn.classList.toggle('hidden', !e.target.value);
-      }
-    });
-
-    globalSearchInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        const query = globalSearchInput.value.trim();
-        if (query) {
-          Tabs.performSearch(query);
-        }
-      }
-    });
-  }
-
-  if (searchClearBtn && globalSearchInput) {
-    searchClearBtn.addEventListener('click', () => {
-      globalSearchInput.value = '';
-      searchClearBtn.classList.add('hidden');
-      globalSearchInput.focus();
-    });
-  }
-
-  // ─── 5. RANDOMIZER BAR (RIGHT PANEL) ─────────────────────────────────────
+  // ─── 4. RANDOMIZER BAR ──────────────────────────────────────────────────────
   const randomizerFeed = document.getElementById('randomizer-feed');
   const randomizerShuffleBtn = document.getElementById('randomizer-shuffle-btn');
   const randomizerCountEl = document.getElementById('randomizer-count');
   const compactRandomizer = document.getElementById('compact-randomizer');
   const randomPanel = document.getElementById('randomizer-panel');
-  const readerLayout = randomPanel.parentElement;
-  const compactWidth = matchMedia('(max-width: 1200px)');
+  const readerLayout = randomPanel?.parentElement;
+  const compactWidth = matchMedia('(max-width: 1240px)');
   function placeRandomizer() {
+    if (!randomPanel || !compactRandomizer || !readerLayout) return;
     (compactWidth.matches ? compactRandomizer : readerLayout).append(randomPanel);
     compactRandomizer.open = false;
   }
@@ -279,6 +332,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   let randomRequest = 0, randomContext = '', randomTimer;
 
   function refreshRandomizerContext() {
+    if (!randomizerFeed || !randomizerShuffleBtn || !randomSearch) return;
     const {activeTab, activeLiveDataset, activePrecompDataset} = State.get();
     const live = activeTab === 'hybrid-lab';
     const dataset = live ? activeLiveDataset : activePrecompDataset;
@@ -288,10 +342,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     clearTimeout(randomTimer);
     const token = ++randomRequest;
     randomizerFeed.replaceChildren();
-    randomizerCountEl.textContent = '';
+    if (randomizerCountEl) randomizerCountEl.textContent = '';
     if (!live && activeTab !== 'similar') return;
-    const name = (live ? liveSelectTab : precompSelectTab).selectedOptions[0]?.textContent;
-    document.getElementById('randomizer-context').textContent = dataset ? name : 'Choose a database to find stories.';
+    const name = (live ? liveSelectTab : precompSelectTab)?.selectedOptions?.[0]?.textContent || '';
+    const ctxEl = document.getElementById('randomizer-context');
+    if (ctxEl) ctxEl.textContent = dataset ? name : 'Choose a database to find stories.';
     randomizerShuffleBtn.disabled = randomSearch.disabled = !dataset;
     if (!dataset) return;
     randomizerFeed.textContent = 'Loading articles…';
@@ -301,7 +356,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const data = await Api.articles({dataset, title, year: live ? HybridLab.selectedYear() : null, sort: 'random', perPage: 6});
         if (token !== randomRequest) return;
         if (data.error) throw new Error(data.error);
-        randomizerCountEl.textContent = data.total.toLocaleString() + (title ? ' matches' : ' articles');
+        if (randomizerCountEl) randomizerCountEl.textContent = `${data.total.toLocaleString()}${title ? ' matches' : ' articles'}`;
         randomizerFeed.replaceChildren();
         if (!data.articles.length) randomizerFeed.textContent = title ? 'No matching headlines.' : 'This database has no articles.';
         for (const article of data.articles) {
@@ -311,39 +366,77 @@ document.addEventListener('DOMContentLoaded', async () => {
           const heading = document.createElement('strong');
           heading.textContent = article.title;
           const meta = document.createElement('small');
-          meta.textContent = [article.section, article.date].filter(Boolean).join(' · ');
+          meta.textContent = [article.section, formatEditorialDate(article.date)].filter(Boolean).join(' · ');
           widget.append(meta, heading);
           widget.addEventListener('click', () => {
             if (token !== randomRequest) return;
-            compactRandomizer.open = false;
+            if (compactRandomizer) compactRandomizer.open = false;
             if (live) HybridLab.selectArticle(article);
             else Tabs.selectArticle(article);
           });
           randomizerFeed.append(widget);
         }
       } catch (err) {
-        if (token === randomRequest) randomizerFeed.textContent = 'Could not load stories. ' + err.message;
+        if (token === randomRequest) randomizerFeed.textContent = `Could not load stories. ${err.message}`;
       }
     }, title ? 180 : 0);
   }
-  randomizerShuffleBtn.addEventListener('click', refreshRandomizerContext);
-  randomSearch.addEventListener('input', refreshRandomizerContext);
+  randomizerShuffleBtn?.addEventListener('click', refreshRandomizerContext);
+  randomSearch?.addEventListener('input', refreshRandomizerContext);
   window.shuffleRandomizer = refreshRandomizerContext;
 
-  // ─── 6. HELPER: RELOAD ACTIVE TAB ──────────────────────────────────────────
   function triggerActiveTabReload() {
     Tabs.reloadCurrentTab();
   }
 
-  // ─── 7. SYSTEM INITIALIZATION & API BOOTSTRAP ─────────────────────────────
+  // ─── 5. OVERVIEW DASHBOARD ──────────────────────────────────────────────────
+  async function refreshOverview() {
+    try {
+      const [dsRes, recRes] = await Promise.all([
+        Api.listDatasets().catch(() => ({ datasets: [] })),
+        Api.monitoringRecords({ page: 1, perPage: 5 }).catch(() => ({ records: [] })),
+      ]);
+      const datasets = dsRes.datasets || [];
+      const cached = datasets.filter(d => d.pipeline_type === 'cached');
+      const live = datasets.filter(d => d.pipeline_type === 'live');
+      const totalArticles = datasets.reduce((sum, d) => sum + (Number(d.article_count) || 0), 0);
+      const activeDs = State.get().activePrecompDataset || State.get().activeLiveDataset || datasets[0]?.id || 'None';
+
+      const setEl = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+      setEl('ov-cached-count', String(cached.length));
+      setEl('ov-live-count', String(live.length));
+      setEl('ov-total-articles', totalArticles.toLocaleString());
+      setEl('ov-active-dataset-name', `Active: ${activeDs}`);
+      setEl('ov-db-status', 'Online');
+
+      const tbody = document.getElementById('ov-recent-activity-body');
+      const records = recRes.records || [];
+      if (tbody) {
+        if (!records.length) {
+          tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:var(--ink-muted);padding:14px;">No execution runs recorded yet.</td></tr>';
+        } else {
+          tbody.innerHTML = records.map(r => {
+            const stClass = r.status === 'completed' ? 'status-completed' : (r.status === 'failed' ? 'status-failed' : 'status-running');
+            return `<tr>
+              <td><strong>${escHtml(r.id)}</strong></td>
+              <td>${escHtml(r.job_type || '—')}</td>
+              <td>${escHtml(r.articles_total != null ? String(r.articles_total) : '—')}</td>
+              <td><span class="status-badge ${stClass}">${escHtml(r.status || 'unknown')}</span></td>
+            </tr>`;
+          }).join('');
+        }
+      }
+    } catch (_) {}
+  }
+
+  // ─── 6. SYSTEM INITIALIZATION ───────────────────────────────────────────────
   const loadingOverlay = document.getElementById('loading-overlay');
   const appContainer = document.getElementById('app');
   const loadingText = document.getElementById('loading-text');
 
   try {
-    if (loadingText) loadingText.textContent = 'Connecting to Recommendation Engine...';
+    if (loadingText) loadingText.textContent = 'Connecting to Recommendation Engine…';
 
-    // 1. Fetch Engine Status & News Categories in parallel for instant (<100ms) startup
     let statusData = null;
     let sectionsData = null;
     try {
@@ -354,7 +447,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       statusData = statusRes;
       sectionsData = sectionsRes;
     } catch (e) {
-      // Fallback retry if first attempt hit a transient network glitch
       statusData = await Api.status();
       sectionsData = await Api.sections().catch(() => ({ sections: [] }));
     }
@@ -363,23 +455,21 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const engineNameEl = document.getElementById('engine-name');
     const totalArticlesEl = document.getElementById('total-articles');
-    if (engineNameEl) engineNameEl.textContent = statusData.engine || 'RecSys v1.0';
+    if (engineNameEl) engineNameEl.textContent = statusData.engine || 'PostgreSQL';
     if (totalArticlesEl) totalArticlesEl.textContent = `${(statusData.total_articles || 0).toLocaleString()} stories`;
 
     const sections = (sectionsData && sectionsData.sections) || [];
     State.set({ allSections: sections });
 
-    // Populate Sidebar Category Dropdown
     if (sectionFilter) {
       sections.forEach(sec => {
         const opt = document.createElement('option');
         opt.value = sec;
-        opt.textContent = sec.charAt(0).toUpperCase() + sec.slice(1);
+        opt.textContent = titleCase(sec);
         sectionFilter.appendChild(opt);
       });
     }
 
-    // Initialize Tabs & subcomponents
     Tabs.init();
     HybridLab.init();
     HybridLab.setDataset('');
@@ -389,11 +479,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       Tabs.populateCategoryPills(sections);
     }
 
-    // Role Switcher Controller (Editor vs Reader vs Monitor)
-    const roleEditorBtn = document.getElementById('role-btn-editor');
-    const roleReaderBtn = document.getElementById('role-btn-reader');
-    const roleMonitorBtn = document.getElementById('role-btn-monitor');
-    const roleAdminBtn = document.getElementById('role-btn-admin');
+    const overviewView = document.getElementById('overview-view');
     const editorView = document.getElementById('editor-view');
     const readerView = document.getElementById('reader-view');
     const monitorView = document.getElementById('monitoring-view');
@@ -401,7 +487,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     const readerEmptyBanner = document.getElementById('reader-empty-banner');
     const btnEmptyGotoEditor = document.getElementById('btn-empty-goto-editor');
 
-    // Background asynchronous component initialization (non-blocking)
     setTimeout(() => {
       Hero.init().catch(e => console.warn('Hero init skipped:', e.message));
       Editor.init().catch(e => console.warn('Editor init skipped:', e.message));
@@ -412,57 +497,75 @@ document.addEventListener('DOMContentLoaded', async () => {
         Compare.init();
       }
       if (typeof AdminControl !== 'undefined') AdminControl.init();
+      refreshOverview();
     }, 50);
-
 
     async function refreshReaderStatus() {
       const id = State.get().activePrecompDataset;
+      if (!id) return;
       const data = await Api.status('', id);
       if (State.get().activePrecompDataset !== id) return;
       State.set({engineInfo: data, allSections: data.sections});
-      engineNameEl.textContent = data.engine;
-      totalArticlesEl.textContent = data.total_articles.toLocaleString() + ' stories';
-      readerEmptyBanner.classList.toggle('hidden', !data.database_empty);
-      sectionFilter.replaceChildren(new Option('All', ''), ...data.sections.map(sec => new Option(sec, sec)));
-      if (!data.sections.includes(State.get().activeSection)) State.set({activeSection: ''});
-      sectionFilter.value = State.get().activeSection;
+      if (engineNameEl) engineNameEl.textContent = data.engine;
+      if (totalArticlesEl) totalArticlesEl.textContent = `${data.total_articles.toLocaleString()} stories`;
+      readerEmptyBanner?.classList.toggle('hidden', !data.database_empty);
+      if (sectionFilter) {
+        sectionFilter.replaceChildren(new Option('All', ''), ...data.sections.map(sec => new Option(titleCase(sec), sec)));
+        if (!data.sections.includes(State.get().activeSection)) State.set({activeSection: ''});
+        sectionFilter.value = State.get().activeSection;
+      }
       Tabs.populateCategoryPills(data.sections);
     }
     window.checkReaderDatabaseState = refreshReaderStatus;
+
     async function setAppRole(role) {
-      const isEditor = role === 'editor';
-      const isReader = role === 'reader';
-      const isMonitor = role === 'monitor';
-      const isAdmin = role === 'admin';
+      const normalized = ['overview', 'reader', 'editor', 'compare', 'monitor', 'admin'].includes(role)
+        ? role
+        : 'overview';
+      currentRole = normalized;
 
-      if (roleEditorBtn) roleEditorBtn.classList.toggle('active', isEditor);
-      if (roleReaderBtn) roleReaderBtn.classList.toggle('active', isReader);
-      if (roleMonitorBtn) roleMonitorBtn.classList.toggle('active', isMonitor);
-      if (roleAdminBtn) roleAdminBtn.classList.toggle('active', isAdmin);
+      const isOverview = normalized === 'overview';
+      const isReader = normalized === 'reader';
+      const isCompare = normalized === 'compare';
+      const isEditor = normalized === 'editor';
+      const isMonitor = normalized === 'monitor';
+      const isAdmin = normalized === 'admin';
 
-      if (editorView) editorView.classList.toggle('hidden', !isEditor);
-      if (readerView) readerView.classList.toggle('hidden', !isReader);
-      if (monitorView) monitorView.classList.toggle('hidden', !isMonitor);
-      if (adminView) adminView.classList.toggle('hidden', !isAdmin);
-      localStorage.setItem('app_role', role);
+      document.querySelectorAll('.global-nav-item').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.nav === normalized);
+      });
 
-      if (isMonitor) {
-        if (typeof Monitoring !== 'undefined') Monitoring.activate();
-      } else {
-        if (typeof Monitoring !== 'undefined') Monitoring.deactivate();
-      }
+      overviewView?.classList.toggle('hidden', !isOverview);
+      editorView?.classList.toggle('hidden', !isEditor);
+      readerView?.classList.toggle('hidden', !(isReader || isCompare));
+      monitorView?.classList.toggle('hidden', !isMonitor);
+      adminView?.classList.toggle('hidden', !isAdmin);
+
+      localStorage.setItem('app_role', normalized);
+      closeMobileSidebar();
+
+      if (isMonitor) Monitoring?.activate();
+      else Monitoring?.deactivate();
+
       if (typeof AdminControl !== 'undefined') {
         if (isAdmin) AdminControl.activate();
         else AdminControl.deactivate();
       }
 
-      if (isEditor) {
+      if (isOverview) {
+        refreshOverview();
+        Hero.init().catch(() => {});
+      } else if (isEditor) {
         Editor.refreshDbHealth();
+      } else if (isCompare) {
+        Tabs.switchTab('compare');
       } else if (isReader) {
+        if (State.get().activeTab === 'compare') Tabs.switchTab('similar');
         refreshReaderStatus().catch(e => console.warn(e.message));
         refreshRandomizerContext();
         if (State.get().activeTab === 'similar') Tabs.populateArticlePicker();
       }
+      syncNewsroomHeader();
     }
 
     window.setAppRole = setAppRole;
@@ -478,47 +581,65 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     };
 
-    if (roleEditorBtn) roleEditorBtn.addEventListener('click', () => setAppRole('editor'));
-    if (roleReaderBtn) roleReaderBtn.addEventListener('click', () => setAppRole('reader'));
-    if (roleMonitorBtn) roleMonitorBtn.addEventListener('click', () => setAppRole('monitor'));
-    if (roleAdminBtn) roleAdminBtn.addEventListener('click', () => setAppRole('admin'));
-    if (btnEmptyGotoEditor) btnEmptyGotoEditor.addEventListener('click', () => setAppRole('editor'));
+    // Global Sidebar Navigation Clicks
+    document.querySelectorAll('.global-nav-item[data-nav]').forEach(btn => {
+      btn.addEventListener('click', () => setAppRole(btn.dataset.nav));
+    });
 
-    // Default to editor if database is empty, otherwise restore saved role
+    // Overview Quick Links
+    document.getElementById('ov-btn-precomp')?.addEventListener('click', () => {
+      Tabs.switchTab('similar');
+      setAppRole('reader');
+    });
+    document.getElementById('ov-btn-live')?.addEventListener('click', () => {
+      setAppRole('reader');
+      Tabs.switchTab('hybrid-lab');
+    });
+    document.getElementById('ov-goto-discover')?.addEventListener('click', () => setAppRole('reader'));
+    document.getElementById('ov-goto-perf')?.addEventListener('click', () => setAppRole('monitor'));
+    document.querySelectorAll('[data-ov-nav]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.ovNav;
+        if (target === 'precomp') { Tabs.switchTab('similar'); setAppRole('reader'); }
+        else if (target === 'live') { setAppRole('reader'); Tabs.switchTab('hybrid-lab'); }
+        else if (target === 'search') { setAppRole('reader'); Tabs.switchTab('search'); }
+        else if (target === 'editor') setAppRole('editor');
+        else if (target === 'compare') setAppRole('compare');
+        else if (target === 'admin') setAppRole('admin');
+      });
+    });
+
+    btnEmptyGotoEditor?.addEventListener('click', () => setAppRole('editor'));
+
+    // Also sync header when Data Studio switches between Cached & Live
+    document.getElementById('tab-btn-cached')?.addEventListener('click', () => setTimeout(syncNewsroomHeader, 20));
+    document.getElementById('tab-btn-live')?.addEventListener('click', () => setTimeout(syncNewsroomHeader, 20));
+
+    const savedRole = localStorage.getItem('app_role');
     const initialRole = (!statusData || statusData.database_empty || statusData.total_articles === 0)
-      ? 'editor'
-      : (localStorage.getItem('app_role') || 'editor');
+      ? 'overview'
+      : (savedRole || 'overview');
     setAppRole(initialRole);
 
-    // Reveal App
     if (loadingOverlay) loadingOverlay.classList.add('fade-out');
     if (appContainer) appContainer.classList.remove('hidden');
-
-    setTimeout(() => {
-      if (loadingOverlay) loadingOverlay.remove();
-    }, 400);
-
+    setTimeout(() => { try { loadingOverlay?.remove(); } catch (_) {} }, 350);
 
   } catch (err) {
     console.error('Failed to initialize app with backend:', err);
-    // Only a genuine network failure means the API server is unreachable. Any
-    // other exception (e.g. a JavaScript ReferenceError in a frontend module)
-    // used to be reported as "Backend offline", which sent debugging in the
-    // wrong direction. Distinguish the two so the real cause is visible.
     const msg = String(err && err.message ? err.message : err);
-    const isNetworkError = (err instanceof TypeError) &&
-      /fetch|network|load failed|failed to fetch/i.test(msg);
+    const isNetworkError = (err instanceof TypeError) && /fetch|network|load failed|failed to fetch/i.test(msg);
     const title = isNetworkError ? 'Could not connect to API backend' : 'Frontend failed to initialize';
     const hint = isNetworkError
       ? 'Ensure the server is running: <code>python api/server.py</code>'
-      : 'The API responded, but a frontend script threw an error. Open the browser console for details.';
+      : 'The API responded, but a frontend script threw an error.';
 
     if (loadingText) {
       loadingText.innerHTML = `
-        <span style="color:#ef4444;font-weight:600">${title}</span><br/>
-        <small style="color:var(--text-muted);font-size:0.8rem">${msg || 'Unknown error'}</small><br/>
-        <small style="color:var(--text-muted);font-size:0.75rem">${hint}</small><br/>
-        <button onclick="location.reload()" style="margin-top:12px;padding:6px 14px;background:#3b82f6;color:white;border:none;border-radius:6px;cursor:pointer;font-size:0.85rem">🔄 Retry Now</button>
+        <span style="color:var(--status-error);font-weight:600">${escHtml(title)}</span><br/>
+        <small style="color:var(--ink-secondary);font-size:0.8rem">${escHtml(msg || 'Unknown error')}</small><br/>
+        <small style="color:var(--ink-muted);font-size:0.75rem">${hint}</small><br/>
+        <button onclick="location.reload()" class="btn btn-primary btn-sm" style="margin-top:12px;">Retry Now</button>
       `;
     }
 
@@ -526,12 +647,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (loadingOverlay) loadingOverlay.classList.add('fade-out');
       if (appContainer) appContainer.classList.remove('hidden');
       showToast(
-        isNetworkError
-          ? 'Backend offline. Please start the API server with: python api/server.py'
-          : `Frontend initialization error: ${msg}`,
+        isNetworkError ? 'Backend offline. Start API server: python api/server.py' : `Initialization error: ${msg}`,
         'warn',
         7000
       );
-    }, 2000);
+    }, 1800);
   }
 });

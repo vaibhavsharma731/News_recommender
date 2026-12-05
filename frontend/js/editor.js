@@ -815,9 +815,9 @@ const Editor = (() => {
   function setLivePillActive(id) {
     const el = document.getElementById(id);
     if (el) {
-      el.style.background = 'rgba(13,148,136,0.25)';
-      el.style.borderColor = '#2dd4bf';
-      el.style.color = '#2dd4bf';
+      el.style.background = 'var(--accent-tint)';
+      el.style.borderColor = 'var(--accent-primary)';
+      el.style.color = 'var(--accent-primary)';
       el.style.fontWeight = '700';
     }
   }
@@ -825,9 +825,9 @@ const Editor = (() => {
   function setLivePillDone(id) {
     const el = document.getElementById(id);
     if (el) {
-      el.style.background = 'rgba(16,185,129,0.18)';
-      el.style.borderColor = '#10b981';
-      el.style.color = '#10b981';
+      el.style.background = 'rgba(65, 101, 77, 0.1)';
+      el.style.borderColor = 'var(--status-success)';
+      el.style.color = 'var(--status-success)';
       el.style.fontWeight = '600';
     }
   }
@@ -846,7 +846,7 @@ const Editor = (() => {
     if (dom.liveCsvProgress) dom.liveCsvProgress.style.display = 'block';
     if (dom.liveCsvStatusText) {
       dom.liveCsvStatusText.innerHTML = `
-        <span class="spinner" style="width:14px;height:14px;border:2px solid rgba(45,212,191,0.2);border-top-color:#2dd4bf;border-radius:50%;animation:spin 0.8s linear infinite;display:inline-block;"></span>
+        <span class="spinner" style="width:14px;height:14px;border:2px solid var(--border-color);border-top-color:var(--accent-primary);border-radius:50%;animation:spin 0.8s linear infinite;display:inline-block;"></span>
         Uploading &amp; validating <strong>${escHtml(selectedLiveFile.name)}</strong>...
       `;
     }
@@ -1040,8 +1040,8 @@ const Editor = (() => {
                   <span><strong>📅 Uploaded:</strong> ${whenStr}</span>
                   <span><strong>Finished:</strong> ${formatWhen(job.updated_at)}</span>
                   <span>&middot;</span>
-                  <span class="badge" style="background:rgba(99,102,241,0.15);color:#818cf8;border:1px solid rgba(99,102,241,0.3);padding:3px 8px;font-weight:700;">
-                    ⏱️ Time Taken: ${durStr}
+                  <span class="badge">
+                    Time Taken: ${durStr}
                   </span>
                 </div>
                 <div style="font-size:0.83rem;color:var(--text-secondary);">
@@ -1160,7 +1160,7 @@ const Editor = (() => {
         setLivePillActive('live-node-embed');
       }
 
-      const spinnerHtml = `<span class="spinner" style="width:14px;height:14px;border:2px solid rgba(45,212,191,0.2);border-top-color:#2dd4bf;border-radius:50%;animation:spin 0.8s linear infinite;display:inline-block;vertical-align:middle;margin-right:6px;"></span>`;
+      const spinnerHtml = `<span class="spinner" style="width:14px;height:14px;border:2px solid var(--border-color);border-top-color:var(--accent-primary);border-radius:50%;animation:spin 0.8s linear infinite;display:inline-block;vertical-align:middle;margin-right:6px;"></span>`;
 
       // Both live cards mirror the same job; only the active one owns the log.
       [ui, other].forEach(u => {
@@ -1215,11 +1215,11 @@ const Editor = (() => {
           const fileName = job.filename || selectedLiveFile?.name || 'Live Batch Upload';
 
           const successHtml = `
-            🎉 <strong>Completed!</strong> 📄 ${escHtml(fileName)} &middot; 📅 ${whenStr} &middot;
-            <span class="badge" style="background:rgba(13,148,136,0.15);color:#2dd4bf;border:1px solid rgba(13,148,136,0.3);padding:2px 7px;font-weight:700;">
-              ⏱️ Time Taken: ${durStr}
+            <strong>Completed</strong> · ${escHtml(fileName)} · ${whenStr} ·
+            <span class="badge">
+              Time Taken: ${durStr}
             </span>
-            <div style="font-size:0.78rem;color:var(--text-muted);margin-top:4px;">
+            <div style="font-size:0.78rem;color:var(--ink-secondary);margin-top:4px;">
               ${escHtml(detail)}
             </div>
           `;
@@ -1536,8 +1536,8 @@ const Editor = (() => {
             </td>
             <td><strong>${articlesCell}</strong></td>
             <td>
-              <span class="badge" style="background:rgba(99,102,241,0.12);color:#818cf8;border:1px solid rgba(99,102,241,0.25);font-weight:700;font-size:0.78rem;padding:3px 8px;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;">
-                <span>⏱️</span> ${durationStr}
+              <span class="badge">
+                ${durationStr}
               </span>
               <div style="font-size:0.7rem;color:var(--text-secondary);margin-top:4px;">
                 Forward: ${job.stage_timings?.rerank_ms == null ? 'not recorded' : formatDuration(job.stage_timings.rerank_ms / 1000)}<br>
@@ -1607,18 +1607,16 @@ const Editor = (() => {
               <div style="font-weight:600;font-size:0.79rem;color:var(--text-primary);white-space:nowrap;">${uploadDate}</div>
             </td>
             <td>
-              <div class="job-file" style="font-weight:700;color:#2dd4bf;display:flex;align-items:center;gap:6px;">
-                <span>🚀</span> ${escHtml(fileName)}
+              <div class="job-file" style="font-weight:600;color:var(--ink-primary);">
+                ${escHtml(fileName)}
               </div>
-              <div class="job-id" style="font-size:0.7rem;color:var(--text-muted);font-family:var(--font-mono);">${escHtml(job.id)}</div>
+              <div class="job-id" style="font-size:0.7rem;color:var(--ink-muted);font-family:var(--font-mono);">${escHtml(job.id)}</div>
             </td>
             <td><strong>${job.processed_articles || job.total_articles || 0}</strong></td>
             <td>
-              <span class="badge" style="background:rgba(13,148,136,0.12);color:#2dd4bf;border:1px solid rgba(13,148,136,0.25);font-weight:700;font-size:0.78rem;padding:3px 8px;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;">
-                <span>⏱️</span> ${durationStr}
-              </span>
+              <span class="badge">${durationStr}</span>
             </td>
-            <td><span style="color:#34d399;font-weight:700;font-size:0.78rem;">${throughput}</span></td>
+            <td><span style="color:var(--status-success);font-weight:600;font-size:0.78rem;">${throughput}</span></td>
             <td><span class="stat-badge ${badgeClass}">${job.status}</span></td>
             <td>
               <button type="button" class="btn btn-secondary btn-inspect-live-mon" data-id="${job.id}" style="font-size:0.72rem;padding:3px 8px;">

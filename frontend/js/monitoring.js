@@ -290,16 +290,58 @@ const Monitoring = (() => {
           if (v > 0) {
             const chip = document.createElement('span');
             chip.className = 'status-badge';
-            chip.style.background = 'rgba(255,255,255,0.04)';
-            chip.style.border = '1px solid var(--border-subtle)';
-            chip.style.color = 'var(--text-secondary)';
-            chip.innerHTML = `${labels[k] || k}: <strong style="color:var(--text-primary);margin-left:4px;">${v} ms</strong>`;
+            chip.innerHTML = `${labels[k] || k}: <strong style="color:var(--ink-primary);margin-left:4px;">${v} ms</strong>`;
             dom.liveStageTags.appendChild(chip);
           }
         }
       }
     } catch (e) {
       console.warn('Live stats fetch warning:', e);
+    }
+  }
+
+  // ─── Restrained SVG Execution Trend Chart ─────────────────────────────────
+
+  function renderExecutionTrendChart(records) {
+    const svg = document.getElementById('mon-exec-chart');
+    const caption = document.getElementById('mon-chart-caption');
+    if (!svg) return;
+    const pts = (records || [])
+      .slice(0, 20)
+      .reverse()
+      .map((r) => ({
+        val: r.duration_s != null ? Number(r.duration_s) * 1000 : (r.duration_ms != null ? Number(r.duration_ms) : null),
+        rps: r.throughput_rps != null ? Number(r.throughput_rps) : null,
+      }))
+      .filter((p) => Number.isFinite(p.val));
+
+    if (pts.length < 2) {
+      svg.innerHTML = '<text x="320" y="64" text-anchor="middle" fill="#7A7D76" font-size="12" font-family="Inter, sans-serif">At least two recorded execution runs are needed to plot a duration trend.</text>';
+      if (caption) caption.textContent = `${pts.length} recorded run${pts.length === 1 ? '' : 's'} with duration`;
+      return;
+    }
+
+    const W = 640, H = 120, padX = 16, padY = 14;
+    const maxV = Math.max(...pts.map((p) => p.val), 1);
+    const minV = Math.min(...pts.map((p) => p.val), 0);
+    const span = Math.max(maxV - minV, 1);
+
+    const coords = pts.map((p, idx) => {
+      const x = padX + (idx / (pts.length - 1)) * (W - padX * 2);
+      const y = H - padY - ((p.val - minV) / span) * (H - padY * 2);
+      return { x: x.toFixed(1), y: y.toFixed(1), val: p.val };
+    });
+
+    const polyline = coords.map((c) => `${c.x},${c.y}`).join(' ');
+    const dots = coords.map((c) => `<circle cx="${c.x}" cy="${c.y}" r="3" fill="#A52228"><title>${Math.round(c.val)} ms</title></circle>`).join('');
+    svg.innerHTML = `
+      <line x1="${padX}" y1="${H - padY}" x2="${W - padX}" y2="${H - padY}" stroke="#DFDED7" stroke-width="1" />
+      <line x1="${padX}" y1="${padY}" x2="${W - padX}" y2="${padY}" stroke="#DFDED7" stroke-dasharray="3,3" stroke-width="1" />
+      <polyline fill="none" stroke="#A52228" stroke-width="2" points="${polyline}" />
+      ${dots}
+    `;
+    if (caption) {
+      caption.textContent = `Last ${pts.length} runs · range ${Math.round(minV)}–${Math.round(maxV)} ms`;
     }
   }
 
@@ -332,10 +374,12 @@ const Monitoring = (() => {
       if (dom.nextBtn) dom.nextBtn.disabled = currentPage >= pages;
 
       if (records.length === 0) {
+        renderExecutionTrendChart([]);
         dom.historyBody.innerHTML = '<tr><td colspan="11" style="text-align:center;padding:20px;color:var(--text-muted)">No execution records found matching filters.</td></tr>';
         return;
       }
 
+      renderExecutionTrendChart(records);
       dom.historyBody.innerHTML = '';
       records.forEach(r => {
         const tr = document.createElement('tr');
@@ -417,7 +461,7 @@ const Monitoring = (() => {
       let waterfallHtml = '';
       if (r.stage_timings && Object.keys(r.stage_timings).length > 0) {
         const total = r.duration_ms || Object.values(r.stage_timings).reduce((a, b) => a + b, 0);
-        const palette = ['#38bdf8', '#a855f7', '#ec4899', '#f59e0b', '#22c55e', '#6366f1', '#14b8a6'];
+        const palette = ['#20211F', '#A52228', '#41654D', '#62655F', '#946B24', '#3B5B6D', '#7A7D76'];
         let idx = 0;
         const segs = Object.entries(r.stage_timings).map(([stg, ms]) => {
           const pct = Math.max((ms / total) * 100, 2);

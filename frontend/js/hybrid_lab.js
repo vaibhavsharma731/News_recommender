@@ -1,15 +1,17 @@
-/** Explicit, uncached article-to-article evaluation for a registered live dataset. */
+/**
+ * hybrid_lab.js — Editorial Live Recommendations Workspace (Zero-Model PostgreSQL Retrieval).
+ */
 const HybridLab = (() => {
   const byId = id => document.getElementById(id);
   const stages = {
     source_lookup: 'Database connection and source lookup',
     source_preparation: 'Source preparation',
     retrieval_setup: 'Retrieval setup',
-    dense: 'Dense vector retrieval (adaptive exact KNN / HNSW)',
+    dense: 'Dense vector retrieval (exact KNN / HNSW)',
     lexical: 'Story term retrieval (GIN)',
     identifiers: 'Story identifier retrieval',
     editorial_links: 'Editorial link lookup',
-    candidate_merge_and_load: 'Candidate merge and article loading',
+    candidate_merge_and_load: 'Candidate merge and loading',
     eligibility: 'Story eligibility',
     scoring_and_freshness: 'Relevance and freshness scoring',
     metadata_boosts: 'Section and popularity boosts',
@@ -19,7 +21,9 @@ const HybridLab = (() => {
     section_reading: 'Additional section recommendations',
     evidence_and_response: 'Evidence and response assembly',
   };
+
   let picker, dataset, article, version = 0;
+  let lastPayload = null;
 
   function element(tag, value, className) {
     const el = document.createElement(tag);
@@ -30,27 +34,74 @@ const HybridLab = (() => {
 
   function resetReport() {
     ++version;
+    lastPayload = null;
     byId('live-run').disabled = !article || !dataset;
-    byId('live-duration').textContent = '';
-    byId('live-result-count').textContent = '';
-    byId('live-timing').textContent = 'Run a source article to measure each stage.';
-    byId('live-results').textContent = 'Results appear after a live run.';
+    byId('live-duration').textContent = '—';
+    byId('live-result-count').textContent = '—';
+    const dsSelect = byId('hybrid-lab-dataset-select');
+    const dsLabel = dsSelect?.selectedOptions?.[0]?.textContent || dataset || '—';
+    const summaryDs = byId('live-summary-dataset');
+    if (summaryDs) summaryDs.textContent = dsLabel;
+    byId('live-timing').textContent = 'Run a source article to inspect stage timings.';
+    byId('live-results').textContent = 'Select a source article and click Generate Recommendations.';
   }
 
   function selectArticle(value, runNow = true) {
     article = value;
     picker.highlight(article?.id);
-    byId('live-source-title').textContent = article?.title || 'Choose an article';
-    byId('live-source-meta').textContent = article ? [article.section, article.date].filter(Boolean).join(' · ') : '';
-    byId('live-source-description').textContent = article?.snippet || article?.description || '';
+
+    const card = byId('live-source-card');
+    const media = byId('live-source-media');
+    const link = byId('live-source-link');
+
+    if (card) card.classList.toggle('no-article', !article);
+    byId('live-source-title').textContent = article?.title || 'Choose an article from the archive';
+
+    const metaParts = article
+      ? [titleCase(article.section || ''), titleCase(article.subsection || ''), formatEditorialDate(article.date)].filter(Boolean)
+      : [];
+    byId('live-source-meta').textContent = metaParts.join(' · ');
+    byId('live-source-description').textContent = article?.description || article?.snippet || '';
+
+    if (media) {
+      media.replaceChildren();
+      if (article) {
+        media.classList.remove('hidden');
+        if (article.image) {
+          const img = document.createElement('img');
+          img.src = article.image;
+          img.alt = article.title || '';
+          img.loading = 'lazy';
+          img.addEventListener('error', () => {
+            media.innerHTML = '<div class="editorial-thumb-placeholder">No Image</div>';
+          });
+          media.appendChild(img);
+        } else {
+          media.innerHTML = '<div class="editorial-thumb-placeholder">No Image</div>';
+        }
+      } else {
+        media.classList.add('hidden');
+      }
+    }
+
+    if (link) {
+      if (article && isSafeHttpUrl(article.url)) {
+        link.href = article.url;
+        link.classList.remove('hidden');
+      } else {
+        link.removeAttribute('href');
+        link.classList.add('hidden');
+      }
+    }
+
     resetReport();
     if (article && runNow) queueMicrotask(run);
   }
 
   function renderTiming(timings, elapsed) {
     const target = byId('live-timing');
-    byId('live-duration').textContent = `${timings.total_ms.toFixed(2)} ms pipeline`;
-    const meta = element('p', `${elapsed.toFixed(1)} ms browser round trip · ${timings.candidate_count} candidates · ${timings.eligible_count} eligible`, 'time-meta');
+    byId('live-duration').textContent = `${timings.total_ms.toFixed(2)} ms`;
+    const meta = element('p', `${elapsed.toFixed(1)} ms round trip · ${timings.candidate_count} candidates · ${timings.eligible_count} eligible`, 'time-meta');
     const table = document.createElement('table');
     table.className = 'latency-table';
     table.innerHTML = '<thead><tr><th scope="col">Pipeline stage</th><th scope="col">Duration (ms)</th></tr></thead>';
@@ -71,110 +122,79 @@ const HybridLab = (() => {
     target.replaceChildren(meta, table);
   }
 
-  function storyTitle(story) {
-    const title = element('h4', story.title);
-    if (/^https?:\/\//i.test(story.url || '')) {
-      const link = element('a', story.title);
-      link.href = story.url;
-      link.target = '_blank';
-      link.rel = 'noopener';
-      title.replaceChildren(link);
+  function sortedRecs(recs) {
+    const mode = byId('live-result-sort')?.value || 'backend';
+    const copy = (recs || []).slice();
+    if (mode === 'newest') {
+      copy.sort((a, b) => new Date((b.article || b).date || 0) - new Date((a.article || a).date || 0));
+    } else if (mode === 'oldest') {
+      copy.sort((a, b) => new Date((a.article || a).date || 0) - new Date((b.article || b).date || 0));
     }
-    return title;
+    return copy;
   }
 
-  function renderResults(recs, fallback) {
+  function renderResults(payload) {
+    lastPayload = payload;
+    const recs = sortedRecs(payload.recommendations || []);
+    const fallback = payload.fallback;
+    const timings = payload.timings;
     const list = byId('live-results');
     const additional = fallback?.items || [];
     const requested = State.get().topK;
+
     byId('live-result-count').textContent = `${recs.length} of ${requested}`;
+    const dsSelect = byId('hybrid-lab-dataset-select');
+    const summaryDs = byId('live-summary-dataset');
+    const summaryMode = byId('live-summary-mode');
+    if (summaryDs) summaryDs.textContent = dsSelect?.selectedOptions?.[0]?.textContent || dataset || '—';
+    if (summaryMode) summaryMode.textContent = payload.method || 'live_story_hybrid';
+
     list.replaceChildren();
     if (!recs.length && !additional.length) {
-      list.textContent = 'No recommendations found for this story across all years in the selected database.';
+      list.innerHTML = '<div style="padding:18px;color:var(--ink-secondary);">No related stories passed the live eligibility rules for this article.</div>';
       return;
     }
 
-    const tray = document.createElement('section');
-    tray.className = 'recommendation-tray recommendation-tray-live';
-    const header = document.createElement('header');
-    header.className = 'tray-header';
-    header.append(
-      element('span', 'In focus · live', 'tray-kicker'),
-      element('h3', article?.title || 'Selected story', 'tray-source-title'),
-    );
-    const grid = document.createElement('div');
-    grid.className = 'tray-grid';
-    const sourceCopy = document.createElement('div');
-    sourceCopy.className = 'tray-source-copy';
-    sourceCopy.append(
-      element('span', [article?.date, article?.section].filter(Boolean).join(' · ') || 'Recent', 'tray-source-meta'),
-      element('p', article?.snippet || article?.description || ''),
-    );
-    if (/^https?:\/\//i.test(article?.url || '')) {
-      const sourceLink = element('a', 'Read source story');
-      sourceLink.className = 'feed-read-link';
-      sourceLink.href = article.url;
-      sourceLink.target = '_blank';
-      sourceLink.rel = 'noopener';
-      sourceCopy.append(sourceLink);
+    if (recs.length) {
+      const resultsWrap = document.createElement('div');
+      resultsWrap.className = 'live-results-list';
+      recs.forEach((rec, idx) => {
+        resultsWrap.appendChild(buildEditorialArticleRow(rec, {
+          index: idx,
+          sourceArticle: payload.source_article || article,
+          mode: 'live',
+          allItems: recs,
+          timings,
+          dataset,
+        }));
+      });
+      list.appendChild(resultsWrap);
+    } else {
+      list.appendChild(element('p', 'No strong related stories passed the live eligibility rules.', 'feed-recs-empty'));
     }
-    const media = document.createElement('div');
-    media.className = 'tray-source-media';
-    media.append(element('span', 'NEWS', 'tray-media-fallback'));
-    if (article?.image) {
-      const image = document.createElement('img');
-      image.src = article.image;
-      image.alt = '';
-      image.loading = 'lazy';
-      image.addEventListener('error', () => image.remove());
-      media.append(image);
-    }
-    const related = document.createElement('div');
-    related.className = 'tray-recommendations';
-    related.setAttribute('aria-label', 'Live recommended stories');
-    for (const rec of recs) {
-      const story = rec.article;
-      const item = document.createElement('article');
-      item.className = 'tray-row live-tray-row';
-      item.append(element('span', String(rec.rank), 'tray-rank'));
-      const content = document.createElement('div');
-      content.className = 'tray-row-copy';
-      const title = storyTitle(story);
-      const score = rec.confidence_band === 'RAW' ? `Raw score ${rec.score.toFixed(3)}` : `${Math.round(rec.score * 100)}% calibrated confidence`;
-      const date = story.date ? new Date(story.date).toLocaleDateString(undefined, {timeZone:'Asia/Kolkata'}) : '';
-      const label = rec.evidence.qualification === 'broader_topic' ? 'Broader topic' : '';
-      content.append(title, element('small', [label, story.section, date, score].filter(Boolean).join(' · ')));
-      const evidence = document.createElement('details');
-      evidence.append(element('summary', 'Ranking evidence'), element('p', rec.evidence.summary),
-        element('p', `Retrieval signals · ${rec.evidence.retrieval_branches.map(s => s.replaceAll('_', ' ')).join(', ')}`),
-        element('p', `Relevance rank ${rec.rank_raw} · Final rank ${rec.rank}`));
-      for (const [key, value] of Object.entries(rec.evidence.score_breakdown)) {
-        if (key === 'freshness') continue; // Alias of recency_multiplier in the API.
-        evidence.append(element('p', `${key.replaceAll('_', ' ')} · ${value}`));
-      }
-      if (rec.evidence.freshness_reference_date) {
-        const reference = new Date(rec.evidence.freshness_reference_date).toLocaleDateString(undefined, {timeZone:'Asia/Kolkata'});
-        evidence.append(element('p', `Recency is measured from the newest eligible article (${reference}).`));
-      }
-      content.append(evidence);
-      item.append(content);
-      related.append(item);
-    }
-    if (!recs.length) related.append(element('p', 'No strong related stories passed the live eligibility rules.', 'feed-recs-empty'));
-    grid.append(sourceCopy, media, related);
-    tray.append(header, grid, element('footer', `${recs.length} eligible related stories · PostgreSQL live retrieval`, 'tray-footer'));
-    list.append(tray);
+
     if (additional.length) {
       const fallbackBlock = document.createElement('section');
       fallbackBlock.className = 'live-fallback-block';
       fallbackBlock.append(element('h4', fallback.heading), element('p', fallback.note));
+      const grid = document.createElement('div');
+      grid.className = 'feed-fallback-grid';
       for (const story of additional) {
-        const item = document.createElement('article');
-        item.className = 'live-result';
-        item.append(storyTitle(story), element('p', story.date));
-        fallbackBlock.append(item);
+        const item = document.createElement('a');
+        item.className = 'feed-fallback-item';
+        if (isSafeHttpUrl(story.url)) {
+          item.href = story.url;
+          item.target = '_blank';
+          item.rel = 'noopener';
+        }
+        item.innerHTML = `
+          <span class="feed-fallback-sec">${escHtml((story.section || 'General').toUpperCase())}</span>
+          <span class="feed-fallback-hl">${escHtml(story.title || 'Untitled story')}</span>
+          <span class="feed-fallback-meta">${escHtml(formatEditorialDate(story.date))}${story.pageViews ? ` · ${Number(story.pageViews).toLocaleString()} views` : ''}</span>`;
+        grid.appendChild(item);
       }
-      list.append(fallbackBlock);
+      fallbackBlock.appendChild(grid);
+      list.appendChild(fallbackBlock);
     }
   }
 
@@ -184,19 +204,29 @@ const HybridLab = (() => {
     const token = version;
     byId('live-run').disabled = true;
     byId('live-timing').textContent = 'Measuring live pipeline…';
-    byId('live-results').textContent = 'Retrieving related articles…';
+    byId('live-results').innerHTML = '<div style="padding:18px;color:var(--ink-secondary);">Retrieving related articles from PostgreSQL…</div>';
     const start = performance.now();
     try {
-      const data = await Api.recommend({dataset, articleId: article.id, method: 'hybrid', freshLiveRun: true,
-        topK: State.get().topK, diversify: byId('live-mmr').checked,
-        calibrate: byId('live-calibration').checked, useBoosts: byId('live-boosts').checked});
+      const data = await Api.recommend({
+        dataset,
+        articleId: article.id,
+        method: 'hybrid',
+        freshLiveRun: true,
+        topK: State.get().topK,
+        diversify: byId('live-mmr').checked,
+        calibrate: byId('live-calibration').checked,
+        useBoosts: byId('live-boosts').checked,
+      });
       if (token !== version) return;
+      if (data.source_article && !article.image && data.source_article.image) {
+        article = data.source_article;
+      }
       renderTiming(data.timings, performance.now() - start);
-      renderResults(data.recommendations, data.fallback);
+      renderResults(data);
     } catch (error) {
       if (token !== version) return;
       byId('live-timing').textContent = 'No timing report is available for this run.';
-      byId('live-results').textContent = `Live run failed. ${error.message}`;
+      byId('live-results').innerHTML = `<div style="padding:18px;color:var(--status-error);">Live run failed: ${escHtml(error.message)}</div>`;
     } finally {
       if (token === version) byId('live-run').disabled = false;
     }
@@ -207,8 +237,17 @@ const HybridLab = (() => {
       selectArticle(null, false);
       window.shuffleRandomizer?.();
     }, {allYearsByDefault: true});
+
     byId('live-run').addEventListener('click', run);
     for (const input of document.querySelectorAll('.live-options input')) input.addEventListener('change', resetReport);
+
+    const sortSel = byId('live-result-sort');
+    if (sortSel) {
+      sortSel.addEventListener('change', () => {
+        if (lastPayload) renderResults(lastPayload);
+      });
+    }
+
     const count = byId('live-top-k');
     const value = byId('live-top-k-value');
     if (count && value) {
@@ -233,6 +272,8 @@ const HybridLab = (() => {
     dataset = id;
     selectArticle(null, false);
     picker.setDataset(id, force);
+    window.syncNewsroomHeader?.();
   }
+
   return {init, selectArticle, setDataset, selectedYear: () => picker?.selectedYear()};
 })();

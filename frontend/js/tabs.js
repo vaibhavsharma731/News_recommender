@@ -1,26 +1,15 @@
 /**
- * tabs.js — Tab switching and recommendation flows.
- *
- * "Similar Articles" renders a scrolling feed of editorial trays. Each tray has
- * one source story beside its saved recommendations and loads lazily on scroll.
- * "Semantic Search" stays a query → results grid.
- *
- * Every widget carries a source chip so it is obvious whether the answer came
- * from the precomputed PostgreSQL table (⚡ hybrid+rerank) or the live in-memory
- * engine (🛰️ bm25 / semantic / hybrid).
- *
- * The Recommendations Count slider (1–10) is sent as top_k, so every widget shows
- * exactly that many recommendations — served from precompute by default.
+ * tabs.js — Discover tab switching, Precomputed Newspaper Editorial Preview, and Semantic Search.
  */
 
 const Tabs = (() => {
   let feedArticles = [];
   let feedVersion = 0;
-  let feedObserver = null;   // lazy-loads a widget's recommendations near viewport
-  let scrollObserver = null; // loads the NEXT batch when the bottom sentinel shows
-  let feedQueue = [];        // source articles still waiting to be rendered
-  let feedRendered = 0;      // how many halo widgets are currently in the DOM
-  let pinnedArticleForFeed = null; // article pinned to the top of feed (e.g. from Discover Random or Story Finder)
+  let feedObserver = null;
+  let scrollObserver = null;
+  let feedQueue = [];
+  let feedRendered = 0;
+  let pinnedArticleForFeed = null;
   let feedPage = 0;
   let feedTotal = 0;
   let feedHasMore = true;
@@ -31,11 +20,11 @@ const Tabs = (() => {
   let searchDataset = '';
   let searchFilters = {section: '', subsection: '', dateFrom: '', dateTo: '', sort: 'relevance'};
   let searchVersion = 0;
+  let searchDebounceTimer = null;
 
-  const FEED_CHUNK = 15;     // widgets appended per batch as you scroll
-  const FEED_PAGE  = 30;     // bounded server page; widgets render in smaller chunks
+  const FEED_CHUNK = 12;
+  const FEED_PAGE  = 24;
 
-  /** Escape API/DB strings before they touch innerHTML (article titles are free text). */
   const escHtml = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -56,45 +45,17 @@ const Tabs = (() => {
     State.set({activeTab: tabName, activeDataset: live ? State.get().activeLiveDataset : State.get().activePrecompDataset});
     document.getElementById('reader-view').dataset.tab = tabName;
     window.shuffleRandomizer?.();
+    window.syncNewsroomHeader?.();
 
     if (tabName === 'similar') {
       buildFeed();
-    } else if (tabName === 'compare') {
-      // Compare tab is self-contained; no extra activation needed beyond switching the panel.
-      // Compare.init() already ran at startup.
     } else if (tabName === 'editor') {
-      if (window.Editor) {
-        Editor.refreshDbHealth();
-      }
+      if (window.Editor) Editor.refreshDbHealth();
     }
   }
 
+  // ─── PRECOMPUTED EDITORIAL PREVIEW ──────────────────────────────────────────
 
-  // ─── SIMILAR ARTICLES FEED ──────────────────────────────────────────────────
-
-  /** A coloured chip telling the reader where a result came from. */
-  function sourceChip(source, earlierVersion) {
-    if (source === 'postgresql_precomputed') {
-      const title = earlierVersion ? 'Saved with an earlier scoring version' : 'Published recommendations from the selected cached dataset';
-      return `<span class="source-chip source-chip-pre" title="${title}">Cached · Saved in PostgreSQL</span>`;
-    }
-    const pre = source === 'postgresql';
-    const label = pre ? '⚡ Precomputed' : '🛰️ Live';
-    const title = pre
-      ? (earlierVersion ? 'Saved with an earlier scoring version' : 'Saved recommendations from PostgreSQL')
-      : 'Computed live by the in-memory retrieval + rerank engine';
-    return `<span class="source-chip source-chip-${pre ? 'pre' : 'live'}" title="${title}">${label}</span>`;
-  }
-
-  /**
-   * Pull EVERY article, not just the first page. The feed is unlimited, so we
-   * page through the API (100 at a time) until the whole table is loaded, then
-   * render it progressively as the reader scrolls.
-   *
-   * sort='confidence' ranks stories by the average score of their precomputed
-   * recommendations, so widgets whose recommendations are the strongest
-   * (70%, 80% …) appear before weak ones (10%, 20% …).
-   */
   async function loadNextFeedPage(token = feedVersion) {
     if (feedLoading || !feedHasMore) return;
     const dataset = State.get().activePrecompDataset;
@@ -115,69 +76,116 @@ const Tabs = (() => {
     }
   }
 
-  const skelTile = () => '<div class="skeleton orbit-tile orbit-tile-skel"></div>';
-
-  /** Format an article's upload (ingest) time, e.g. "14 Oct, 13:04". */
-  function uploadStamp(iso) {
-    if (!iso) return '';
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return '';
-    return d.toLocaleString(undefined, {
-      day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
-    });
+  function deriveTopicHeadline(article) {
+    const explicitTopic = article.topic || article.cluster_title || (Array.isArray(article.story_events) && article.story_events[0]);
+    if (explicitTopic) return titleCase(String(explicitTopic));
+    const sub = article.subsection ? titleCase(article.subsection) : '';
+    const sec = article.section ? titleCase(article.section) : '';
+    if (sec && sub && sub.toLowerCase() !== sec.toLowerCase()) {
+      return `${sec} · ${sub} — Related Coverage`;
+    }
+    if (sec) return `${sec} — Related Coverage`;
+    return 'Editorial Selection — Related Coverage';
   }
 
-  /** Build an editorial tray for one source story and its recommendations. */
+  function deriveImageCaption(article) {
+    return article.image_caption || article.caption || article.photo_credit || article.image_source || '';
+  }
+
+  function buildEditorialLeadLink(article) {
+    const title = escHtml(article.title || 'Untitled story');
+    if (isSafeHttpUrl(article.url)) {
+      return `<a href="${escHtml(article.url)}" target="_blank" rel="noopener">${title}</a>`;
+    }
+    return title;
+  }
+
+  /** Build the newspaper-style Precomputed Editorial Preview block for one source story. */
   function buildFeedWidget(article) {
     const widget = document.createElement('article');
     widget.className = 'feed-widget';
     widget.dataset.id = article.id;
     widget._article = article;
+    widget._previewMode = 'desktop';
 
-    const emoji = sectionEmoji(article.section);
-    const thumb = `<span class="tray-media-fallback" aria-hidden="true">${escHtml(emoji)}</span>${article.image
-      ? `<img src="${escHtml(article.image)}" alt="" loading="lazy" onerror="this.remove()" />`
-      : ''}`;
-    const readLink = article.url
-      ? `<a class="feed-read-link" href="${escHtml(article.url)}" target="_blank" rel="noopener">Read source story</a>`
-      : '';
-    const description = article.snippet || article.description || '';
+    const secLabel = [article.section, article.subsection].filter(Boolean).map(titleCase).join(' · ') || 'News';
+    const dateLabel = formatEditorialDate(article.date);
+    const topicHeadline = deriveTopicHeadline(article);
+    const caption = deriveImageCaption(article);
+
+    const mediaHtml = article.image
+      ? `<img src="${escHtml(article.image)}" alt="${escHtml(article.title || '')}" loading="lazy" onerror="this.parentElement.innerHTML='<div class=\\'editorial-media-empty\\'>Photograph unavailable</div>'" />`
+      : `<div class="editorial-media-empty">Photograph unavailable</div>`;
 
     widget.innerHTML = `
-      <div class="feed-widget-head">
-        <span class="feed-recs-title">Editorial recommendation tray</span>
-        <span class="feed-head-right">
-          <button type="button" class="feed-mmr-btn active" data-action="toggle-mmr" title="Toggle MMR diversity on/off (instant 0ms)">
-            <span class="mmr-icon">🔀</span> <span class="mmr-label">MMR: ON</span>
-          </button>
-          <span class="feed-conf-slot" data-slot="conf"></span>
-          <span class="feed-source-slot" data-slot="source"></span>
-        </span>
-      </div>
-      <section class="recommendation-tray">
-        <header class="tray-header">
-          <span class="tray-kicker">In focus · cached</span>
-          <h3 class="tray-source-title">${escHtml(article.title || 'Untitled story')}</h3>
-        </header>
-        <div class="tray-grid">
-          <div class="tray-source-copy">
-            <span class="tray-source-meta">${escHtml([article.date, article.section].filter(Boolean).join(' · ') || 'Recent')}</span>
-            <p>${escHtml(description)}</p>
-            <div class="tray-source-actions">
-              ${article.created_at ? `<span title="Uploaded ${escHtml(uploadStamp(article.created_at))}">Added ${escHtml(uploadStamp(article.created_at))}</span>` : ''}
-              ${readLink}
-            </div>
+      <div class="precomp-preview-toolbar">
+        <div class="precomp-toolbar-left">
+          <span class="precomp-preview-label">Editorial preview · Precomputed</span>
+          <span class="precomp-toolbar-sub">Saved rankings</span>
+        </div>
+        <div class="precomp-toolbar-right">
+          <div class="preview-mode-group" role="group" aria-label="Preview layout">
+            <button type="button" class="preview-mode-btn active" data-preview-mode="desktop">Desktop</button>
+            <button type="button" class="preview-mode-btn" data-preview-mode="mobile">Mobile</button>
           </div>
-          <div class="tray-source-media">${thumb}</div>
-          <div class="tray-recommendations" data-slot="recommendations" aria-label="Recommended stories">
-            <div class="tray-row tray-row-loading skeleton"></div>
-            <div class="tray-row tray-row-loading skeleton"></div>
-            <div class="tray-row tray-row-loading skeleton"></div>
+          <button type="button" class="feed-mmr-btn active" data-action="toggle-mmr" title="Toggle MMR diversity ordering">
+            <span class="mmr-label">MMR: ON</span>
+          </button>
+          <button type="button" class="btn-inspect-precomp" data-action="inspect-evidence">
+            Inspect Recommendations
+          </button>
+        </div>
+      </div>
+
+      <section class="editorial-sheet" data-preview-mode="desktop">
+        <header class="editorial-masthead">
+          <div class="editorial-masthead-wordmark">News Recommender</div>
+          <div class="editorial-masthead-sub">Editorial Precomputed Edition</div>
+        </header>
+
+        <div class="editorial-infocus-bar">
+          <span class="editorial-infocus-label">IN FOCUS</span>
+          <span class="editorial-infocus-meta" data-slot="infocus-count">1 Lead · Loading saved matches…</span>
+        </div>
+
+        <h2 class="editorial-topic-headline">${escHtml(topicHeadline)}</h2>
+
+        <div class="editorial-columns">
+          <div class="editorial-col-lead">
+            <div class="editorial-lead-meta">
+              <span class="editorial-lead-section">${escHtml(secLabel)}</span>
+              ${dateLabel ? `<span class="editorial-lead-date">${escHtml(dateLabel)}</span>` : ''}
+            </div>
+            <h3 class="editorial-lead-title">${buildEditorialLeadLink(article)}</h3>
+          </div>
+
+          <div class="editorial-col-media">
+            <div class="editorial-media-frame">${mediaHtml}</div>
+            ${caption ? `<figcaption class="editorial-media-caption">${escHtml(caption)}</figcaption>` : ''}
+          </div>
+
+          <div class="editorial-col-recs" data-slot="recommendations" aria-label="Precomputed recommended articles">
+            <div class="editorial-rec-empty">Loading saved recommendations…</div>
           </div>
         </div>
-        <footer class="tray-footer" data-slot="tray-footer">Loading saved recommendations…</footer>
+
+        <div class="editorial-extra-recs hidden" data-slot="extra-recs"></div>
       </section>`;
 
+    // Desktop / Mobile preview toggle
+    widget.querySelectorAll('.preview-mode-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.previewMode === 'mobile' ? 'mobile' : 'desktop';
+        widget._previewMode = mode;
+        const sheet = widget.querySelector('.editorial-sheet');
+        if (sheet) sheet.dataset.previewMode = mode;
+        widget.querySelectorAll('.preview-mode-btn').forEach((b) => {
+          b.classList.toggle('active', b.dataset.previewMode === mode);
+        });
+      });
+    });
+
+    // MMR toggle
     const mmrBtn = widget.querySelector('[data-action="toggle-mmr"]');
     if (mmrBtn) {
       mmrBtn.addEventListener('click', (e) => {
@@ -190,207 +198,51 @@ const Tabs = (() => {
       });
     }
 
+    // Open 3-level Evidence Drawer for all precomputed recs
+    const inspectBtn = widget.querySelector('[data-action="inspect-evidence"]');
+    if (inspectBtn) {
+      inspectBtn.addEventListener('click', () => {
+        const recs = widget._sortedRecs || [];
+        if (!recs.length) {
+          showToast('No precomputed recommendations recorded for this article.', 'info');
+          return;
+        }
+        EvidenceDrawer.open({
+          items: recs,
+          activeIndex: 0,
+          sourceArticle: widget._article,
+          mode: 'precomputed',
+          dataset: State.get().activePrecompDataset || '',
+        });
+      });
+    }
+
     return widget;
   }
 
-  function buildTrayRecommendation(rec, useMmr = true, sourceArticle = null) {
+  /** Build one minimal editorial item for the right column (headline + actual date only). */
+  function buildRightColumnRecItem(rec) {
     const art = Object.assign({}, rec.article || rec);
-    const rank = useMmr ? (rec.rank || art.rank || 1) : (rec.rank_raw || art.rank_raw || rec.rank || 1);
-    const score = Number.isFinite(rec.score) ? `${Math.round(rec.score * 100)}%` : '';
-    const row = document.createElement('article');
-    row.className = 'tray-row';
-    const title = art.url
+    const item = document.createElement('article');
+    item.className = 'editorial-rec-item';
+
+    const titleHtml = isSafeHttpUrl(art.url)
       ? `<a href="${escHtml(art.url)}" target="_blank" rel="noopener">${escHtml(art.title || 'Untitled story')}</a>`
-      : `<strong>${escHtml(art.title || 'Untitled story')}</strong>`;
-    row.innerHTML = `
-      <span class="tray-rank">${escHtml(rank)}</span>
-      <span class="tray-row-copy">
-        ${title}
-        <small>${escHtml([art.date, art.section, score].filter(Boolean).join(' · '))}</small>
-      </span>
-      <button type="button" class="tray-why" title="Open ranking evidence">Why</button>`;
-    row.querySelector('.tray-why')?.addEventListener('click', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      window.Evaluator?.showModal(rec, sourceArticle, art);
-    });
-    return row;
+      : escHtml(art.title || 'Untitled story');
+    const dateStr = formatEditorialDate(art.date);
+
+    item.innerHTML = `
+      <h4 class="editorial-rec-title">${titleHtml}</h4>
+      ${dateStr ? `<div class="editorial-rec-date">${escHtml(dateStr)}</div>` : ''}`;
+    return item;
   }
 
-  /** One recommendation tile that sits around the centre story. */
-  function buildOrbitTile(rec, useMmr = true, sourceArticle = null) {
-    const art   = Object.assign({}, rec.article || rec);
-    if (art.rank == null && rec.rank != null) art.rank = rec.rank;
-    if (art.rank_raw == null && rec.rank_raw != null) art.rank_raw = rec.rank_raw;
-    if (art.score == null && rec.score != null) art.score = rec.score;
-    if (art.rerank_score == null && rec.rerank_score != null) art.rerank_score = rec.rerank_score;
-    const emoji = sectionEmoji(art.section);
-    const thumb = art.image
-      ? `<img src="${art.image}" alt="" loading="lazy" onerror="this.parentElement.innerHTML='<div class=\\'orbit-tile-fallback\\'>${emoji}</div>'" />`
-      : `<div class="orbit-tile-fallback">${emoji}</div>`;
-    // Evidence extraction
-    const rawReason = rec.reason || art.reason || '';
-    let ev = null;
-    if (rawReason && typeof rawReason === 'string' && rawReason.trim().startsWith('{')) {
-      try { ev = JSON.parse(rawReason); } catch (e) { ev = null; }
-    }
-
-    const confBand = (ev && ev.confidence_band) || (rec.score != null ? (rec.score >= 0.65 ? 'HIGH' : rec.score >= 0.35 ? 'MEDIUM' : 'LOW') : 'MEDIUM');
-    const scoreVal = rec.score != null ? Math.round(rec.score * 100) : null;
-    const score = confBand === 'HIGH'
-      ? `<span class="orbit-score" style="background:rgba(34,197,94,0.2);color:#4ade80;border:1px solid rgba(34,197,94,0.4);" title="High Confidence Band">🟢 High</span>`
-      : confBand === 'MEDIUM'
-      ? `<span class="orbit-score" style="background:rgba(245,158,11,0.2);color:#fbbf24;border:1px solid rgba(245,158,11,0.4);" title="Medium Confidence Band">🟡 Med</span>`
-      : `<span class="orbit-score" style="background:rgba(148,163,184,0.2);color:#cbd5e1;border:1px solid rgba(148,163,184,0.4);" title="Low Confidence Band">⚪ Low</span>`;
-
-    const rawRank = rec.rank_raw || rec.rank || 1;
-    const mmrRank = rec.rank || 1;
-    const hasShift = rawRank !== mmrRank;
-
-    let rankLabel, rankTitle;
-    if (useMmr) {
-      if (hasShift && mmrRank > rawRank) {
-        rankLabel = `#${mmrRank} <span style="opacity:0.85;font-size:0.56rem;">(#${rawRank})</span>`;
-        rankTitle = `MMR Diversified Rank: #${mmrRank} (Demoted from Raw #${rawRank} due to near-duplicate redundancy with top stories)`;
-      } else if (hasShift && mmrRank < rawRank) {
-        rankLabel = `#${mmrRank} <span style="opacity:0.85;font-size:0.56rem;">(#${rawRank})</span>`;
-        rankTitle = `MMR Diversified Rank: #${mmrRank} (Promoted from Raw #${rawRank} to introduce fresh angle)`;
-      } else {
-        rankLabel = `#${mmrRank}`;
-        rankTitle = `MMR Diversified Rank: #${mmrRank} (Matches raw relevance)`;
-      }
-    } else {
-      rankLabel = `Raw #${rawRank}`;
-      rankTitle = `Pure Relevance Rank: #${rawRank} (Confidence: ${confBand}, sorted without MMR diversity)`;
-    }
-    const rankChip = `<span class="orbit-rank-chip" title="${rankTitle}">${rankLabel}</span>`;
-
-    let evidenceHTML = '';
-    if (ev) {
-      const tags = [];
-
-      // 1. MMR Shift badge
-      if (useMmr && hasShift) {
-        if (mmrRank > rawRank) {
-          tags.push(`<span class="orbit-badge orbit-badge-mmr-demote" title="MMR diversity demoted this article from #${rawRank} to #${mmrRank} to prevent duplicate stories">🔀 Redundancy -${mmrRank - rawRank}</span>`);
-        } else {
-          tags.push(`<span class="orbit-badge orbit-badge-mmr-promo" title="MMR diversity promoted this article from #${rawRank} to #${mmrRank} for fresh angle">✨ Diversity +${rawRank - mmrRank}</span>`);
-        }
-      } else if (!useMmr) {
-        tags.push(`<span class="orbit-badge orbit-badge-raw" title="Pure relevance ordering (no MMR penalty applied)">🎯 Raw #${rawRank}</span>`);
-      }
-
-      // 2. Real shared entities only (Fix a: show "none shared" if empty)
-      if (ev.entities && ev.entities.length) {
-        tags.push(`<span class="orbit-badge" title="Shared entity: ${ev.entities.join(', ')}">📍 ${ev.entities[0]}</span>`);
-      } else {
-        tags.push(`<span class="orbit-badge" style="opacity:0.65;" title="No shared named entities detected">📍 none shared</span>`);
-      }
-
-      // 3. Real BM25 match
-      const topTerm = (ev.bm25_terms && ev.bm25_terms[0]) || null;
-      if (topTerm) {
-        tags.push(`<span class="orbit-badge" title="Top BM25 term: ${topTerm.term} (tf ${topTerm.tf}, idf ${topTerm.idf}, contributed +${topTerm.contribution})">🏷️ ${topTerm.term}</span>`);
-      }
-
-      // 4. Real embedding cosine alignment band (Fix c: never raw %)
-      if (ev.cosine_band) {
-        tags.push(`<span class="orbit-badge" title="${ev.cosine_display || ev.cosine_band}">🧭 ${ev.cosine_band.replace(' Semantic Alignment', '')}</span>`);
-      } else if (typeof ev.cosine === 'number') {
-        tags.push(`<span class="orbit-badge" title="Cosine similarity: ${ev.cosine.toFixed(4)}">🧭 Cosine ${ev.cosine.toFixed(2)}</span>`);
-      }
-
-      // 5. Signal agreement (Fix b: top-5 rule, "X of 3")
-      const agreeCount = ev.agreement_count ?? 1;
-      const maxSig = ev.max_signals || 3;
-      const agreeLabel = ev.agreement_label || `${agreeCount}/${maxSig}`;
-      if (agreeCount >= 2) {
-        tags.push(`<span class="orbit-badge" title="Signals agreed in top-5">⚡ ${agreeLabel} Agreed</span>`);
-      }
-
-      // 6. Inspect Evaluation Breakdown
-      tags.push(`<span class="orbit-badge orbit-badge-eval" title="Inspect complete grounded evaluation" style="cursor:pointer;background:rgba(168,85,247,0.2);color:#c084fc;border:1px solid rgba(168,85,247,0.4);font-weight:700;">🔬 Eval</span>`);
-
-      const tagsHTML = tags.length
-        ? `<div class="orbit-tile-badges">${tags.join('')}</div>`
-        : '';
-
-      const whyText = ev.verdict?.template_why || ev.template_why || ev.summary || '';
-      const summaryHTML = whyText
-        ? `<div class="orbit-tile-reason" title="${whyText.replace(/"/g, '&quot;')}">💡 ${whyText}</div>`
-        : '';
-      evidenceHTML = `${tagsHTML}${summaryHTML}`;
-    } else if (rawReason && !rawReason.startsWith('Rank #')) {
-      evidenceHTML = `<div class="orbit-tile-reason" title="${rawReason}">💡 ${rawReason}</div>`;
-    }
-
-    const tile = document.createElement('div');
-    tile.className = 'orbit-tile';
-    tile.innerHTML = `
-      <div class="orbit-tile-thumb">${thumb}${rankChip}${score}</div>
-      <div class="orbit-tile-body">
-        <div class="orbit-tile-section">${(art.section || 'General')}</div>
-        <div class="orbit-tile-title" title="${art.title}">${art.title}</div>
-        ${evidenceHTML}
-        ${art.created_at ? `<div class="orbit-tile-meta" title="Uploaded to the system ${uploadStamp(art.created_at)}">🕘 ${uploadStamp(art.created_at)}</div>` : ''}
-      </div>`;
-
-    if (art.url) {
-      tile.classList.add('clickable');
-      tile.title = 'Open full article';
-      tile.addEventListener('click', () => window.open(art.url, '_blank', 'noopener'));
-    }
-
-    // Connect Evaluation Breakdown modal on click of Eval badge or Reason text
-    tile._sourceArticle = sourceArticle;
-    tile._rec = rec;
-    tile._useMmr = useMmr;
-
-    const evalTrigger = tile.querySelector('.orbit-badge-eval');
-    const reasonEl = tile.querySelector('.orbit-tile-reason');
-    const handleOpenEval = (e) => {
-      e.stopPropagation();
-      const parentWidget = tile.closest('.feed-widget');
-      const sourceArt = tile._sourceArticle || parentWidget?._article || parentWidget?._cachedData?.source_article || parentWidget?._cachedData?.story || null;
-      if (window.Evaluator) {
-        window.Evaluator.showModal(rec, sourceArt, art);
-      }
-    };
-    if (evalTrigger) evalTrigger.addEventListener('click', handleOpenEval);
-    if (reasonEl) {
-      reasonEl.style.cursor = 'pointer';
-      reasonEl.addEventListener('click', handleOpenEval);
-    }
-
-    return tile;
-  }
-
-  /**
-   * Decide how many recommendation tiles go on each side of the centre story.
-   *
-   * Few tiles  -> all on top/bottom rows (a tidy 2-row cluster, avoiding the
-   *               half-empty side columns that used to leave big blank gaps).
-   * Many tiles -> left/right get balanced PAIRS (always equal, so the halo stays
-   *               symmetric) and the remainder fills the top/bottom rows.
-   */
-  function planHaloSlots(n) {
-    if (n <= 0) return { top: 0, bottom: 0, left: 0, right: 0 };
-    if (n <= 6) {
-      const top = Math.ceil(n / 2);
-      return { top, bottom: n - top, left: 0, right: 0 };
-    }
-    const side = n >= 9 ? 2 : 1;
-    const rest = n - 2 * side;
-    const top = Math.ceil(rest / 2);
-    return { top, bottom: rest - top, left: side, right: side };
-  }
-
-  /** Technique 4: a separate "Trending in <section>" block for a thin related list. */
+  /** Separate "More from <section>" block when backend returns a fallback. */
   function renderFallback(widget, fallback) {
     widget.querySelectorAll('.feed-fallback').forEach((el) => el.remove());
-    const stage = widget.querySelector('.recommendation-tray');
+    const sheet = widget.querySelector('.editorial-sheet');
     const items = (fallback && fallback.items) || [];
-    if (!stage || !items.length) return;
+    if (!sheet || !items.length) return;
 
     const box = document.createElement('div');
     box.className = 'feed-fallback';
@@ -401,16 +253,16 @@ const Tabs = (() => {
       </div>
       <div class="feed-fallback-grid">
         ${items.map((art) => `
-          <a class="feed-fallback-item"${art.url ? ` href="${escHtml(art.url)}" target="_blank" rel="noopener"` : ''}>
+          <a class="feed-fallback-item"${isSafeHttpUrl(art.url) ? ` href="${escHtml(art.url)}" target="_blank" rel="noopener"` : ''}>
             <span class="feed-fallback-sec">${escHtml((art.section || 'General').toUpperCase())}</span>
             <span class="feed-fallback-hl">${escHtml(art.title)}</span>
-            <span class="feed-fallback-meta">${escHtml(art.date || '')}${art.pageViews ? ` · ${Number(art.pageViews).toLocaleString()} views` : ''}</span>
+            <span class="feed-fallback-meta">${escHtml(formatEditorialDate(art.date))}${art.pageViews ? ` · ${Number(art.pageViews).toLocaleString()} views` : ''}</span>
           </a>`).join('')}
       </div>`;
-    stage.insertAdjacentElement('afterend', box);
+    sheet.insertAdjacentElement('afterend', box);
   }
 
-  /** Fill the tray's right column with the selected recommendation count. */
+  /** Populate the 3-column IN FOCUS editorial slot + any additional slots (>3). */
   function renderWidgetRecs(widget, data, useMmr) {
     widget._cachedData = data;
     if (data && data.source_article) {
@@ -423,60 +275,29 @@ const Tabs = (() => {
 
     const mmrBtn = widget.querySelector('[data-action="toggle-mmr"]');
     if (mmrBtn) {
-      if (useMmr) {
-        mmrBtn.className = 'feed-mmr-btn active';
-        mmrBtn.innerHTML = '<span class="mmr-icon">🔀</span> <span class="mmr-label">MMR: ON</span>';
-        mmrBtn.title = 'MMR Diversity ON: near-duplicate wire stories suppressed. Click to switch to Pure Relevance (RAW).';
-      } else {
-        mmrBtn.className = 'feed-mmr-btn inactive';
-        mmrBtn.innerHTML = '<span class="mmr-icon">🎯</span> <span class="mmr-label">RAW RANK</span>';
-        mmrBtn.title = 'Pure Relevance RAW: strict score order without MMR penalty. Click to switch to MMR Diversity.';
-      }
-    }
-
-    const chipSlot = widget.querySelector('[data-slot="source"]');
-    if (chipSlot) chipSlot.innerHTML = sourceChip(data.source, data.requires_recompute);
-
-    // Average confidence across this story's recommendations — the value the feed
-    // is ordered by, shown so readers can see why a widget ranks where it does.
-    const confSlot = widget.querySelector('[data-slot="conf"]');
-    if (confSlot) {
-      const scores = (data.recommendations || [])
-        .map(r => r.score)
-        .filter(s => typeof s === 'number' && !Number.isNaN(s));
-      if (scores.length) {
-        const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
-        confSlot.innerHTML = `<span class="feed-conf-chip" title="Average confidence across this story's recommendations">${Math.round(avg * 100)}% avg</span>`;
-      } else {
-        confSlot.innerHTML = '';
-      }
+      mmrBtn.className = `feed-mmr-btn ${useMmr ? 'active' : 'inactive'}`;
+      mmrBtn.innerHTML = `<span class="mmr-label">${useMmr ? 'MMR: ON' : 'RAW RANK'}</span>`;
+      mmrBtn.title = useMmr
+        ? 'MMR Diversity ON. Click to switch to raw relevance order.'
+        : 'Raw relevance order. Click to restore MMR diversity.';
     }
 
     const list = widget.querySelector('[data-slot="recommendations"]');
+    const extraWrap = widget.querySelector('[data-slot="extra-recs"]');
+    const countSlot = widget.querySelector('[data-slot="infocus-count"]');
     if (list) list.innerHTML = '';
+    if (extraWrap) {
+      extraWrap.innerHTML = '';
+      extraWrap.classList.add('hidden');
+    }
 
     let recs = (data.recommendations || [])
       .filter(r => String((r.article || r).id) !== String(widget.dataset.id))
       .slice();
 
-    widget.querySelectorAll('.feed-recs-empty').forEach(el => el.remove());
-    if (!recs.length) {
-      const saved = data.source === 'postgresql' || data.source === 'postgresql_precomputed';
-      if (list) list.innerHTML = saved
-        ? '<div class="feed-recs-empty">No saved recommendations for this story.</div>'
-        : '<div class="feed-recs-empty">No close matches found for this story.</div>';
-      const footer = widget.querySelector('[data-slot="tray-footer"]');
-      if (footer) footer.textContent = '0 related stories';
-      renderFallback(widget, data.fallback);
-      return;
-    }
-
-    // Sort according to active MMR mode:
     if (useMmr) {
-      // MMR Diversified: by rank (1, 2, 3...)
       recs.sort((a, b) => (a.rank || 0) - (b.rank || 0));
     } else {
-      // Pure Relevance without MMR: by rank_raw if available, else by score descending
       recs.sort((a, b) => {
         if (a.rank_raw != null && b.rank_raw != null) return a.rank_raw - b.rank_raw;
         return (b.score || 0) - (a.score || 0);
@@ -484,16 +305,68 @@ const Tabs = (() => {
     }
 
     const requested = State.get().topK;
-    recs.slice(0, requested).forEach((rec) => {
-      list?.appendChild(buildTrayRecommendation(rec, useMmr, widget._article));
+    const shownRecs = recs.slice(0, requested);
+    widget._sortedRecs = shownRecs;
+
+    if (!shownRecs.length) {
+      if (countSlot) countSlot.textContent = '1 Lead · 0 Recommended';
+      if (list) list.innerHTML = '<div class="editorial-rec-empty">No precomputed recommendations saved for this story.</div>';
+      renderFallback(widget, data.fallback);
+      return;
+    }
+
+    const primaryThree = shownRecs.slice(0, 3);
+    const additionalRecs = shownRecs.slice(3);
+
+    if (countSlot) {
+      countSlot.textContent = `1 Lead · ${primaryThree.length} Featured${additionalRecs.length ? ` · ${shownRecs.length} Total` : ''}`;
+    }
+
+    primaryThree.forEach((rec) => {
+      list?.appendChild(buildRightColumnRecItem(rec));
     });
-    const footer = widget.querySelector('[data-slot="tray-footer"]');
-    if (footer) footer.textContent = `${Math.min(recs.length, requested)} related stories · ${useMmr ? 'diversified order' : 'raw relevance order'}`;
+
+    if (additionalRecs.length && extraWrap) {
+      extraWrap.classList.remove('hidden');
+      const head = document.createElement('div');
+      head.className = 'editorial-extra-head';
+      head.innerHTML = `<span class="editorial-extra-kicker">Additional Precomputed Recommendations (${additionalRecs.length})</span>`;
+
+      const grid = document.createElement('div');
+      grid.className = 'editorial-extra-grid';
+      additionalRecs.forEach((rec, extraIdx) => {
+        const art = Object.assign({}, rec.article || rec);
+        const card = document.createElement('div');
+        card.className = 'editorial-extra-item';
+        const titleHtml = isSafeHttpUrl(art.url)
+          ? `<a href="${escHtml(art.url)}" target="_blank" rel="noopener">${escHtml(art.title || 'Untitled story')}</a>`
+          : escHtml(art.title || 'Untitled story');
+        const dateStr = formatEditorialDate(art.date);
+        const secStr = art.section ? titleCase(art.section) : '';
+        card.innerHTML = `
+          <div class="editorial-extra-title">${titleHtml}</div>
+          <div class="editorial-extra-meta">
+            <span>${escHtml([secStr, dateStr].filter(Boolean).join(' · '))}</span>
+            <button type="button" class="editorial-extra-inspect">Evidence</button>
+          </div>`;
+        card.querySelector('.editorial-extra-inspect')?.addEventListener('click', () => {
+          EvidenceDrawer.open({
+            items: shownRecs,
+            activeIndex: 3 + extraIdx,
+            sourceArticle: widget._article,
+            mode: 'precomputed',
+            dataset: State.get().activePrecompDataset || '',
+          });
+        });
+        grid.appendChild(card);
+      });
+      extraWrap.append(head, grid);
+    }
 
     renderFallback(widget, data.fallback);
   }
 
-  /** Fetch + fill a single halo widget (called when it scrolls into view). */
+  /** Fetch + fill a single editorial sheet when it scrolls near viewport. */
   async function loadWidgetRecommendations(widget) {
     if (widget.dataset.loaded === 'true') return;
     widget.dataset.loaded = 'true';
@@ -501,25 +374,17 @@ const Tabs = (() => {
     const articleId = widget.dataset.id;
     const { topK, diversify } = State.get();
     try {
-      // Cached datasets publish a bounded list. Even an empty list should be
-      // shown as saved, without falling back to a newly computed ranking.
       const precompDs = State.get().activePrecompDataset || State.get().activeDataset;
       const data = await Api.precomputedRecs(articleId, topK, precompDs, diversify);
       renderWidgetRecs(widget, data);
     } catch (err) {
-      const stage = widget.querySelector('.recommendation-tray');
-      if (stage) {
-        const list = stage.querySelector('[data-slot="recommendations"]');
-        if (list) list.innerHTML = '';
-        const empty = document.createElement('div');
-        empty.className = 'feed-recs-empty';
-        empty.textContent = `⚠️ ${err.message}`;
-        list?.appendChild(empty);
+      const list = widget.querySelector('[data-slot="recommendations"]');
+      if (list) {
+        list.innerHTML = `<div class="editorial-rec-empty">Could not load saved recommendations: ${escHtml(err.message)}</div>`;
       }
     }
   }
 
-  /** Lazy-load widgets only as they approach the viewport. Reuses one observer. */
   function observeWidgets(widgets) {
     if (!feedObserver) {
       feedObserver = new IntersectionObserver((entries) => {
@@ -535,15 +400,14 @@ const Tabs = (() => {
     nodes.forEach(w => feedObserver.observe(w));
   }
 
-  function skeletonFeed(n = 2) {
+  function skeletonFeed(n = 1) {
     return Array(n).fill(`
       <div class="feed-widget feed-widget-skeleton">
-        <div class="skeleton" style="height:18px;width:190px;border-radius:8px;margin-bottom:16px"></div>
-        <div class="skeleton" style="height:350px;width:100%;border-radius:12px"></div>
+        <div class="skeleton" style="height:24px;width:260px;margin-bottom:10px"></div>
+        <div class="skeleton" style="height:380px;width:100%"></div>
       </div>`).join('');
   }
 
-  /** Sentinel state: "more" while batches remain, "done" at the end. */
   function setSentinel(state) {
     const sentinel = document.getElementById('article-feed-sentinel');
     if (!sentinel) return;
@@ -559,11 +423,10 @@ const Tabs = (() => {
     if (!sentinel) return;
     sentinel.classList.add('done');
     sentinel.innerHTML = feedRendered
-      ? `<span class="feed-sentinel-text">✓ You've reached the end — ${feedRendered} stories shown.</span>`
+      ? `<span class="feed-sentinel-text">End of feed — ${feedRendered} source stories shown.</span>`
       : '';
   }
 
-  /** Append the next batch of halo widgets (infinite scroll). */
   async function appendFeedChunk() {
     const feed = document.getElementById('article-feed');
     if (!feed) return;
@@ -591,7 +454,6 @@ const Tabs = (() => {
     else markFeedEnd();
   }
 
-  /** Watch the bottom sentinel and pull the next batch when it scrolls into view. */
   function observeSentinel() {
     const sentinel = document.getElementById('article-feed-sentinel');
     if (!sentinel || (!feedQueue.length && !feedHasMore)) return;
@@ -602,7 +464,6 @@ const Tabs = (() => {
     scrollObserver.observe(sentinel);
   }
 
-  /** (Re)build the whole feed from the current controls/state — unlimited. */
   async function buildFeed() {
     const token = ++feedVersion;
     const feed = document.getElementById('article-feed');
@@ -618,7 +479,7 @@ const Tabs = (() => {
     feedLoading = false;
     feedRendered = 0;
 
-    feed.innerHTML = skeletonFeed(2);
+    feed.innerHTML = skeletonFeed(1);
     setSentinel('more');
 
     try {
@@ -628,9 +489,9 @@ const Tabs = (() => {
       if (token !== feedVersion) return;
       feed.innerHTML = `
         <div class="empty-state">
-          <div class="empty-icon">⚠️</div>
+          <div class="empty-icon">!</div>
           <h3>Could not load articles</h3>
-          <p>${err.message}</p>
+          <p>${escHtml(err.message)}</p>
         </div>`;
       markFeedEnd();
       return;
@@ -639,7 +500,7 @@ const Tabs = (() => {
     const banner = document.getElementById('reader-empty-banner');
     if (!feedArticles.length) {
       if (banner) banner.classList.remove('hidden');
-      feed.innerHTML = '<div class="empty-state"><div class="empty-icon">ðŸ“°</div><h3>No source articles found</h3><p>Clear or broaden the discovery filters.</p></div>';
+      feed.innerHTML = '<div class="empty-state"><div class="empty-icon">≡</div><h3>No source articles found</h3><p>Clear or broaden the section and date filters, or select a cached dataset.</p></div>';
       markFeedEnd();
       return;
     } else {
@@ -647,21 +508,7 @@ const Tabs = (() => {
     }
 
     let list = feedArticles;
-    // No cap — every matching story is queued and rendered as the reader scrolls.
-
-    if (!list.length && !pinnedArticleForFeed) {
-      feed.innerHTML = `
-        <div class="empty-state">
-          <div class="empty-icon">📰</div>
-          <h3>No articles in this category</h3>
-          <p>Try clearing the category filter.</p>
-        </div>`;
-      markFeedEnd();
-      return;
-    }
-
     if (pinnedArticleForFeed) {
-      // Ensure the pinned story is positioned as the very first item in the feed
       list = [pinnedArticleForFeed, ...list.filter(a => String(a.id) !== String(pinnedArticleForFeed.id))];
     }
 
@@ -676,31 +523,28 @@ const Tabs = (() => {
         loadWidgetRecommendations(pinnedWidget);
         pinnedWidget.scrollIntoView({ behavior: 'smooth', block: 'start' });
         pinnedWidget.classList.add('widget-highlighted');
-        setTimeout(() => pinnedWidget.classList.remove('widget-highlighted'), 2600);
+        setTimeout(() => pinnedWidget.classList.remove('widget-highlighted'), 2200);
       }
       pinnedArticleForFeed = null;
     }
   }
 
-  // Kept for backward compatibility: app.js calls this after ingestion / role switch.
   async function populateArticlePicker() {
     feedArticles = [];
     return buildFeed();
   }
 
-
-  // ─── SEARCH TAB ─────────────────────────────────────────────────────────────
+  // ─── SEMANTIC SEARCH ────────────────────────────────────────────────────────
   async function performSearch(query) {
     if (!query || !query.trim()) return;
     query = query.trim();
 
-    switchTab('search');
+    if (State.get().activeTab !== 'search') {
+      switchTab('search');
+    }
 
     const searchInput = document.getElementById('search-query-input');
     if (searchInput) searchInput.value = query;
-
-    const globalInput = document.getElementById('global-search-input');
-    if (globalInput) globalInput.value = query;
 
     const resultsContainer = document.getElementById('search-results-container');
     const resultsGrid = document.getElementById('search-results-grid');
@@ -733,19 +577,20 @@ const Tabs = (() => {
       });
       if (token !== searchVersion) return;
 
-      const elapsedMs = Math.round(performance.now() - startTime);
-      data.latency_ms = elapsedMs;
-
+      data.latency_ms = Math.round(performance.now() - startTime);
       if (resultMeta) renderResultMeta(resultMeta, data);
+
       if (resultsGrid) {
         const recs = data.recommendations || [];
         if (recs.length === 0) {
           if (resultsContainer) resultsContainer.classList.add('hidden');
           if (emptyState) emptyState.classList.remove('hidden');
         } else {
-          // renderCards clears the container, so notes must be added AFTER it --
-          // otherwise the banners are wiped the moment the cards render.
-          renderCards(resultsGrid, recs);
+          renderCards(resultsGrid, recs, {
+            dataset: searchDataset,
+            mode: method === 'hybrid+rerank' ? 'precomputed' : 'live',
+            timings: data.timings || null,
+          });
           renderNotes(resultsGrid, data.notes || [], data.low_confidence || false);
         }
       }
@@ -753,13 +598,19 @@ const Tabs = (() => {
       if (token !== searchVersion) return;
       if (resultsGrid) {
         resultsGrid.innerHTML = `
-          <div class="empty-state" style="grid-column: 1 / -1">
-            <div class="empty-icon">⚠️</div>
+          <div class="empty-state">
+            <div class="empty-icon">!</div>
             <h3>Search request failed</h3>
             <p>${escHtml(err.message)}</p>
           </div>`;
       }
     }
+  }
+
+  function debouncedSearch(query) {
+    clearTimeout(searchDebounceTimer);
+    if (!query || !query.trim()) return;
+    searchDebounceTimer = setTimeout(() => performSearch(query), 320);
   }
 
   function selectArticle(article) {
@@ -781,26 +632,24 @@ const Tabs = (() => {
     const feed = document.getElementById('article-feed');
     if (!feed) return;
 
-    // Check if widget is already in DOM
-    let existingWidget = feed.querySelector(`.feed-widget[data-id="${article.id}"]`);
+    const existingWidget = feed.querySelector(`.feed-widget[data-id="${article.id}"]`);
     if (existingWidget) {
       feed.prepend(existingWidget);
       loadWidgetRecommendations(existingWidget);
       existingWidget.scrollIntoView({ behavior: 'smooth', block: 'start' });
       existingWidget.classList.add('widget-highlighted');
-      setTimeout(() => existingWidget.classList.remove('widget-highlighted'), 2600);
+      setTimeout(() => existingWidget.classList.remove('widget-highlighted'), 2200);
     } else {
-      // Prepend directly to top of feed so user sees it immediately
       const newWidget = buildFeedWidget(article);
       feed.prepend(newWidget);
       loadWidgetRecommendations(newWidget);
       newWidget.scrollIntoView({ behavior: 'smooth', block: 'start' });
       newWidget.classList.add('widget-highlighted');
-      setTimeout(() => newWidget.classList.remove('widget-highlighted'), 2600);
+      setTimeout(() => newWidget.classList.remove('widget-highlighted'), 2200);
     }
   }
 
-  // ─── QUICK STORY FINDER (Item-to-Item Fast Title Search & Selection) ──────────
+  // ─── STORY FINDER ───────────────────────────────────────────────────────────
   function initStoryFinder() {
     const box = document.getElementById('story-finder-box');
     const input = document.getElementById('story-finder-input');
@@ -817,23 +666,24 @@ const Tabs = (() => {
       currentMatches = matches;
       selectedIndex = -1;
       if (!matches.length) {
-        dropdown.innerHTML = '<div class="story-finder-item-empty">No matching articles found in database.</div>';
+        dropdown.innerHTML = '<div class="story-finder-item-empty">No matching articles found.</div>';
         dropdown.classList.remove('hidden');
         return;
       }
       dropdown.innerHTML = matches.map((art, idx) => {
         const sec = escHtml((art.section || 'General').toUpperCase());
         const safeTitle = escHtml(art.title || 'Untitled article');
+        const dateStr = formatEditorialDate(art.date);
         return `
           <div class="story-finder-item" data-idx="${idx}" data-id="${escHtml(art.id)}">
             <div class="story-finder-item-content">
               <div class="story-finder-item-title" title="${safeTitle}">${safeTitle}</div>
               <div class="story-finder-item-meta">
                 <span class="story-finder-item-sec">${sec}</span>
-                ${art.date ? `<span>📅 ${art.date}</span>` : ''}
+                ${dateStr ? `<span>${escHtml(dateStr)}</span>` : ''}
               </div>
             </div>
-            <span style="font-size:0.75rem;opacity:0.6;">➔</span>
+            <span style="font-size:0.78rem;color:var(--ink-muted);">→</span>
           </div>`;
       }).join('');
       dropdown.classList.remove('hidden');
@@ -867,33 +717,25 @@ const Tabs = (() => {
     });
 
     input.addEventListener('input', () => {
-      if (clearBtn) {
-        if (input.value) clearBtn.classList.remove('hidden');
-        else clearBtn.classList.add('hidden');
-      }
+      if (clearBtn) clearBtn.classList.toggle('hidden', !input.value);
       clearTimeout(finderTimer);
-      finderTimer = setTimeout(() => searchTitles(input.value), 160);
+      finderTimer = setTimeout(() => searchTitles(input.value), 180);
     });
 
     dropdown.addEventListener('click', (e) => {
       const item = e.target.closest('.story-finder-item');
       if (item) {
         const idx = parseInt(item.dataset.idx, 10);
-        if (currentMatches[idx]) {
-          selectArticle(currentMatches[idx]);
-        }
+        if (currentMatches[idx]) selectArticle(currentMatches[idx]);
       }
     });
 
     input.addEventListener('keydown', (e) => {
       const items = dropdown.querySelectorAll('.story-finder-item');
       if (dropdown.classList.contains('hidden') || !items.length) {
-        if (e.key === 'ArrowDown') {
-          searchTitles(input.value);
-        }
+        if (e.key === 'ArrowDown') searchTitles(input.value);
         return;
       }
-
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         selectedIndex = (selectedIndex + 1) % items.length;
@@ -906,11 +748,8 @@ const Tabs = (() => {
         items[selectedIndex]?.scrollIntoView({ block: 'nearest' });
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        if (selectedIndex >= 0 && currentMatches[selectedIndex]) {
-          selectArticle(currentMatches[selectedIndex]);
-        } else if (currentMatches.length > 0) {
-          selectArticle(currentMatches[0]);
-        }
+        if (selectedIndex >= 0 && currentMatches[selectedIndex]) selectArticle(currentMatches[selectedIndex]);
+        else if (currentMatches.length > 0) selectArticle(currentMatches[0]);
       } else if (e.key === 'Escape') {
         dropdown.classList.add('hidden');
       }
@@ -926,28 +765,17 @@ const Tabs = (() => {
     }
 
     document.addEventListener('click', (e) => {
-      if (!box.contains(e.target)) {
-        dropdown.classList.add('hidden');
-      }
+      if (!box.contains(e.target)) dropdown.classList.add('hidden');
     });
   }
 
-  // ─── READER CATEGORY FILTER BAR & MODEL SWITCHER ───────────────────────────
-  // Defined at module scope (not nested inside initModelSwitcher) because it is
-  // also exported on the public Tabs object and called from app.js. Referencing
-  // it from the return block while it was nested caused a ReferenceError that
-  // aborted the whole tabs.js IIFE, leaving `Tabs` undefined.
-  async function applyModelSwitch(version = '384d') {
+  async function applyModelSwitch() {
     State.set({ modelVersion: '384d' });
     if (typeof window.checkReaderDatabaseState === 'function') {
       await window.checkReaderDatabaseState();
     }
     feedArticles = [];
     buildFeed();
-  }
-
-  function initModelSwitcher() {
-    // Model switcher retired — single standard 384D pipeline active
   }
 
   function selectCategory(sec) {
@@ -964,16 +792,14 @@ const Tabs = (() => {
     if (!container || !sections) return;
     container.innerHTML = '';
 
-    // 'All Stories' pill
     const allBtn = document.createElement('button');
     allBtn.type = 'button';
     allBtn.className = 'cat-pill' + (!State.get().activeSection ? ' active' : '');
     allBtn.dataset.section = '';
-    allBtn.textContent = '🌟 All Stories';
+    allBtn.textContent = 'All Stories';
     allBtn.addEventListener('click', () => selectCategory(''));
     container.appendChild(allBtn);
 
-    // Primary priority sections first
     const primary = ['india', 'business', 'entertainment', 'sports', 'technology', 'explained', 'world', 'opinion', 'cities', 'lifestyle'];
     const sorted = [
       ...primary.filter(s => sections.includes(s)),
@@ -985,14 +811,12 @@ const Tabs = (() => {
       btn.type = 'button';
       btn.className = 'cat-pill' + (State.get().activeSection === sec ? ' active' : '');
       btn.dataset.section = sec;
-      const emoji = typeof sectionEmoji === 'function' ? sectionEmoji(sec) : '📁';
-      btn.textContent = `${emoji} ${sec.charAt(0).toUpperCase() + sec.slice(1)}`;
+      btn.textContent = titleCase(sec);
       btn.addEventListener('click', () => selectCategory(sec));
       container.appendChild(btn);
     });
   }
 
-  // ─── INITIALIZATION ─────────────────────────────────────────────────────────
   function syncSimilarSection(section) {
     State.set({activeSection: section, similarFilters: {...similarFilters}});
     document.querySelectorAll('#reader-category-pills .cat-pill').forEach(button => {
@@ -1015,6 +839,8 @@ const Tabs = (() => {
       searchFilters = filters;
       State.set({searchFilters: {...filters}, searchDataset});
       ++searchVersion;
+      const q = document.getElementById('search-query-input')?.value?.trim();
+      if (q && State.get().activeTab === 'search') debouncedSearch(q);
     }, {sortMode: 'semantic', defaultSort: 'relevance'});
     try {
       const response = await Api.listDatasets();
@@ -1036,6 +862,7 @@ const Tabs = (() => {
       await searchControls.setDataset(searchDataset);
       document.getElementById('search-results-container')?.classList.add('hidden');
       document.getElementById('search-empty')?.classList.add('hidden');
+      window.syncNewsroomHeader?.();
     });
   }
 
@@ -1050,32 +877,25 @@ const Tabs = (() => {
       similarControls.setDataset(State.get().activePrecompDataset || '');
     }
     initSearchDiscovery();
+
     const nav = document.getElementById('tabs-nav');
     if (nav) {
       nav.addEventListener('click', (e) => {
         const btn = e.target.closest('.tab-btn');
-        if (btn && btn.dataset.tab) {
-          switchTab(btn.dataset.tab);
-        }
+        if (btn && btn.dataset.tab) switchTab(btn.dataset.tab);
       });
     }
 
     const searchBtn = document.getElementById('search-btn');
     const searchInput = document.getElementById('search-query-input');
-
     if (searchBtn && searchInput) {
-      searchBtn.addEventListener('click', () => {
-        performSearch(searchInput.value);
-      });
+      searchBtn.addEventListener('click', () => performSearch(searchInput.value));
       searchInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-          performSearch(searchInput.value);
-        }
+        if (e.key === 'Enter') performSearch(searchInput.value);
       });
     }
 
-    const pills = document.querySelectorAll('#quick-pills .pill');
-    pills.forEach(pill => {
+    document.querySelectorAll('#quick-pills .pill').forEach(pill => {
       pill.addEventListener('click', () => {
         const q = pill.dataset.q;
         if (q) performSearch(q);
@@ -1083,15 +903,13 @@ const Tabs = (() => {
     });
 
     initStoryFinder();
-    initModelSwitcher();
     buildFeed();
   }
 
   function reloadCurrentTab() {
     const { activeTab } = State.get();
-    if (activeTab === 'similar') {
-      buildFeed();
-    } else if (activeTab === 'search') {
+    if (activeTab === 'similar') buildFeed();
+    else if (activeTab === 'search') {
       const q = document.getElementById('search-query-input')?.value;
       if (q) performSearch(q);
     }
@@ -1100,21 +918,18 @@ const Tabs = (() => {
   function clearArticlesCache() {
     feedVersion++;
     pinnedArticleForFeed = null;
-    document.getElementById('story-finder-input').value = '';
-    document.getElementById('story-finder-dropdown').classList.add('hidden');
+    const input = document.getElementById('story-finder-input');
+    if (input) input.value = '';
+    document.getElementById('story-finder-dropdown')?.classList.add('hidden');
     feedArticles = [];
   }
 
   return {
     init, switchTab, performSearch, populateArticlePicker, buildFeed, reloadCurrentTab,
     populateCategoryPills, selectCategory, applyModelSwitch, selectArticle, clearArticlesCache,
-    setSimilarDataset,
-    // Exposed so a widget can be rendered directly (the editor preview and the
-    // render checks build one halo without booting the whole feed).
-    buildFeedWidget, renderWidgetRecs,
+    setSimilarDataset, buildFeedWidget, renderWidgetRecs,
     get _allArticlesCache() { return feedArticles; },
   };
 })();
 
-// Expose to window so app.js can detect and call Tabs methods
 window.Tabs = Tabs;

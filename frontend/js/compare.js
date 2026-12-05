@@ -1,13 +1,5 @@
 /**
- * compare.js — Dual Algorithm Side-by-Side Recommendation Comparison
- * Section 3: User Page Redesign - Side-by-Side Recommendation Comparison
- *
- * Features:
- * - Article search/selection
- * - Two algorithm picker dropdowns (A vs B)
- * - Parallel fetch of both recommendation sets
- * - Rank-shift badges, score delta highlighting, shared/unique article markers
- * - Latency comparison display
+ * compare.js — Algorithm Lab: Side-by-Side Recommendation Comparison
  */
 const Compare = (() => {
   let activeArticle = null;
@@ -20,34 +12,33 @@ const Compare = (() => {
   const dom = {};
 
   function cacheDom() {
-    dom.storyInput   = document.getElementById('compare-story-input');
-    dom.storyClear   = document.getElementById('compare-story-clear');
+    dom.storyInput    = document.getElementById('compare-story-input');
+    dom.storyClear    = document.getElementById('compare-story-clear');
     dom.storyDropdown = document.getElementById('compare-story-dropdown');
-    dom.discovery    = document.getElementById('compare-discovery-filters');
-    dom.algoA        = document.getElementById('compare-algo-a');
-    dom.algoB        = document.getElementById('compare-algo-b');
-    dom.dsA          = document.getElementById('compare-dataset-a');
-    dom.dsB          = document.getElementById('compare-dataset-b');
-    dom.runBtn       = document.getElementById('compare-run-btn');
-    dom.latencyBadge = document.getElementById('compare-latency-badge');
-    dom.latencyText  = document.getElementById('compare-latency-text');
-    dom.sourceBox    = document.getElementById('compare-source-box');
-    dom.sourceTitle  = document.getElementById('compare-source-title');
-    dom.sourceMeta   = document.getElementById('compare-source-meta');
-    dom.columns      = document.getElementById('compare-columns');
-    dom.resultsA     = document.getElementById('compare-results-a');
-    dom.resultsB     = document.getElementById('compare-results-b');
-    dom.headerA      = document.getElementById('compare-header-a');
-    dom.headerB      = document.getElementById('compare-header-b');
-    dom.latencyA     = document.getElementById('compare-latency-a');
-    dom.latencyB     = document.getElementById('compare-latency-b');
-    dom.emptyState   = document.getElementById('compare-empty');
+    dom.discovery     = document.getElementById('compare-discovery-filters');
+    dom.algoA         = document.getElementById('compare-algo-a');
+    dom.algoB         = document.getElementById('compare-algo-b');
+    dom.dsA           = document.getElementById('compare-dataset-a');
+    dom.dsB           = document.getElementById('compare-dataset-b');
+    dom.runBtn        = document.getElementById('compare-run-btn');
+    dom.latencyBadge  = document.getElementById('compare-latency-badge');
+    dom.latencyText   = document.getElementById('compare-latency-text');
+    dom.sourceBox     = document.getElementById('compare-source-box');
+    dom.sourceTitle   = document.getElementById('compare-source-title');
+    dom.sourceMeta    = document.getElementById('compare-source-meta');
+    dom.columns       = document.getElementById('compare-columns');
+    dom.resultsA      = document.getElementById('compare-results-a');
+    dom.resultsB      = document.getElementById('compare-results-b');
+    dom.headerA       = document.getElementById('compare-header-a');
+    dom.headerB       = document.getElementById('compare-header-b');
+    dom.latencyA      = document.getElementById('compare-latency-a');
+    dom.latencyB      = document.getElementById('compare-latency-b');
+    dom.emptyState    = document.getElementById('compare-empty');
   }
 
   function bindEvents() {
     if (!dom.storyInput) return;
 
-    // Article search
     let searchTimer = null;
     dom.storyInput.addEventListener('input', () => {
       const q = dom.storyInput.value.trim();
@@ -78,6 +69,7 @@ const Compare = (() => {
     if (dom.runBtn) {
       dom.runBtn.addEventListener('click', runComparison);
     }
+
     dom.dsA?.addEventListener('change', async () => {
       activeArticle = null;
       dom.runBtn.disabled = true;
@@ -85,6 +77,7 @@ const Compare = (() => {
       hideDropdown();
       resetUI();
       await discoveryControls?.setDataset(dom.dsA.value);
+      window.syncNewsroomHeader?.();
     });
   }
 
@@ -95,31 +88,36 @@ const Compare = (() => {
         page: 1, perPage: 8, search: q, dataset: dom.dsA?.value || 'default', ...discoveryFilters,
       });
       if (token !== suggestionVersion) return;
-      const arts = data.articles || [];
-      showDropdown(arts);
+      showDropdown(data.articles || []);
     } catch (_) { if (token === suggestionVersion) hideDropdown(); }
   }
 
   function showDropdown(arts) {
     if (!dom.storyDropdown) return;
     if (!arts.length) { hideDropdown(); return; }
-    dom.storyDropdown.innerHTML = arts.map(a => `
-      <div class="story-finder-item" data-id="${escapeHtml(String(a.id || ''))}">
-        <div class="story-finder-item-title">${escapeHtml(String(a.title || ''))}</div>
-        <div class="story-finder-item-meta">
-          ${escapeHtml(String(a.section || 'General'))} &middot;
-          ${a.date ? new Date(a.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Recent'}
+    dom.storyDropdown.innerHTML = arts.map((a, idx) => `
+      <div class="story-finder-item" data-idx="${idx}" data-id="${escapeHtml(String(a.id || ''))}">
+        <div class="story-finder-item-content">
+          <div class="story-finder-item-title">${escapeHtml(String(a.title || ''))}</div>
+          <div class="story-finder-item-meta">
+            <span class="story-finder-item-sec">${escapeHtml(String(a.section || 'General'))}</span>
+            <span>${escapeHtml(formatEditorialDate(a.date))}</span>
+          </div>
         </div>
       </div>
     `).join('');
     dom.storyDropdown.classList.remove('hidden');
     dom.storyDropdown.querySelectorAll('.story-finder-item').forEach(el => {
       el.addEventListener('click', () => {
-        const id = el.dataset.id;
-        const title = el.querySelector('.story-finder-item-title').textContent;
-        const meta  = el.querySelector('.story-finder-item-meta').textContent;
-        selectArticle({ id, title, meta, section: '', date: '' });
-        dom.storyInput.value = title;
+        const idx = Number.parseInt(el.dataset.idx, 10);
+        const art = arts[idx] || {
+          id: el.dataset.id,
+          title: el.querySelector('.story-finder-item-title')?.textContent || '',
+          section: '',
+          date: '',
+        };
+        selectArticle(art);
+        dom.storyInput.value = art.title || '';
         if (dom.storyClear) dom.storyClear.classList.remove('hidden');
         hideDropdown();
       });
@@ -134,33 +132,32 @@ const Compare = (() => {
     activeArticle = art;
     if (dom.runBtn) dom.runBtn.disabled = false;
 
-    // Show source box
     if (dom.sourceBox) {
       dom.sourceBox.style.display = 'block';
       if (dom.sourceTitle) dom.sourceTitle.textContent = art.title || '';
-      if (dom.sourceMeta)  dom.sourceMeta.textContent  = art.meta  || art.section || '';
+      if (dom.sourceMeta) {
+        dom.sourceMeta.textContent = [titleCase(art.section || ''), formatEditorialDate(art.date)].filter(Boolean).join(' · ');
+      }
     }
     resetResults();
   }
 
   function resetResults() {
-    if (dom.columns)    { dom.columns.style.display = 'none'; dom.columns.style.gridTemplateColumns = ''; }
+    if (dom.columns) { dom.columns.style.display = 'none'; }
     if (dom.emptyState) dom.emptyState.style.display = 'block';
     if (dom.latencyBadge) dom.latencyBadge.style.display = 'none';
   }
 
   function resetUI() {
-    if (dom.sourceBox)   dom.sourceBox.style.display = 'none';
-    if (dom.columns)     { dom.columns.style.display = 'none'; }
-    if (dom.emptyState)  dom.emptyState.style.display = 'block';
-    if (dom.latencyBadge) dom.latencyBadge.style.display = 'none';
+    if (dom.sourceBox) dom.sourceBox.style.display = 'none';
+    resetResults();
   }
 
   const ALGO_LABELS = {
-    'hybrid+rerank': '⚡ Precomputed Hybrid + Reranker',
-    'hybrid':        '🛰️ Live Hybrid (No Reranker)',
-    'semantic':      '🧠 Semantic Dense Only',
-    'bm25':          '📖 BM25 Lexical Only',
+    'hybrid+rerank': 'Precomputed Hybrid + Reranker',
+    'hybrid':        'Live Hybrid (BM25 + Dense)',
+    'semantic':      'Semantic Dense Only',
+    'bm25':          'BM25 Lexical Only',
   };
 
   async function runComparison() {
@@ -171,25 +168,23 @@ const Compare = (() => {
     const dsB = dom.dsB?.value || 'default';
 
     if (methodA === methodB && dsA === dsB) {
-      alert('Please select either different algorithms or different datasets to compare.');
+      showToast('Select different algorithms or datasets to compare.', 'warn');
       return;
     }
 
     isRunning = true;
     if (dom.runBtn) {
       dom.runBtn.disabled = true;
-      dom.runBtn.innerHTML = '<span style="opacity:0.6;">⏳ Running comparison…</span>';
+      dom.runBtn.textContent = 'Running Comparison…';
     }
 
-    const labelA = `${ALGO_LABELS[methodA] || methodA} [${dsA}]`;
-    const labelB = `${ALGO_LABELS[methodB] || methodB} [${dsB}]`;
-    if (dom.headerA) dom.headerA.textContent = labelA;
-    if (dom.headerB) dom.headerB.textContent = labelB;
+    if (dom.headerA) dom.headerA.textContent = `${ALGO_LABELS[methodA] || methodA} · ${dsA}`;
+    if (dom.headerB) dom.headerB.textContent = `${ALGO_LABELS[methodB] || methodB} · ${dsB}`;
 
     if (dom.resultsA) dom.resultsA.innerHTML = renderLoading();
     if (dom.resultsB) dom.resultsB.innerHTML = renderLoading();
 
-    if (dom.columns)   { dom.columns.style.display = 'grid'; dom.columns.style.gridTemplateColumns = '1fr 1fr'; }
+    if (dom.columns) dom.columns.style.display = 'grid';
     if (dom.emptyState) dom.emptyState.style.display = 'none';
 
     const artId = String(activeArticle.id);
@@ -202,29 +197,31 @@ const Compare = (() => {
       ]);
       const wallMs = Math.round(performance.now() - t0);
 
-      const idSetA = new Set((resA.recs || []).map(r => r.id));
-      const idSetB = new Set((resB.recs || []).map(r => r.id));
+      const rankMapA = new Map((resA.recs || []).map(r => [String(r.id), r.rank]));
+      const rankMapB = new Map((resB.recs || []).map(r => [String(r.id), r.rank]));
 
-      if (dom.resultsA) dom.resultsA.innerHTML = renderPane(resA.recs || [], idSetB, 'a', resA.ms);
-      if (dom.resultsB) dom.resultsB.innerHTML = renderPane(resB.recs || [], idSetA, 'b', resB.ms);
+      if (dom.resultsA) renderPane(dom.resultsA, resA.recs || [], rankMapB, methodA === 'hybrid+rerank' ? 'precomputed' : 'live', dsA);
+      if (dom.resultsB) renderPane(dom.resultsB, resB.recs || [], rankMapA, methodB === 'hybrid+rerank' ? 'precomputed' : 'live', dsB);
 
       if (dom.latencyA) dom.latencyA.textContent = `${resA.ms} ms`;
       if (dom.latencyB) dom.latencyB.textContent = `${resB.ms} ms`;
 
       if (dom.latencyBadge) {
-        dom.latencyBadge.style.display = 'flex';
-        const faster = resA.ms < resB.ms ? `System A is faster (+${resB.ms - resA.ms} ms)` : (resB.ms < resA.ms ? `System B is faster (+${resA.ms - resB.ms} ms)` : 'Both equal');
-        dom.latencyText.textContent = `Wall: ${wallMs} ms | A: ${resA.ms} ms, B: ${resB.ms} ms → ${faster}`;
+        dom.latencyBadge.style.display = 'inline-flex';
+        const faster = resA.ms < resB.ms
+          ? `System A faster by ${resB.ms - resA.ms} ms`
+          : (resB.ms < resA.ms ? `System B faster by ${resA.ms - resB.ms} ms` : 'Equal latency');
+        dom.latencyText.textContent = `Wall: ${wallMs} ms · A: ${resA.ms} ms · B: ${resB.ms} ms (${faster})`;
       }
     } catch (err) {
-      const errHtml = `<div class="empty-state" style="padding:24px;"><div class="empty-icon">⚠️</div><p>${escapeHtml(err.message)}</p></div>`;
+      const errHtml = `<div class="empty-state" style="border:0;"><p>${escapeHtml(err.message)}</p></div>`;
       if (dom.resultsA) dom.resultsA.innerHTML = errHtml;
       if (dom.resultsB) dom.resultsB.innerHTML = errHtml;
     } finally {
       isRunning = false;
       if (dom.runBtn) {
         dom.runBtn.disabled = false;
-        dom.runBtn.innerHTML = '⚖️ Run Comparison';
+        dom.runBtn.textContent = 'Run Side-by-Side Comparison';
       }
     }
   }
@@ -233,66 +230,107 @@ const Compare = (() => {
     const t0 = performance.now();
     let recs = [];
     if (method === 'hybrid+rerank' && datasetTypes.get(dataset) === 'cached') {
-      // Published cached path
       const data = await Api.precomputedRecs(articleId, 10, dataset);
       recs = (data.recommendations || []).map((r, i) => ({
-        id:    r.id || r.recommended_article_id || '',
-        rank:  i + 1,
-        title: r.title || '',
+        id:      String(r.id || r.recommended_article_id || ''),
+        rank:    r.rank || (i + 1),
+        title:   r.title || '',
         section: r.section || '',
-        score:   r.score || r.confidence || 0,
-        source:  'precomputed',
+        date:    r.date || '',
+        image:   r.image || '',
+        url:     r.url || '',
+        score:   r.score ?? r.confidence ?? null,
+        raw:     r,
       }));
     } else {
       const data = await Api.recommend({ articleId, method, dataset, topK: 10, useBoosts: true, diversify: true, calibrate: true });
-      recs = (data.recommendations || []).map((r, i) => ({
-        id:    (r.article || {}).id || '',
-        rank:  r.rank || (i + 1),
-        title: (r.article || {}).title || '',
-        section: (r.article || {}).section || '',
-        score:   r.score || 0,
-        source: 'live',
-      }));
+      recs = (data.recommendations || []).map((r, i) => {
+        const art = r.article || {};
+        return {
+          id:      String(art.id || ''),
+          rank:    r.rank || (i + 1),
+          title:   art.title || '',
+          section: art.section || '',
+          date:    art.date || '',
+          image:   art.image || '',
+          url:     art.url || '',
+          score:   r.score ?? null,
+          raw:     r,
+        };
+      });
     }
     const ms = Math.round(performance.now() - t0);
     return { recs, ms };
   }
 
   function renderLoading() {
-    return Array.from({ length: 5 }, (_, i) => `
-      <div style="padding:12px 14px;border-bottom:1px solid var(--border-subtle);">
-        <div class="skeleton" style="height:14px;width:80%;border-radius:4px;margin-bottom:6px;"></div>
-        <div class="skeleton" style="height:11px;width:50%;border-radius:4px;"></div>
+    return Array.from({ length: 5 }, () => `
+      <div style="padding:12px 14px;border-bottom:1px solid var(--border-color);">
+        <div class="compare-skeleton" style="height:15px;width:82%;margin-bottom:6px;"></div>
+        <div class="compare-skeleton" style="height:11px;width:48%;"></div>
       </div>`).join('');
   }
 
-  function renderPane(recs, otherIdSet, side, ms) {
+  function renderPane(container, recs, otherRankMap, mode, dataset) {
+    container.replaceChildren();
     if (!recs.length) {
-      return `<div class="empty-state" style="padding:24px;"><div class="empty-icon">🔍</div><p>No recommendations returned.</p></div>`;
+      container.innerHTML = '<div class="empty-state" style="border:0;"><p>No recommendations returned.</p></div>';
+      return;
     }
 
-    const color = side === 'a' ? '#6366f1' : '#f97316';
+    const rawItems = recs.map((r) => r.raw);
 
-    return recs.map((r, idx) => {
-      const isShared  = otherIdSet.has(r.id);
-      const scoreStr  = typeof r.score === 'number' ? (r.score * 100).toFixed(1) + '%' : '—';
-      const sharedBadge = isShared
-        ? `<span style="font-size:0.68rem;font-weight:700;padding:2px 6px;border-radius:4px;background:rgba(16,185,129,0.15);color:#10b981;border:1px solid rgba(16,185,129,0.3);">✓ Both</span>`
-        : `<span style="font-size:0.68rem;font-weight:700;padding:2px 6px;border-radius:4px;background:rgba(239,68,68,0.1);color:#ef4444;border:1px solid rgba(239,68,68,0.25);">Unique</span>`;
+    recs.forEach((r, idx) => {
+      const otherRank = otherRankMap.get(String(r.id));
+      const isShared = otherRank !== undefined;
+      const row = document.createElement('div');
+      row.className = `compare-rec-row ${isShared ? 'is-shared' : 'is-unique'} ${r.image ? '' : 'no-thumb'}`;
 
-      return `
-        <div class="compare-rec-row" style="padding:10px 14px;border-bottom:1px solid var(--border-subtle);display:flex;align-items:flex-start;gap:10px;">
-          <div style="min-width:28px;height:28px;border-radius:50%;background:${color}22;border:1.5px solid ${color}55;display:flex;align-items:center;justify-content:center;font-size:0.78rem;font-weight:800;color:${color};">${idx + 1}</div>
-          <div style="flex:1;min-width:0;">
-            <div style="font-size:0.83rem;font-weight:600;color:var(--text-primary);line-height:1.4;margin-bottom:3px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">${escapeHtml(r.title)}</div>
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <span style="font-size:0.72rem;color:var(--text-muted);">${escapeHtml(r.section || 'General')}</span>
-              <span style="font-size:0.72rem;font-weight:700;color:${color};">${scoreStr}</span>
-              ${sharedBadge}
-            </div>
+      let deltaBadge = '';
+      if (isShared) {
+        const diff = otherRank - r.rank;
+        const deltaText = diff === 0 ? `Same (#${otherRank})` : (diff > 0 ? `+${diff} vs #${otherRank}` : `${diff} vs #${otherRank}`);
+        deltaBadge = `<span class="compare-badge-delta">${escapeHtml(deltaText)}</span>`;
+      }
+
+      const thumbHtml = r.image
+        ? `<div class="compare-thumb"><img src="${escapeHtml(r.image)}" alt="" loading="lazy" onerror="this.parentElement.remove()" /></div>`
+        : '';
+
+      const titleHtml = isSafeHttpUrl(r.url)
+        ? `<a href="${escapeHtml(r.url)}" target="_blank" rel="noopener">${escapeHtml(r.title || 'Untitled')}</a>`
+        : escapeHtml(r.title || 'Untitled');
+
+      const dateStr = formatEditorialDate(r.date);
+      const scoreStr = typeof r.score === 'number' ? `Score ${r.score.toFixed(3)}` : '';
+
+      row.innerHTML = `
+        <div class="compare-rank-num">#${escapeHtml(r.rank)}</div>
+        ${thumbHtml}
+        <div style="min-width:0;">
+          <div class="compare-rec-title">${titleHtml}</div>
+          <div class="compare-rec-meta">
+            ${r.section ? `<span style="color:var(--accent-primary);font-weight:600;text-transform:uppercase;">${escapeHtml(r.section)}</span>` : ''}
+            ${dateStr ? `<span>${escapeHtml(dateStr)}</span>` : ''}
+            ${scoreStr ? `<span>${escapeHtml(scoreStr)}</span>` : ''}
+            <span class="${isShared ? 'compare-badge-shared' : 'compare-badge-unique'}">${isShared ? 'Matched' : 'Unique'}</span>
+            ${deltaBadge}
+            <button type="button" class="editorial-extra-inspect" style="margin-left:auto;">Evidence</button>
           </div>
         </div>`;
-    }).join('');
+
+      row.querySelector('.editorial-extra-inspect')?.addEventListener('click', () => {
+        EvidenceDrawer.open({
+          items: rawItems,
+          activeIndex: idx,
+          sourceArticle: activeArticle,
+          mode,
+          dataset,
+        });
+      });
+
+      container.appendChild(row);
+    });
   }
 
   function escapeHtml(s) {

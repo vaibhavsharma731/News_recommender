@@ -1,57 +1,234 @@
-/* ─── App Layout ─────────────────────────────────────────────────────────── */
-#app { display: flex; flex-direction: column; min-height: 100vh; }
+/* ─── Global Newsroom Application Shell & Layout ─────────────────────────── */
+#app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
 
-.body-wrap {
-  display: grid;
-  grid-template-columns: var(--sidebar-w) 1fr var(--rpanel-w);
+.app-shell-body {
+  display: flex;
+  flex: 1;
   min-height: calc(100vh - var(--navbar-h));
   margin-top: var(--navbar-h);
 }
 
-/* ─── Main Content ───────────────────────────────────────────────────────── */
-.main-content {
-  padding: 20px 24px 60px;
-  overflow-y: auto;
+.app-workspace {
+  flex: 1;
   min-width: 0;
-  background: transparent;
+  padding: 20px 26px 56px;
 }
 
-/* ─── Panel Headers ──────────────────────────────────────────────────────── */
-.panel-header {
-  display: flex; align-items: flex-start; justify-content: space-between;
+/* Reader/Discover inner layout */
+.body-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--rpanel-w);
+  gap: 22px;
+  align-items: start;
+}
+
+.main-content {
+  min-width: 0;
+}
+
+/* Hide redundant reader left sidebar column on desktop; controls are surfaced cleanly inline */
+#reader-view .body-wrap.reader-no-right-panel {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* ─── Page & Panel Headers ───────────────────────────────────────────────── */
+.newsroom-page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
   margin-bottom: 20px;
+  border-bottom: 1px solid var(--border-color);
+}
+.newsroom-page-kicker {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--accent-primary);
+  margin-bottom: 4px;
+}
+.newsroom-page-head h1 {
+  font-family: var(--font-serif);
+  font-size: clamp(1.65rem, 2.2vw, 2rem); /* 26-32px */
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--ink-primary);
+}
+.newsroom-page-head p {
+  font-size: 0.867rem;
+  color: var(--ink-secondary);
+  margin-top: 4px;
+}
+
+.panel-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
 }
 .panel-title {
-  font-size: 1.15rem; font-weight: 700; color: var(--text-primary);
-  display: flex; align-items: center; gap: 8px;
+  font-family: var(--font-serif);
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
-.panel-icon {
-  background: var(--brand-gradient); -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent; font-size: 1.1rem;
+.panel-sub {
+  font-size: 0.867rem;
+  color: var(--ink-secondary);
+  margin-top: 3px;
 }
-.panel-sub { font-size: 0.82rem; color: var(--text-muted); margin-top: 3px; }
-.panel-title-sm { font-size: 1rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.panel-title-sm {
+  font-size: 1rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 
-/* ─── Cards Grid ─────────────────────────────────────────────────────────── */
+/* ─── Overview Operations Dashboard ──────────────────────────────────────── */
+.overview-shell {
+  max-width: 1220px;
+  margin: 0 auto;
+}
+.overview-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 20px;
+}
+.overview-kpi-card {
+  background: var(--surface-paper);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+}
+.overview-kpi-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-secondary);
+}
+.overview-kpi-val {
+  font-family: var(--font-serif);
+  font-size: 1.65rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.overview-kpi-sub {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  margin-top: 3px;
+}
+
+.overview-main-grid {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr;
+  gap: 18px;
+  align-items: start;
+}
+.overview-card {
+  background: var(--surface-paper);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 18px;
+  margin-bottom: 18px;
+}
+.overview-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border-color);
+}
+.overview-card-head h2 {
+  font-family: var(--font-serif);
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+.overview-links-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.overview-quick-link {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 14px;
+  text-align: left;
+  background: var(--app-bg);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+.overview-quick-link:hover {
+  background: var(--surface-muted);
+  border-color: var(--border-strong);
+}
+.overview-quick-link strong {
+  font-size: 0.9rem;
+  color: var(--ink-primary);
+}
+.overview-quick-link span {
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+}
+
+.overview-status-list {
+  display: grid;
+  gap: 8px;
+}
+.overview-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 0.85rem;
+}
+.overview-status-row:last-child { border-bottom: 0; }
+.overview-status-row span { color: var(--ink-secondary); }
+.overview-status-row strong { color: var(--ink-primary); font-weight: 600; }
+
+/* ─── Cards Grid (fallback / general) ─────────────────────────────────────── */
 .cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 16px;
   margin-bottom: 20px;
 }
-.cards-grid-sm {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 14px;
-}
 
 /* ─── Responsive ─────────────────────────────────────────────────────────── */
-@media (max-width: 1200px) {
-  .body-wrap { grid-template-columns: var(--sidebar-w) 1fr; }
+@media (max-width: 1240px) {
+  .body-wrap { grid-template-columns: minmax(0, 1fr); }
   .right-panel { display: none; }
 }
+@media (max-width: 1024px) {
+  .overview-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .overview-main-grid { grid-template-columns: 1fr; }
+}
 @media (max-width: 860px) {
-  .body-wrap { grid-template-columns: 1fr; }
-  .sidebar { position: fixed; left: -100%; z-index: 500; transition: left var(--transition-med); }
-  .sidebar.open { left: 0; }
+  .app-workspace { padding: 16px 14px 48px; }
+  .overview-links-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .overview-kpi-grid { grid-template-columns: 1fr; }
 }

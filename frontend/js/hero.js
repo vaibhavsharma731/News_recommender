@@ -1,5 +1,5 @@
 /**
- * hero.js — Hero carousel (top trending stories).
+ * hero.js — Compact featured/recent stories strip for the Overview dashboard.
  */
 const Hero = (() => {
   let slides   = [];
@@ -13,40 +13,25 @@ const Hero = (() => {
   function buildSlide(article) {
     const div = document.createElement('div');
     div.className = 'hero-slide';
-    const color = sectionColor(article.section);
     const imgHTML = article.image
-      ? `<img src="${article.image}" alt="${article.title}" loading="eager" onerror="this.style.display='none'" />`
-      : `<div style="background:linear-gradient(135deg,#1a1a2e,#0d0d14);position:absolute;inset:0;"></div>`;
+      ? `<img src="${escHtml(article.image)}" alt="${escHtml(article.title || '')}" loading="eager" onerror="this.remove()" />`
+      : `<div class="editorial-media-empty" style="aspect-ratio:16/10;border:1px solid var(--border-color);">No image available</div>`;
+    const dateStr = formatEditorialDate(article.date);
+    const linkHtml = isSafeHttpUrl(article.url)
+      ? `<a href="${escHtml(article.url)}" target="_blank" rel="noopener" class="hero-read-btn" data-id="${escHtml(article.id)}">Open Story →</a>`
+      : '';
 
     div.innerHTML = `
       ${imgHTML}
       <div class="hero-slide-content">
-        <div class="hero-eyebrow">✦ TOP STORY</div>
-        <h2 class="hero-title">${article.title}</h2>
-        <p class="hero-snippet">${(article.snippet || '').slice(0, 140)}…</p>
+        <div class="hero-eyebrow">${escHtml(titleCase(article.section || 'Featured'))}</div>
+        <h3 class="hero-title">${escHtml(article.title || 'Untitled story')}</h3>
+        <p class="hero-snippet">${escHtml((article.snippet || article.description || '').slice(0, 150))}</p>
         <div class="hero-meta">
-          <div class="hero-meta-item">
-            <span style="width:9px;height:9px;border-radius:50%;background:${color};display:inline-block"></span>
-            ${article.section || ''}
-          </div>
-          ${article.date ? `<div class="hero-meta-item">📅 ${article.date}</div>` : ''}
-          ${article.is_live ? `<div class="hero-meta-item" style="color:#ef4444">🔴 LIVE</div>` : ''}
+          ${dateStr ? `<div class="hero-meta-item">${escHtml(dateStr)}</div>` : ''}
         </div>
-        <div class="hero-actions">
-          <a href="${article.url || '#'}" target="${article.url ? '_blank' : '_self'}"
-             rel="noopener" class="hero-read-btn" data-id="${article.id}">
-            Read Full Story →
-          </a>
-        </div>
+        <div class="hero-actions">${linkHtml}</div>
       </div>`;
-
-    const readBtn = div.querySelector('.hero-read-btn');
-    if (readBtn && typeof State.addToHistory === 'function') {
-      readBtn.addEventListener('click', () => {
-        State.addToHistory(article.id);
-        if (typeof State.saveHistory === 'function') State.saveHistory();
-      });
-    }
     return div;
   }
 
@@ -59,32 +44,36 @@ const Hero = (() => {
 
   function goTo(index) {
     const c = carousel(); const d = dotsEl();
-    if (!c || !d) return;
+    if (!c || !d || !slides.length) return;
     c.querySelectorAll('.hero-slide').forEach((s, i) => s.classList.toggle('active', i === index));
     d.querySelectorAll('.hero-dot').forEach((dot, i) => dot.classList.toggle('active', i === index));
     current = index;
   }
 
-  function next() { goTo((current + 1) % slides.length); }
-  function prev() { goTo((current - 1 + slides.length) % slides.length); }
+  function next() { if (slides.length) goTo((current + 1) % slides.length); }
+  function prev() { if (slides.length) goTo((current - 1 + slides.length) % slides.length); }
 
   function startAutoPlay() {
     clearInterval(timer);
-    timer = setInterval(next, 5000);
+    if (slides.length > 1) timer = setInterval(next, 6500);
   }
 
   async function init() {
-    const dataset = State.get().activePrecompDataset;
+    const dataset = State.get().activePrecompDataset || State.get().activeLiveDataset || 'default';
+    const c = carousel(); const d = dotsEl();
+    if (!c || !d) return;
     try {
-      const data = await Api.trending(6, "", dataset);
-      if (dataset !== State.get().activePrecompDataset) return;
+      const data = await Api.trending(6, '', dataset);
       slides = data.articles || [];
-      if (!slides.length) { carousel().replaceChildren(); dotsEl().replaceChildren(); clearInterval(timer); return; }
+      if (!slides.length) {
+        c.innerHTML = '<div style="padding:28px;text-align:center;color:var(--ink-muted);font-size:0.86rem;">No stories indexed in this dataset yet.</div>';
+        d.replaceChildren();
+        clearInterval(timer);
+        return;
+      }
 
-      const c = carousel(); const d = dotsEl();
       c.innerHTML = '';
       d.innerHTML = '';
-
       slides.forEach((art, i) => {
         const slide = buildSlide(art);
         if (i === 0) slide.classList.add('active');
@@ -95,17 +84,14 @@ const Hero = (() => {
       if (!navBound) {
         const prevBtn = document.getElementById('hero-prev');
         const nextBtn = document.getElementById('hero-next');
-        if (prevBtn) prevBtn.addEventListener('click', () => { prev(); clearInterval(timer); startAutoPlay(); });
-        if (nextBtn) nextBtn.addEventListener('click', () => { next(); clearInterval(timer); startAutoPlay(); });
+        if (prevBtn) prevBtn.addEventListener('click', () => { prev(); startAutoPlay(); });
+        if (nextBtn) nextBtn.addEventListener('click', () => { next(); startAutoPlay(); });
         navBound = true;
       }
 
       startAutoPlay();
     } catch (err) {
-      if (dataset !== State.get().activePrecompDataset) return;
-      carousel().innerHTML = `<div class="empty-state" style="height:340px">
-        <div class="empty-icon">⚠️</div><h3>Could not load stories</h3><p>${err.message}</p>
-      </div>`;
+      c.innerHTML = `<div style="padding:24px;text-align:center;color:var(--ink-muted);font-size:0.85rem;">Could not load recent stories: ${escHtml(err.message)}</div>`;
     }
   }
 

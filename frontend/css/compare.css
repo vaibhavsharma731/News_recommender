@@ -1,87 +1,179 @@
-/* ─── COMPARE TAB (Section 3 — Side-by-Side Algorithm Comparison) ─────────── */
+/* ─── Algorithm Lab (Side-by-Side Comparison) ────────────────────────────── */
+.compare-selectors-grid {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 16px;
+}
+.compare-selector-card {
+  background: var(--surface-paper);
+  border: 1px solid var(--border-color);
+  border-top: 3px solid var(--ink-primary);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+}
+.compare-selector-card.system-b {
+  border-top-color: var(--accent-primary);
+}
+.compare-selector-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.compare-system-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-secondary);
+}
+.compare-selector-card.system-b .compare-system-label {
+  color: var(--accent-primary);
+}
+.compare-vs-divider {
+  font-family: var(--font-serif);
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+  text-align: center;
+  padding: 0 4px;
+}
 
-/* Dual-column result grid */
 .compare-dual-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 16px;
 }
 
-/* Individual pane container */
 .compare-pane {
-  background: var(--surface-raised, #1e1e2e);
-  border: 1px solid var(--border-subtle, rgba(255,255,255,0.08));
-  border-radius: 10px;
+  background: var(--surface-paper);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
   overflow: hidden;
 }
 
-/* Pane header bar */
 .compare-pane-header {
-  font-size: 0.82rem;
+  font-size: 0.84rem;
   font-weight: 700;
   padding: 10px 14px;
-  border-bottom: 1px solid var(--border-subtle, rgba(255,255,255,0.08));
-  background: var(--surface-sunken, rgba(0,0,0,0.15));
+  border-bottom: 1px solid var(--border-color);
+  background: var(--app-bg);
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
+  color: var(--ink-primary);
 }
 
-/* Scrollable results list inside each pane */
 .compare-results-list {
-  max-height: 580px;
+  max-height: 680px;
   overflow-y: auto;
 }
 
-/* Each recommendation row */
 .compare-rec-row {
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border-subtle, rgba(255,255,255,0.06));
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  transition: background 0.15s;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-color);
+  display: grid;
+  grid-template-columns: 30px 92px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  background: var(--surface-paper);
+  transition: background var(--transition-fast);
 }
-
-.compare-rec-row:last-child {
-  border-bottom: none;
+.compare-rec-row.no-thumb {
+  grid-template-columns: 30px minmax(0, 1fr);
 }
-
-.compare-rec-row:hover {
-  background: rgba(99, 102, 241, 0.05);
+.compare-rec-row.is-shared {
+  background: rgba(65, 101, 77, 0.035);
 }
+.compare-rec-row.is-unique {
+  background: #FAF9F6;
+}
+.compare-rec-row:last-child { border-bottom: none; }
+.compare-rec-row:hover { background: var(--surface-muted); }
 
-/* Latency comparison badge */
-.compare-latency-badge {
+.compare-rank-num {
+  font-family: var(--font-serif);
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+  text-align: center;
+  padding-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.compare-thumb {
+  width: 92px;
+  aspect-ratio: 16 / 10;
+  border-radius: var(--radius-xs);
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  background: var(--app-bg);
+}
+.compare-thumb img { width: 100%; height: 100%; object-fit: cover; }
+
+.compare-rec-title {
+  font-family: var(--font-serif);
+  font-size: 0.98rem;
+  font-weight: 600;
+  line-height: 1.28;
+  color: var(--ink-primary);
+  margin-bottom: 4px;
+}
+.compare-rec-title a:hover { color: var(--accent-primary); text-decoration: underline; }
+.compare-rec-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 14px;
-  background: rgba(99,102,241,0.08);
-  border: 1px solid rgba(99,102,241,0.2);
-  border-radius: 8px;
-  font-size: 0.8rem;
-  color: var(--text-muted);
-  margin-top: 10px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 0.74rem;
+  color: var(--ink-secondary);
+}
+.compare-badge-shared {
+  font-size: 0.68rem; font-weight: 700; padding: 1px 6px; border-radius: var(--radius-xs);
+  background: rgba(65, 101, 77, 0.1); color: var(--status-success); border: 1px solid rgba(65, 101, 77, 0.25);
+}
+.compare-badge-unique {
+  font-size: 0.68rem; font-weight: 700; padding: 1px 6px; border-radius: var(--radius-xs);
+  background: var(--surface-muted); color: var(--ink-secondary); border: 1px solid var(--border-color);
+}
+.compare-badge-delta {
+  font-size: 0.68rem; font-weight: 600; padding: 1px 6px; border-radius: var(--radius-xs);
+  background: var(--app-bg); color: var(--ink-primary); border: 1px solid var(--border-color);
 }
 
-/* Source article display box */
+.compare-latency-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--surface-paper);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+}
+
 .compare-source-box {
-  background: var(--surface-raised, #1e1e2e);
-  border: 1px solid var(--border-subtle, rgba(255,255,255,0.08));
-  border-radius: 10px;
-  padding: 14px 18px;
+  background: var(--surface-paper);
+  border: 1px solid var(--border-color);
+  border-left: 3px solid var(--accent-primary);
+  border-radius: var(--radius-md);
+  padding: 12px 16px;
   margin-bottom: 16px;
 }
 
-/* Skeleton animation */
 .compare-skeleton {
-  background: var(--surface-raised, #282840);
-  border-radius: 4px;
+  background: var(--surface-muted);
+  border-radius: var(--radius-xs);
   animation: compare-pulse 1.4s ease-in-out infinite;
 }
+@keyframes compare-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 
-@keyframes compare-pulse {
-  0%, 100% { opacity: 1; }
-  50%       { opacity: 0.4; }
+@media (max-width: 900px) {
+  .compare-selectors-grid { grid-template-columns: 1fr; }
+  .compare-dual-grid { grid-template-columns: 1fr; }
 }
