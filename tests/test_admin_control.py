@@ -50,9 +50,10 @@ def client(monkeypatch):
     return TestClient(app)
 
 
-def test_admin_status_requires_token(monkeypatch):
+def test_admin_status_is_public(monkeypatch):
     response = client(monkeypatch).get("/api/admin/control/status")
-    assert response.status_code == 401
+    assert response.status_code == 200
+    assert response.json()["rds"]["status"] == "available"
 
 
 def test_admin_status_reports_rds_credit_and_cost(monkeypatch):
@@ -74,3 +75,16 @@ def test_admin_can_request_rds_stop(monkeypatch):
     )
     assert response.status_code == 200
     assert response.json()["status"] == "stopping"
+
+
+def test_admin_actions_still_require_token(monkeypatch):
+    response = client(monkeypatch).post("/api/admin/control/rds/stop")
+    assert response.status_code == 401
+
+
+def test_admin_token_can_be_checked_without_changing_state(monkeypatch):
+    response = client(monkeypatch).post(
+        "/api/admin/control/authorize", headers={"X-Admin-Token": "secret-token"}
+    )
+    assert response.status_code == 200
+    assert response.json() == {"authorized": True}

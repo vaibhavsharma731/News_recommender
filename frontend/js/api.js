@@ -458,6 +458,10 @@ const Api = (() => {
     return _fetch(`/admin/control/rds/${encodeURIComponent(action)}`, adminOptions(token, 'POST'));
   }
 
+  async function adminAuthorize(token) {
+    return _fetch('/admin/control/authorize', adminOptions(token, 'POST'));
+  }
+
   async function adminConnectWorker(token, url) {
     return _fetch('/admin/control/worker', adminOptions(token, 'POST', {url}));
   }
@@ -501,6 +505,7 @@ const Api = (() => {
     monitoringCleanup,
     adminStatus,
     adminRdsAction,
+    adminAuthorize,
     adminConnectWorker,
   };
 })();

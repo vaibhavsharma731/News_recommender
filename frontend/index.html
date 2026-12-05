@@ -1975,14 +1975,14 @@
         </header>
 
         <section id="admin-login" class="admin-login-card">
-          <h2>Unlock admin controls</h2>
-          <p>The token is kept only in this browser tab and is never stored in the repository.</p>
+          <h2>Protected actions</h2>
+          <p>Status information is public. Enter the admin token only to start/stop RDS or change the Kaggle worker. The token remains only in this browser tab.</p>
           <div class="admin-inline"><input id="admin-token" type="password" placeholder="Admin token" autocomplete="current-password" />
-            <button id="admin-unlock" class="btn btn-primary" type="button">Unlock</button></div>
+            <button id="admin-unlock" class="btn btn-primary" type="button">Unlock actions</button></div>
           <p id="admin-auth-error" class="admin-error" role="alert"></p>
         </section>
 
-        <div id="admin-dashboard" class="hidden">
+        <div id="admin-dashboard">
           <section class="admin-status-strip">
             <div><span>Backend</span><strong id="admin-backend-state">Checking…</strong></div>
             <div><span>AWS RDS</span><strong id="admin-rds-state">Checking…</strong></div>

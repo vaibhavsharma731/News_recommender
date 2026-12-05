@@ -32,6 +32,11 @@ def _authorize(x_admin_token: str | None = Header(None)) -> None:
         raise HTTPException(status_code=401, detail="Invalid admin token.")
 
 
+def _is_authorized(x_admin_token: str | None) -> bool:
+    expected = os.getenv("NEWSREC_ADMIN_TOKEN", "").strip()
+    return bool(expected and x_admin_token and hmac.compare_digest(x_admin_token, expected))
+
+
 def _aws_clients():
     try:
         import boto3
@@ -117,7 +122,6 @@ def control_status(
     refresh_billing: bool = Query(False),
     x_admin_token: str | None = Header(None),
 ):
-    _authorize(x_admin_token)
     rds, ce, free = _aws_clients()
     instance_id = _instance_id()
     response = {
@@ -125,7 +129,7 @@ def control_status(
         "rds": {"instance_id": instance_id, "status": "unknown"},
         "credits": {"available": False},
         "costs": {"available": False},
-        "worker": {**model_registry.server_models.status(), "configured_url": config.REMOTE_MODEL_URL or None},
+        "worker": {**model_registry.server_models.status(), "configured": bool(config.REMOTE_MODEL_URL)},
         "seven_day_warning": "AWS automatically restarts a stopped RDS instance after 7 consecutive days.",
     }
     created = None
@@ -138,15 +142,14 @@ def control_status(
             "engine": db.get("Engine"),
             "storage_gb": db.get("AllocatedStorage"),
             "publicly_accessible": db.get("PubliclyAccessible", False),
-            "endpoint": (db.get("Endpoint") or {}).get("Address"),
             "automatic_restart_at": (
                 db.get("AutomaticRestartTime").isoformat() if db.get("AutomaticRestartTime") else None
             ),
         })
     except Exception as exc:
-        response["rds"]["error"] = str(exc)
+        response["rds"]["error"] = "AWS RDS status is currently unavailable."
 
-    response.update(_billing_status(ce, free, created, force=refresh_billing))
+    response.update(_billing_status(ce, free, created, force=refresh_billing and _is_authorized(x_admin_token)))
 
     if config.REMOTE_MODEL_URL:
         try:
@@ -172,6 +175,12 @@ def change_rds_state(action: Literal["start", "stop"], x_admin_token: str | None
         return {"instance_id": instance_id, "status": db.get("DBInstanceStatus"), "action": action}
     except Exception as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/authorize")
+def authorize_actions(x_admin_token: str | None = Header(None)):
+    _authorize(x_admin_token)
+    return {"authorized": True}
 
 
 @router.post("/worker")

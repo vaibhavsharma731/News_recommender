@@ -20,11 +20,8 @@ const AdminControl = (() => {
   })[String(status || '').replace('-', '_')] || [status || 'Unknown', false];
 
   async function refresh(refreshBilling = false) {
-    if (!token()) return false;
     try {
       const data = await Api.adminStatus(token(), refreshBilling);
-      el('admin-login').classList.add('hidden');
-      el('admin-dashboard').classList.remove('hidden');
       el('admin-auth-error').textContent = '';
 
       const local = ConnectionManager.profile() === 'local';
@@ -52,7 +49,6 @@ const AdminControl = (() => {
       el('admin-worker-detail').textContent = worker.online
         ? `Worker online on ${worker.device || 'remote device'}.`
         : `Worker offline${worker.error ? `: ${worker.error}` : '.'}`;
-      if (worker.configured_url) el('admin-worker-url').value = worker.configured_url;
 
       const credits = data.credits || {};
       state(el('admin-credit-state'), credits.available ? money(credits.remaining) : 'Unavailable', credits.available);
@@ -68,14 +64,16 @@ const AdminControl = (() => {
       el('admin-billing-error').textContent = billingErrors.join(' ');
       return true;
     } catch (err) {
-      el('admin-auth-error').textContent = err.message;
-      el('admin-login').classList.remove('hidden');
-      el('admin-dashboard').classList.add('hidden');
+      el('admin-auth-error').textContent = `Status unavailable: ${err.message}`;
       return false;
     }
   }
 
   async function rdsAction(action) {
+    if (!token()) {
+      el('admin-action-message').textContent = 'Enter the admin token above to control RDS.';
+      return;
+    }
     if (action === 'stop' && !window.confirm('Stop AWS RDS now? Reader features using RDS will be offline until it starts again.')) return;
     const message = el('admin-action-message');
     message.textContent = `${action === 'start' ? 'Starting' : 'Stopping'} RDS…`;
@@ -87,6 +85,10 @@ const AdminControl = (() => {
   }
 
   async function connectWorker() {
+    if (!token()) {
+      el('admin-action-message').textContent = 'Enter the admin token above to change the Kaggle worker.';
+      return;
+    }
     const message = el('admin-action-message');
     const url = el('admin-worker-url').value.trim();
     message.textContent = 'Testing Kaggle worker health and embedding endpoint…';
@@ -100,7 +102,15 @@ const AdminControl = (() => {
   function init() {
     el('admin-unlock')?.addEventListener('click', async () => {
       sessionStorage.setItem(TOKEN_KEY, el('admin-token').value);
-      if (!(await refresh(true))) sessionStorage.removeItem(TOKEN_KEY);
+      try {
+        await Api.adminAuthorize(token());
+      } catch (err) {
+        sessionStorage.removeItem(TOKEN_KEY);
+        el('admin-auth-error').textContent = err.message;
+        return;
+      }
+      el('admin-auth-error').textContent = 'Protected actions unlocked for this browser tab.';
+      await refresh(true);
     });
     el('admin-token')?.addEventListener('keydown', event => { if (event.key === 'Enter') el('admin-unlock').click(); });
     el('admin-refresh')?.addEventListener('click', () => refresh(true));
