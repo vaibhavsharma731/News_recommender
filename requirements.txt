@@ -11,3 +11,4 @@ psycopg[binary]
 pgvector
 python-multipart
 psutil
+boto3>=1.44.19

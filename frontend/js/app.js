@@ -389,9 +389,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     const roleEditorBtn = document.getElementById('role-btn-editor');
     const roleReaderBtn = document.getElementById('role-btn-reader');
     const roleMonitorBtn = document.getElementById('role-btn-monitor');
+    const roleAdminBtn = document.getElementById('role-btn-admin');
     const editorView = document.getElementById('editor-view');
     const readerView = document.getElementById('reader-view');
     const monitorView = document.getElementById('monitoring-view');
+    const adminView = document.getElementById('admin-view');
     const readerEmptyBanner = document.getElementById('reader-empty-banner');
     const btnEmptyGotoEditor = document.getElementById('btn-empty-goto-editor');
 
@@ -405,6 +407,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (typeof Compare !== 'undefined' && typeof Compare.init === 'function') {
         Compare.init();
       }
+      if (typeof AdminControl !== 'undefined') AdminControl.init();
     }, 50);
 
 
@@ -426,20 +429,27 @@ document.addEventListener('DOMContentLoaded', async () => {
       const isEditor = role === 'editor';
       const isReader = role === 'reader';
       const isMonitor = role === 'monitor';
+      const isAdmin = role === 'admin';
 
       if (roleEditorBtn) roleEditorBtn.classList.toggle('active', isEditor);
       if (roleReaderBtn) roleReaderBtn.classList.toggle('active', isReader);
       if (roleMonitorBtn) roleMonitorBtn.classList.toggle('active', isMonitor);
+      if (roleAdminBtn) roleAdminBtn.classList.toggle('active', isAdmin);
 
       if (editorView) editorView.classList.toggle('hidden', !isEditor);
       if (readerView) readerView.classList.toggle('hidden', !isReader);
       if (monitorView) monitorView.classList.toggle('hidden', !isMonitor);
+      if (adminView) adminView.classList.toggle('hidden', !isAdmin);
       localStorage.setItem('app_role', role);
 
       if (isMonitor) {
         if (typeof Monitoring !== 'undefined') Monitoring.activate();
       } else {
         if (typeof Monitoring !== 'undefined') Monitoring.deactivate();
+      }
+      if (typeof AdminControl !== 'undefined') {
+        if (isAdmin) AdminControl.activate();
+        else AdminControl.deactivate();
       }
 
       if (isEditor) {
@@ -467,6 +477,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (roleEditorBtn) roleEditorBtn.addEventListener('click', () => setAppRole('editor'));
     if (roleReaderBtn) roleReaderBtn.addEventListener('click', () => setAppRole('reader'));
     if (roleMonitorBtn) roleMonitorBtn.addEventListener('click', () => setAppRole('monitor'));
+    if (roleAdminBtn) roleAdminBtn.addEventListener('click', () => setAppRole('admin'));
     if (btnEmptyGotoEditor) btnEmptyGotoEditor.addEventListener('click', () => setAppRole('editor'));
 
     // Default to editor if database is empty, otherwise restore saved role

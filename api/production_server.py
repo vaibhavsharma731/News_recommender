@@ -13,7 +13,7 @@ import os
 
 # Set this before importing api.server/config.  Stored cached recommendations and
 # live article-to-article retrieval do not need either neural model.
-os.environ["NEWSREC_NEURAL"] = "0"
+os.environ.setdefault("NEWSREC_NEURAL", "0")
 
 from api.server import app  # noqa: E402  (environment must be set first)
 
@@ -26,7 +26,7 @@ def _is_safe(route) -> bool:
     methods = set(getattr(route, "methods", ()) or ())
     path = getattr(route, "path", "")
     mutating = methods & _MUTATING_METHODS
-    return not mutating or (
+    return not mutating or path.startswith("/api/admin/control/") or (
         mutating == {"POST"} and path in _PUBLIC_POST_PATHS
     )
 

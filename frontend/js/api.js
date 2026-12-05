@@ -444,6 +444,24 @@ const Api = (() => {
     });
   }
 
+  function adminOptions(token, method = 'GET', body = null) {
+    const opts = {method, cache: 'no-store', headers: {'Content-Type': 'application/json', 'X-Admin-Token': token}};
+    if (body !== null) opts.body = JSON.stringify(body);
+    return opts;
+  }
+
+  async function adminStatus(token) {
+    return _fetch('/admin/control/status', adminOptions(token));
+  }
+
+  async function adminRdsAction(token, action) {
+    return _fetch(`/admin/control/rds/${encodeURIComponent(action)}`, adminOptions(token, 'POST'));
+  }
+
+  async function adminConnectWorker(token, url) {
+    return _fetch('/admin/control/worker', adminOptions(token, 'POST', {url}));
+  }
+
   return {
     status,
     modelStatus: () => _fetch('/models/status', {cache: 'no-store'}),
@@ -481,6 +499,9 @@ const Api = (() => {
     monitoringCompare,
     monitoringStorage,
     monitoringCleanup,
+    adminStatus,
+    adminRdsAction,
+    adminConnectWorker,
   };
 })();
 

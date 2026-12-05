@@ -37,6 +37,7 @@ from api.editor_routes import router as editor_router
 from api.model_routes import router as model_router, model_status, require_models
 from api.monitoring_routes import router as monitoring_router, record_live_query
 from api.dataset_routes import router as dataset_router
+from api.admin_routes import router as admin_router
 
 from db.connection import SessionLocal, ensure_schema, resolve_schema, set_search_path
 from db.repository import ArticleRepository, LIVE_PUBLICATION_ZONE
@@ -149,6 +150,7 @@ app.include_router(editor_router)
 app.include_router(model_router)
 app.include_router(monitoring_router)
 app.include_router(dataset_router)
+app.include_router(admin_router)
 
 # ─── Globals & PostgreSQL Sync ────────────────────────────────────────────────
 rec: Optional[Recommender] = None

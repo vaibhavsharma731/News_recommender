@@ -28,6 +28,7 @@
   <link rel="stylesheet" href="css/editor.css" />
   <link rel="stylesheet" href="css/evaluator.css" />
   <link rel="stylesheet" href="css/monitoring.css" />
+  <link rel="stylesheet" href="css/admin.css" />
   <link rel="stylesheet" href="css/compare.css" />
   <link rel="stylesheet" href="css/archive.css" />
 </head>
@@ -107,6 +108,10 @@
           <button class="role-tab" id="role-btn-monitor" data-role="monitor">
             <span class="role-icon">📊</span>
             <span>Performance &amp; History</span>
+          </button>
+          <button class="role-tab" id="role-btn-admin" data-role="admin">
+            <span class="role-icon">⚙️</span>
+            <span>Admin Control</span>
           </button>
         </div>
       </div>
@@ -1961,6 +1966,66 @@
       </div>
     </div>
 
+    <div id="admin-view" class="role-view hidden">
+      <main class="admin-control-shell">
+        <header class="admin-control-head">
+          <div><p class="admin-kicker">Operations</p><h1>Admin Control Center</h1>
+            <p>Control the active backend, AWS database, credits, and remote Kaggle model worker.</p></div>
+          <button id="admin-refresh" class="btn btn-secondary" type="button">Refresh status</button>
+        </header>
+
+        <section id="admin-login" class="admin-login-card">
+          <h2>Unlock admin controls</h2>
+          <p>The token is kept only in this browser tab and is never stored in the repository.</p>
+          <div class="admin-inline"><input id="admin-token" type="password" placeholder="Admin token" autocomplete="current-password" />
+            <button id="admin-unlock" class="btn btn-primary" type="button">Unlock</button></div>
+          <p id="admin-auth-error" class="admin-error" role="alert"></p>
+        </section>
+
+        <div id="admin-dashboard" class="hidden">
+          <section class="admin-status-strip">
+            <div><span>Backend</span><strong id="admin-backend-state">Checking…</strong></div>
+            <div><span>AWS RDS</span><strong id="admin-rds-state">Checking…</strong></div>
+            <div><span>Kaggle GPU</span><strong id="admin-worker-state">Checking…</strong></div>
+            <div><span>Credits left</span><strong id="admin-credit-state">Checking…</strong></div>
+          </section>
+
+          <div class="admin-control-grid">
+            <section class="admin-panel">
+              <div class="admin-panel-title"><span>🔌</span><div><h2>Database connection</h2><p>Choose which backend supplies all dataset schemas.</p></div></div>
+              <p id="admin-active-connection" class="admin-big-state">—</p>
+              <button id="admin-change-connection" class="btn btn-secondary" type="button">Switch AWS / Local</button>
+              <p class="admin-note">Local mode requires your laptop, PostgreSQL, FastAPI, and HTTPS tunnel to remain online.</p>
+            </section>
+
+            <section class="admin-panel">
+              <div class="admin-panel-title"><span>☁️</span><div><h2>AWS RDS power</h2><p id="admin-rds-detail">Loading instance…</p></div></div>
+              <div class="admin-actions"><button id="admin-rds-start" class="btn btn-primary" type="button">Start RDS</button>
+                <button id="admin-rds-stop" class="btn btn-secondary admin-danger" type="button">Stop RDS</button></div>
+              <div class="admin-warning"><strong>7-day reminder:</strong> AWS automatically restarts a stopped RDS instance after seven consecutive days. Stop it again if you still do not need it.</div>
+            </section>
+
+            <section class="admin-panel">
+              <div class="admin-panel-title"><span>💳</span><div><h2>AWS credit monitor</h2><p>Account credit and RDS billed usage.</p></div></div>
+              <dl class="admin-metrics"><div><dt>Remaining credit</dt><dd id="admin-credit-remaining">—</dd></div>
+                <div><dt>RDS cost to date</dt><dd id="admin-rds-cost">—</dd></div>
+                <div><dt>Credit expiry</dt><dd id="admin-credit-expiry">—</dd></div></dl>
+              <p class="admin-note">Cost Explorer can update several hours after usage occurs.</p>
+            </section>
+
+            <section class="admin-panel">
+              <div class="admin-panel-title"><span>⚡</span><div><h2>Kaggle model worker</h2><p>Connect the changing HTTPS worker URL and test GPU health.</p></div></div>
+              <label class="admin-label" for="admin-worker-url">Kaggle / Cloudflare worker URL</label>
+              <input id="admin-worker-url" type="url" placeholder="https://example.trycloudflare.com" />
+              <button id="admin-worker-connect" class="btn btn-primary" type="button">Test and connect worker</button>
+              <p id="admin-worker-detail" class="admin-note">No worker status loaded.</p>
+            </section>
+          </div>
+          <p id="admin-action-message" class="admin-action-message" role="status"></p>
+        </div>
+      </main>
+    </div>
+
     <!-- Execution Details Modal -->
     <div class="monitoring-modal-backdrop hidden" id="exec-details-modal">
       <div class="monitoring-modal">
@@ -1982,6 +2047,7 @@
   <script src="js/hybrid_lab.js?v=4"></script>
   <script src="js/editor.js?v=4"></script>
   <script src="js/monitoring.js?v=4"></script>
+  <script src="js/admin.js?v=1"></script>
   <script src="js/compare.js?v=4"></script>
   <script src="js/archive_navigator.js?v=1"></script>
   <script src="js/app.js?v=4"></script>
