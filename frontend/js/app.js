@@ -13,109 +13,30 @@ document.addEventListener('DOMContentLoaded', async () => {
   let modelRequest = 0;
   let currentRole = 'overview';
 
-  function closeAllHeaderPopovers(exceptId = '') {
-    ['hdr-db-popover', 'hdr-model-popover', 'hdr-jobs-popover', 'hdr-activity-popover'].forEach(id => {
-      if (id === exceptId) return;
-      document.getElementById(id)?.classList.add('hidden');
-    });
-    document.querySelectorAll('.hdr-control-wrap button[aria-expanded]').forEach(btn => {
-      const ctrl = btn.getAttribute('aria-controls');
-      btn.setAttribute('aria-expanded', ctrl === exceptId ? 'true' : 'false');
-    });
-  }
-
-  function wirePopoverToggle(btnId, popId, onOpen) {
-    const btn = document.getElementById(btnId);
-    const pop = document.getElementById(popId);
-    if (!btn || !pop) return;
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const willOpen = pop.classList.contains('hidden');
-      closeAllHeaderPopovers(willOpen ? popId : '');
-      pop.classList.toggle('hidden', !willOpen);
-      btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
-      if (willOpen && typeof onOpen === 'function') onOpen();
-    });
-  }
-
-  document.addEventListener('click', (e) => {
-    if (!e.target.closest('.hdr-control-wrap')) closeAllHeaderPopovers();
-  });
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeAllHeaderPopovers();
-  });
-
-  function showModelState(payload = {}) {
-    const state = payload.state || 'unknown';
-    const backend = payload.backend || 'local';
-    const device = payload.device || '';
+  function showModelState({state, backend, device}) {
     const remoteGpu = /cuda|gpu|tesla|nvidia/i.test(device || '');
     ConnectionManager.updateWorkerIndicator(state === 'ready' && backend === 'remote' && remoteGpu, device || '');
     const provider = backend === 'local' ? 'Local CPU' : remoteGpu ? 'Remote GPU' : 'Remote worker';
-    const emb = payload.embedder;
-    const rerank = payload.reranker;
-    const shortLabel = emb && rerank
-      ? (emb.state === 'ready' && rerank.state === 'ready'
-          ? 'Both models ready'
-          : emb.state === 'ready'
-            ? 'Embedder ready'
-            : rerank.state === 'ready'
-              ? 'Reranker ready'
-              : state === 'disabled' ? 'Light mode' : state === 'loading' ? 'Loading model…' : 'Models idle')
-      : ({
-          off: 'Models idle',
-          loading: 'Loading model…',
-          ready: provider,
-          disabled: 'Light mode',
-          error: 'Model error',
-          unknown: 'Models?',
-        }[state] || 'Models');
-
-    const detail = state === 'disabled'
-      ? 'Neural models disabled (NEWSREC_NEURAL=0).'
-      : state === 'ready'
-        ? `${shortLabel} on ${provider}`
-        : shortLabel;
-
+    const labels = {
+      off: ['Model Off', 'Enable neural search and ingestion. Live article-to-article retrieval works with models off.'],
+      loading: ['Starting Model…', 'Connecting to worker or loading local CPU model.'],
+      ready: [provider, 'Embedding model ready on ' + provider + '.'],
+      disabled: ['Light Mode', 'Neural models disabled (NEWSREC_NEURAL=0).'],
+      error: ['Retry Model', 'Model loading failed. Check server logs and retry.'],
+      unknown: ['Check Status', 'Could not reach server. Click to check model status.'],
+    };
+    const [label, detail] = labels[state] || labels.unknown;
     if (power) {
       power.dataset.state = state;
+      power.disabled = ['loading', 'ready', 'disabled'].includes(state);
       power.title = detail;
     }
-    if (powerLabel) powerLabel.textContent = shortLabel;
-    if (powerStatus) powerStatus.textContent = shortLabel;
-
-    const targetBadge = document.getElementById('hdr-model-target-badge');
-    if (targetBadge) targetBadge.textContent = state === 'disabled' ? 'Light Mode' : (backend === 'remote' ? 'Remote' : 'Local');
-
-    const embMeta = document.getElementById('hdr-emb-meta');
-    if (embMeta && emb) {
-      embMeta.textContent = emb.error ? `Error: ${emb.error}` : `${emb.state || 'off'} · ${emb.device || 'cpu'}`;
-    }
-    const rrMeta = document.getElementById('hdr-rerank-meta');
-    if (rrMeta && rerank) {
-      rrMeta.textContent = rerank.error ? `Error: ${rerank.error}` : `${rerank.state || 'off'} · ${rerank.device || 'cpu'}`;
-    }
-    const remMeta = document.getElementById('hdr-remote-meta');
-    if (remMeta && payload.remote_configured !== undefined) {
-      remMeta.textContent = payload.remote_configured
-        ? (payload.remote_reachable ? `Online · ${payload.remote_device || 'GPU'}` : 'Configured · Unreachable')
-        : 'Not configured';
-    }
-
-    const disableNeural = state === 'disabled';
-    ['hdr-emb-load', 'hdr-rerank-load'].forEach(id => {
-      const b = document.getElementById(id);
-      if (b) b.disabled = disableNeural;
-    });
-    const embUnload = document.getElementById('hdr-emb-unload');
-    if (embUnload) embUnload.disabled = !emb || emb.state !== 'ready';
-    const rrUnload = document.getElementById('hdr-rerank-unload');
-    if (rrUnload) rrUnload.disabled = !rerank || rerank.state !== 'ready';
-
+    if (powerLabel) powerLabel.textContent = label;
+    if (powerStatus) powerStatus.textContent = detail;
     const ovModel = document.getElementById('ov-model-status');
     const ovWorker = document.getElementById('ov-status-worker');
-    if (ovModel) ovModel.textContent = shortLabel;
-    if (ovWorker) ovWorker.textContent = state === 'ready' ? provider : shortLabel;
+    if (ovModel) ovModel.textContent = `Model: ${label}`;
+    if (ovWorker) ovWorker.textContent = state === 'ready' ? provider : label;
     const searchMethodSel = document.getElementById('search-method-select');
     if (searchMethodSel && !searchMethodSel.dataset.userSet) {
       searchMethodSel.value = state === 'ready' ? 'hybrid+rerank' : 'tfidf';
@@ -128,150 +49,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     const request = ++modelRequest;
     if (activate) showModelState({state: 'loading'});
     try {
-      const model = await (activate ? Api.activateModels() : Api.modelDetails().catch(() => Api.modelStatus()));
+      const model = await (activate ? Api.activateModels() : Api.modelStatus());
       if (request !== modelRequest) return;
       const wasLoading = power?.dataset.state === 'loading';
       showModelState(model);
       if (model.state === 'loading' || model.backend === 'remote') {
         modelTimer = setTimeout(() => syncModel(), model.state === 'loading' ? 1000 : 30000);
       }
-      if (wasLoading && model.state === 'error') UI.showToast(power?.title || 'Model loading failed', 'error');
+      if (wasLoading && model.state === 'error') UI.showToast(power.title, 'error');
     } catch (err) {
       if (request === modelRequest) showModelState({state: 'unknown'});
     }
   }
   window.refreshModelStatus = () => syncModel();
-
-  async function runHeaderModelAction(fn, actionLabel) {
-    try {
-      const res = await fn();
-      UI.showToast(actionLabel, res?.status === 'unloaded' ? 'info' : 'success');
-      await syncModel(false);
-    } catch (err) {
-      UI.showToast(err.message || `${actionLabel} failed`, 'warn');
-      await syncModel(false);
-    }
-  }
-
-  wirePopoverToggle('connection-status-badge', 'hdr-db-popover', () => refreshHeaderHealthAndDb());
-  wirePopoverToggle('model-power', 'hdr-model-popover', () => syncModel(false));
-  wirePopoverToggle('hdr-jobs-btn', 'hdr-jobs-popover', () => refreshHeaderHealthAndDb());
-  wirePopoverToggle('hdr-activity-btn', 'hdr-activity-popover', () => refreshHeaderEvents());
-
-  document.getElementById('hdr-emb-load')?.addEventListener('click', () => runHeaderModelAction(Api.loadEmbedder, 'Embedder loaded'));
-  document.getElementById('hdr-emb-unload')?.addEventListener('click', () => runHeaderModelAction(Api.unloadEmbedder, 'Embedder unloaded'));
-  document.getElementById('hdr-rerank-load')?.addEventListener('click', () => runHeaderModelAction(Api.loadReranker, 'Cross-Encoder loaded'));
-  document.getElementById('hdr-rerank-unload')?.addEventListener('click', () => runHeaderModelAction(Api.unloadReranker, 'Cross-Encoder unloaded'));
-  document.getElementById('hdr-remote-settings')?.addEventListener('click', () => {
-    closeAllHeaderPopovers();
-    window.setAppRole?.('admin');
-  });
-  document.getElementById('hdr-db-settings-btn')?.addEventListener('click', () => {
-    closeAllHeaderPopovers();
-    window.setAppRole?.('admin');
-  });
-  document.getElementById('hdr-jobs-goto-studio')?.addEventListener('click', () => {
-    closeAllHeaderPopovers();
-    window.setAppRole?.('editor');
-  });
-  document.getElementById('hdr-activity-monitor')?.addEventListener('click', () => {
-    closeAllHeaderPopovers();
-    window.setAppRole?.('monitor');
-  });
-
-  async function refreshHeaderEvents() {
-    const list = document.getElementById('hdr-activity-list');
-    if (!list) return;
-    try {
-      const res = await Api.monitoringEvents(15);
-      const events = res.events || [];
-      const dot = document.getElementById('hdr-activity-dot');
-      if (dot) dot.classList.toggle('hidden', events.length === 0);
-      if (!events.length) {
-        list.innerHTML = '<div class="hdr-event-empty">No recent backend events recorded yet.</div>';
-        return;
-      }
-      list.innerHTML = events.map(ev => {
-        const dt = ev.created_at ? new Date(ev.created_at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'}) : '—';
-        return `<button type="button" class="hdr-event-row" data-record-id="${escHtml(ev.record_id || '')}">
-          <div class="hdr-event-msg">${escHtml(ev.message || ev.event_type || 'Event')}</div>
-          <div class="hdr-event-meta">${escHtml(ev.event_type || 'info')}${ev.stage_name ? ` · ${escHtml(ev.stage_name)}` : ''} · ${escHtml(dt)}</div>
-        </button>`;
-      }).join('');
-      list.querySelectorAll('.hdr-event-row[data-record-id]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const rid = btn.dataset.recordId;
-          closeAllHeaderPopovers();
-          if (rid && window.Monitoring?.inspectExecution) {
-            window.setAppRole?.('monitor');
-            Monitoring.inspectExecution(rid);
-          }
-        });
-      });
-    } catch (_) {
-      list.innerHTML = '<div class="hdr-event-empty">Activity events unavailable.</div>';
-    }
-  }
-
-  let healthPollTimer = null;
-  async function refreshHeaderHealthAndDb() {
-    try {
-      const health = await Api.monitoringHealth();
-      const svcs = health.services || {};
-      const activeJobs = health.active_jobs || [];
-      const localProfile = ConnectionManager.profile() === 'local';
-
-      const pgHealthy = svcs.postgresql?.status === 'healthy';
-      const setTxt = (id, v) => { const n = document.getElementById(id); if (n) n.textContent = v; };
-      setTxt('hdr-db-env-badge', health.environment || (localProfile ? 'Local' : 'Cloud'));
-      setTxt('hdr-db-target', localProfile ? 'Local PostgreSQL' : 'AWS RDS PostgreSQL');
-      setTxt('hdr-db-pg', pgHealthy ? 'Connected' : (svcs.postgresql?.status || 'Offline'));
-      setTxt('hdr-db-schema', State.get().activeDataset || State.get().activePrecompDataset || State.get().activeLiveDataset || 'default');
-      ConnectionManager.updateBadge(pgHealthy ? 'online' : 'offline');
-
-      const jobsBtn = document.getElementById('hdr-jobs-btn');
-      const livePill = document.getElementById('worker-live-indicator');
-      const jobsList = document.getElementById('hdr-jobs-list');
-      const ovActiveKpi = document.getElementById('ov-active-jobs-kpi');
-      if (ovActiveKpi) ovActiveKpi.textContent = String(activeJobs.length);
-
-      const jobPct = j => j.total_articles > 0 ? Math.min(100, Math.round(((j.processed_articles || 0) / j.total_articles) * 100)) : null;
-
-      if (jobsBtn && livePill) {
-        jobsBtn.classList.toggle('hidden', activeJobs.length === 0);
-        if (activeJobs.length > 0) {
-          const top = activeJobs[0];
-          const pct = jobPct(top);
-          livePill.textContent = pct !== null ? `${activeJobs.length} running · ${pct}%` : `${activeJobs.length} running`;
-        }
-      }
-      if (jobsList) {
-        if (!activeJobs.length) {
-          jobsList.innerHTML = '<div class="hdr-event-empty">No active background jobs.</div>';
-        } else {
-          jobsList.innerHTML = activeJobs.map(j => {
-            const pct = jobPct(j);
-            return `<div class="hdr-job-row">
-              <div><strong>${escHtml(j.pipeline_type || 'job')}</strong> · ${escHtml(j.schema || '—')}</div>
-              <div style="font-family:var(--font-mono);font-size:0.74rem;color:var(--accent-primary);">${pct !== null ? `${pct}% · ` : ''}${escHtml(j.status)}</div>
-            </div>`;
-          }).join('');
-        }
-      }
-
-      clearTimeout(healthPollTimer);
-      if (!document.hidden) {
-        healthPollTimer = setTimeout(refreshHeaderHealthAndDb, activeJobs.length > 0 ? 5000 : 20000);
-      }
-    } catch (_) {
-      clearTimeout(healthPollTimer);
-      if (!document.hidden) healthPollTimer = setTimeout(refreshHeaderHealthAndDb, 20000);
-    }
-  }
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) refreshHeaderHealthAndDb();
-  });
-  window.addEventListener('focus', () => { syncModel(); refreshHeaderHealthAndDb(); });
+  if (power) power.addEventListener('click', () => syncModel(power.dataset.state !== 'unknown'));
+  window.addEventListener('focus', () => syncModel());
 
   // ─── 0. FAILSAFE LOADING OVERLAY DISMISSAL ──────────────────────────────────
   setTimeout(() => {
@@ -358,7 +150,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (currentRole === 'overview') {
       const hasCached = Boolean(precompSelectTab?.value);
       return {
-        title: 'Overview',
+        title: 'Home',
         label: hasCached ? 'Saved DB' : 'Live DB',
         sourceSelect: hasCached ? precompSelectTab : liveSelectTab,
         showDataset: true,
@@ -372,23 +164,23 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     if (currentRole === 'reader') {
       if (tab === 'hybrid-lab') {
-        return { title: 'Recommendations · Live', label: 'Live DB', sourceSelect: liveSelectTab, showDataset: true };
+        return { title: 'Recommend · Live', label: 'Live DB', sourceSelect: liveSelectTab, showDataset: true };
       }
-      return { title: 'Recommendations · Saved', label: 'Saved DB', sourceSelect: precompSelectTab, showDataset: true };
+      return { title: 'Recommend · Saved', label: 'Saved DB', sourceSelect: precompSelectTab, showDataset: true };
     }
     if (currentRole === 'editor') {
       const liveStudio = !document.getElementById('editor-panel-live')?.classList.contains('hidden');
       return {
-        title: liveStudio ? 'Data Studio · Live Corpora' : 'Data Studio · Saved Archives',
+        title: liveStudio ? 'Data · Live Corpus' : 'Data · Saved Datasets',
         label: liveStudio ? 'Live DB' : 'Saved DB',
         sourceSelect: document.getElementById(liveStudio ? 'live-active-dataset-select' : 'editor-active-dataset-select'),
         showDataset: true,
       };
     }
     if (currentRole === 'monitor') {
-      return { title: 'Monitor', label: 'Archive', sourceSelect: null, showDataset: false };
+      return { title: 'Monitor', label: 'Dataset', sourceSelect: null, showDataset: false };
     }
-    return { title: 'Settings', label: 'Archive', sourceSelect: null, showDataset: false };
+    return { title: 'System settings', label: 'Dataset', sourceSelect: null, showDataset: false };
   }
 
   function syncNewsroomHeader() {
@@ -576,24 +368,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     Tabs.reloadCurrentTab();
   }
 
-  // ─── 5. RESTORED OVERVIEW DASHBOARD (KPIs, 4-UP PHOTOS, ENGINES, ACTIVITY) ──
+  // ─── 5. HOME WORKSPACE LAUNCHER & RECENT STORIES ────────────────────────────
   async function refreshOverview() {
     try {
       const activeDs = State.get().activePrecompDataset || State.get().activeLiveDataset || '';
-      const envFilter = ConnectionManager.profile() === 'local' ? 'local' : '';
-      const [dsRes, recRes, recentArtsRes, liveStats, health] = await Promise.all([
+      const [dsRes, recRes, recentArtsRes] = await Promise.all([
         Api.listDatasets().catch(() => ({ datasets: [] })),
-        Api.monitoringRecords({ page: 1, perPage: 6, environment: envFilter }).catch(() => ({ records: [] })),
-        activeDs ? Api.articles({ dataset: activeDs, sort: 'newest', perPage: 4 }).catch(() => ({ articles: [] })) : Promise.resolve({ articles: [] }),
-        Api.monitoringLiveStats().catch(() => null),
-        Api.monitoringHealth().catch(() => null),
+        Api.monitoringRecords({ page: 1, perPage: 5 }).catch(() => ({ records: [] })),
+        activeDs ? Api.articles({ dataset: activeDs, sort: 'newest', perPage: 6 }).catch(() => ({ articles: [] })) : Promise.resolve({ articles: [] }),
       ]);
       const datasets = dsRes.datasets || [];
       const cached = datasets.filter(d => d.pipeline_type === 'cached');
       const live = datasets.filter(d => d.pipeline_type === 'live');
       const totalArticles = datasets.reduce((sum, d) => sum + (Number(d.article_count) || 0), 0);
-      const totalEmbedded = datasets.reduce((sum, d) => sum + (Number(d.embedded_count) || 0), 0);
-      const covPct = totalArticles > 0 ? Math.round((totalEmbedded / totalArticles) * 100) : 0;
       const resolvedActive = activeDs || datasets[0]?.id || 'None';
 
       const setEl = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
@@ -601,153 +388,57 @@ document.addEventListener('DOMContentLoaded', async () => {
       setEl('ov-live-count', String(live.length));
       setEl('ov-total-articles', totalArticles.toLocaleString());
       setEl('ov-active-dataset-name', `Active: ${resolvedActive}`);
-      setEl('ov-vector-coverage', totalArticles > 0 ? `${covPct}%` : '—');
-      setEl('ov-vector-detail', `${totalEmbedded.toLocaleString()} / ${totalArticles.toLocaleString()} embedded`);
-      const pgHealthy = health?.services?.postgresql?.status === 'healthy';
-      setEl('ov-db-status', health ? (pgHealthy ? 'Online' : 'Offline') : 'Checking');
-      setEl('ov-status-pg', health ? (pgHealthy ? 'DB: Connected' : 'DB: Degraded') : 'DB: —');
-      setEl('ov-env-label', health?.environment ? `Env: ${health.environment}` : 'Environment ready');
-      if (health) {
-        setEl('ov-active-jobs-kpi', String(health.active_job_count || 0));
-      }
+      setEl('ov-db-status', 'Online');
+      setEl('ov-status-pg', 'DB: Connected');
 
-      // Coordinated Engine Cards
-      const cachedArts = cached.reduce((s, d) => s + (Number(d.article_count) || 0), 0);
-      const cachedRecs = cached.reduce((s, d) => s + (Number(d.recommendation_count) || 0), 0);
-      const liveArts = live.reduce((s, d) => s + (Number(d.article_count) || 0), 0);
-      const liveEmb = live.reduce((s, d) => s + (Number(d.embedded_count) || 0), 0);
-      const byEp = liveStats?.by_endpoint || {};
-      const preBucket = byEp.precomputed_serve || {};
-      const liveBucket = byEp.live_recommend || {};
-      const preLat = (preBucket.window_size || 0) > 0 ? `${preBucket.percentiles?.p50_ms} ms (${preBucket.total_requests})` : 'No queries in window';
-      const liveLat = (liveBucket.window_size || 0) > 0 ? `${liveBucket.percentiles?.p50_ms} ms (${liveBucket.total_requests})` : 'No queries in window';
-      setEl('ov-precomp-coverage', `${cached.length} archives · ${cachedArts.toLocaleString()} arts · ${cachedRecs.toLocaleString()} recs`);
-      setEl('ov-precomp-latency', preLat);
-      setEl('ov-live-coverage', `${live.length} corpora · ${liveEmb.toLocaleString()} / ${liveArts.toLocaleString()} vectors`);
-      setEl('ov-live-latency', liveLat);
-
-      // 4-Up Recent Articles Photo Cards
       const recentBox = document.getElementById('home-recent-articles-list');
       const arts = recentArtsRes.articles || [];
-      const activeIsLive = Boolean(resolvedActive && live.some(d => d.id === resolvedActive) && !cached.some(d => d.id === resolvedActive));
       if (recentBox) {
         if (!arts.length) {
-          recentBox.innerHTML = '<div class="home-recent-empty">No recent articles loaded in the active archive yet.</div>';
+          recentBox.innerHTML = '<div class="home-recent-empty">No recent articles loaded yet.</div>';
         } else {
           recentBox.replaceChildren();
-          arts.slice(0, 4).forEach(art => {
-            const card = document.createElement('article');
-            card.className = 'overview-article-card';
-
-            const media = document.createElement('div');
-            media.className = 'overview-article-media';
-            if (isSafeHttpUrl(art.image)) {
-              const img = document.createElement('img');
-              img.src = art.image;
-              img.alt = art.title || '';
-              img.loading = 'lazy';
-              img.onerror = () => {
-                media.innerHTML = `<div class="overview-article-placeholder">${escHtml(art.section || 'News')}</div>`;
-              };
-              media.appendChild(img);
-            } else {
-              media.innerHTML = `<div class="overview-article-placeholder">${escHtml(art.section || 'Editorial Archive')}</div>`;
-            }
-
-            const body = document.createElement('div');
-            body.className = 'overview-article-body';
-            const meta = document.createElement('div');
-            meta.className = 'overview-article-meta';
-            meta.textContent = [titleCase(art.section || 'General'), formatEditorialDate(art.date)].filter(Boolean).join(' · ');
-
-            const h4 = document.createElement('h4');
-            h4.className = 'overview-article-title';
-            h4.textContent = art.title || 'Untitled article';
-
-            const actions = document.createElement('div');
-            actions.className = 'overview-article-actions';
-
-            const browseBtn = document.createElement('button');
-            browseBtn.type = 'button';
-            browseBtn.className = 'btn btn-sm';
-            browseBtn.textContent = 'Browse archive';
-            browseBtn.addEventListener('click', () => {
+          arts.forEach(art => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'home-recent-row';
+            const title = document.createElement('span');
+            title.className = 'home-recent-title';
+            title.textContent = art.title || 'Untitled article';
+            const meta = document.createElement('span');
+            meta.className = 'home-recent-meta';
+            meta.textContent = [art.section, formatEditorialDate(art.date)].filter(Boolean).join(' · ');
+            btn.append(title, meta);
+            btn.addEventListener('click', () => {
+              const isLiveTarget = resolvedActive && live.some(d => d.id === resolvedActive) && !cached.some(d => d.id === resolvedActive);
               window.setAppRole?.('reader');
-              if (activeIsLive) Tabs.switchTab('hybrid-lab');
-              else Tabs.switchTab('similar');
+              if (isLiveTarget) {
+                Tabs.switchTab('hybrid-lab');
+                HybridLab.selectArticle(art);
+              } else {
+                Tabs.selectArticle(art);
+              }
             });
-
-            actions.appendChild(browseBtn);
-
-            if (isSafeHttpUrl(art.url)) {
-              const openLink = document.createElement('a');
-              openLink.href = art.url;
-              openLink.target = '_blank';
-              openLink.rel = 'noopener noreferrer';
-              openLink.className = 'btn btn-sm';
-              openLink.textContent = 'Open article';
-              actions.appendChild(openLink);
-            }
-
-            if (cached.length) {
-              const savedBtn = document.createElement('button');
-              savedBtn.type = 'button';
-              savedBtn.className = 'btn btn-sm';
-              savedBtn.textContent = 'Saved recs';
-              savedBtn.addEventListener('click', () => {
-                window.setAppRole?.('reader');
-                Tabs.switchTab('similar');
-                if (!activeIsLive) Tabs.selectArticle(art);
-              });
-              actions.appendChild(savedBtn);
-            }
-
-            const liveBtn = document.createElement('button');
-            liveBtn.type = 'button';
-            liveBtn.className = 'btn btn-sm btn-primary';
-            liveBtn.textContent = 'Live recs';
-            liveBtn.addEventListener('click', () => {
-              window.setAppRole?.('reader');
-              Tabs.switchTab('hybrid-lab');
-              HybridLab.selectArticle(art);
-            });
-            actions.appendChild(liveBtn);
-
-            body.append(meta, h4, actions);
-            card.append(media, body);
-            recentBox.append(card);
+            recentBox.append(btn);
           });
         }
       }
 
-      // Recent Processing Activity with Inspection Link
       const tbody = document.getElementById('ov-recent-activity-body');
       const records = recRes.records || [];
       if (tbody) {
         if (!records.length) {
-          tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--ink-muted);padding:14px;">No recent processing jobs recorded in this environment.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:var(--ink-muted);padding:14px;">No recent processing jobs recorded.</td></tr>';
         } else {
           tbody.innerHTML = records.map(r => {
-            const st = String(r.status || 'unknown');
-            const stClass = st === 'completed' ? 'status-completed' : ((st === 'failed' || st === 'interrupted') ? 'status-failed' : 'status-running');
-            const durText = r.duration_ms != null ? `${(r.duration_ms / 1000).toFixed(1)}s` : '—';
-            return `<tr data-inspect-id="${escHtml(r.id)}" style="cursor:pointer;">
+            const stClass = r.status === 'completed' ? 'status-completed' : (r.status === 'failed' ? 'status-failed' : 'status-running');
+            return `<tr>
               <td><strong style="font-family:var(--font-mono);font-size:0.78rem;">${escHtml(r.job_type || r.id)}</strong></td>
               <td>${escHtml(r.dataset_id || '—')}</td>
-              <td><span class="status-badge ${stClass}">${escHtml(st)}</span></td>
-              <td style="font-family:var(--font-mono);">${escHtml(r.articles_total != null ? String(r.articles_total) : '—')} · ${escHtml(durText)}</td>
-              <td><button type="button" class="btn btn-sm ov-inspect-btn" data-id="${escHtml(r.id)}">Report</button></td>
+              <td><span class="status-badge ${stClass}">${escHtml(r.status || 'unknown')}</span></td>
+              <td style="font-family:var(--font-mono);">${escHtml(r.articles_total != null ? String(r.articles_total) : '—')}</td>
             </tr>`;
           }).join('');
-          tbody.querySelectorAll('.ov-inspect-btn').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-              e.stopPropagation();
-              if (window.Monitoring?.inspectExecution) {
-                window.setAppRole?.('monitor');
-                Monitoring.inspectExecution(btn.dataset.id);
-              }
-            });
-          });
         }
       }
     } catch (_) {}
@@ -822,8 +513,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       if (typeof AdminControl !== 'undefined') AdminControl.init();
       refreshOverview();
-      refreshHeaderHealthAndDb();
-      refreshHeaderEvents();
     }, 50);
 
     async function refreshReaderStatus() {

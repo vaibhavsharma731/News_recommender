@@ -1,8 +1,6 @@
 """One shared copy of each neural model per process (local or remote cloud GPU)."""
-import gc
 import json
 import logging
-import sys
 import threading
 import urllib.error
 import urllib.parse
@@ -239,22 +237,15 @@ def _build_embedder(name, url, device=None, verify_remote=False):
 
 
 class ServerModels:
-    """One explicit activation per server process with independent Embedder & Cross-Encoder controls."""
+    """One explicit activation per server process. CLI model loading stays lazy."""
 
     def __init__(self):
         self._lock = threading.Lock()
         self._state = "off"
-        self._rerank_state = "unloaded"
         self._generation = 0
-        self._embed_busy = 0
-        self._rerank_busy = 0
-        self._embed_error = None
-        self._rerank_error = None
         self.embedder = None
-        self.reranker = None
 
     def status(self):
-        """Compact process status preserving exact test contract ({state, backend, device})."""
         with self._lock:
             state = self._state if config.USE_NEURAL_MODELS else "disabled"
             model = self.embedder
@@ -265,150 +256,15 @@ class ServerModels:
             device = getattr(model, "remote_device", None) if remote else "cpu"
         return {"state": state, "backend": backend, "device": device}
 
-    def details(self):
-        """Full model lifecycle snapshot for header Model Control & Monitor."""
-        with self._lock:
-            enabled = bool(config.USE_NEURAL_MODELS)
-            raw_emb_state = self._state
-            raw_rer_state = self._rerank_state
-            emb = self.embedder
-            rer = self.reranker
-            emb_busy = self._embed_busy
-            rer_busy = self._rerank_busy
-            emb_err = self._embed_error
-            rer_err = self._rerank_error
-
-        def _client_info(model_obj):
-            if model_obj is None:
-                return None, None, False
-            remote = isinstance(model_obj, RemoteEmbedderClient) or isinstance(model_obj, RemoteCrossEncoderClient)
-            broken = bool(getattr(model_obj, "_remote_broken", False))
-            if remote and not broken:
-                return "remote", getattr(model_obj, "remote_device", None) or "cuda", True
-            return "local", "cpu", False
-
-        emb_backend, emb_dev, emb_remote = _client_info(emb)
-        rer_backend, rer_dev, rer_remote = _client_info(rer)
-        if not enabled:
-            emb_state = "disabled"
-            rer_state = "disabled"
-        else:
-            emb_state = "busy" if emb_busy > 0 else ("unloaded" if raw_emb_state == "off" else raw_emb_state)
-            rer_state = "busy" if rer_busy > 0 else raw_rer_state
-
-        remote_url = (getattr(config, "REMOTE_MODEL_URL", "") or "").strip()
-        return {
-            "neural_enabled": enabled,
-            "state": raw_emb_state if enabled else "disabled",
-            "remote_configured": bool(remote_url),
-            "remote_reachable": bool(emb_remote or rer_remote),
-            "remote_device": emb_dev if emb_remote else (rer_dev if rer_remote else None),
-            "embedder": {
-                "state": emb_state,
-                "model_id": config.EMBEDDING_MODEL,
-                "backend": emb_backend if raw_emb_state == "ready" else None,
-                "device": emb_dev if raw_emb_state == "ready" else None,
-                "active_calls": emb_busy,
-                "error": emb_err,
-            },
-            "reranker": {
-                "state": rer_state,
-                "model_id": config.RERANKER_MODEL,
-                "backend": rer_backend if raw_rer_state == "ready" else None,
-                "device": rer_dev if raw_rer_state == "ready" else None,
-                "active_calls": rer_busy,
-                "error": rer_err,
-            },
-        }
-
     def activate(self):
         with self._lock:
-            if config.USE_NEURAL_MODELS and self._state in ("off", "error", "unloaded"):
+            if config.USE_NEURAL_MODELS and self._state in ("off", "error"):
                 self._state = "loading"
-                self._embed_error = None
                 generation = self._generation
                 threading.Thread(
                     target=self._load, args=(generation,), name="model-activation", daemon=True
                 ).start()
         return self.status()
-
-    def load_reranker(self):
-        with self._lock:
-            if not config.USE_NEURAL_MODELS:
-                return self.details()
-            if self._rerank_state in ("unloaded", "error"):
-                self._rerank_state = "loading"
-                self._rerank_error = None
-                generation = self._generation
-                threading.Thread(
-                    target=self._load_rerank, args=(generation,), name="reranker-activation", daemon=True
-                ).start()
-        return self.details()
-
-    def unload_embedder(self):
-        with self._lock:
-            if self._embed_busy > 0:
-                raise RuntimeError("Cannot unload embedding model while embedding inference is active.")
-            if self._state == "loading":
-                self._generation += 1
-            self._state = "unloading"
-            self.embedder = None
-        with _lock:
-            for k in [k for k in list(_cache.keys()) if k[0] in ("embed", "local_embed")]:
-                _cache.pop(k, None)
-        gc.collect()
-        cuda = getattr(sys.modules.get("torch"), "cuda", None)
-        if cuda is not None and cuda.is_available():
-            try:
-                cuda.empty_cache()
-            except Exception:
-                pass
-        with self._lock:
-            self._state = "off"
-            self._embed_error = None
-        return self.details()
-
-    def unload_reranker(self):
-        with self._lock:
-            if self._rerank_busy > 0:
-                raise RuntimeError("Cannot unload Cross-Encoder while reranking inference is active.")
-            if self._rerank_state == "loading":
-                self._generation += 1
-            self._rerank_state = "unloading"
-            self.reranker = None
-        with _lock:
-            for k in [k for k in list(_cache.keys()) if k[0] in ("rerank", "server_rerank", "local_rerank")]:
-                _cache.pop(k, None)
-        gc.collect()
-        cuda = getattr(sys.modules.get("torch"), "cuda", None)
-        if cuda is not None and cuda.is_available():
-            try:
-                cuda.empty_cache()
-            except Exception:
-                pass
-        with self._lock:
-            self._rerank_state = "unloaded"
-            self._rerank_error = None
-        return self.details()
-
-    def disconnect_remote(self):
-        global _runtime_remote_strict
-        with self._lock:
-            if self._embed_busy > 0 or self._rerank_busy > 0:
-                raise RuntimeError("Wait for active inference tasks to finish before disconnecting worker.")
-            self._generation += 1
-            config.REMOTE_MODEL_URL = ""
-            _runtime_remote_strict = False
-            if isinstance(self.embedder, RemoteEmbedderClient):
-                self.embedder = None
-                self._state = "off"
-            if isinstance(self.reranker, RemoteCrossEncoderClient):
-                self.reranker = None
-                self._rerank_state = "unloaded"
-        with _lock:
-            for k in [k for k in list(_cache.keys()) if len(k) >= 3 and str(k[2] or "").startswith("http")]:
-                _cache.pop(k, None)
-        return self.details()
 
     def configure_remote(self, url: str):
         """Swap the process to a newly verified notebook worker without a restart."""
@@ -418,9 +274,7 @@ class ServerModels:
         with self._lock:
             self._generation += 1
             self.embedder = None
-            self.reranker = None
             self._state = "off"
-            self._rerank_state = "unloaded"
             config.REMOTE_MODEL_URL = normalized
             _runtime_remote_strict = True
         with _lock:
@@ -432,42 +286,16 @@ class ServerModels:
         try:
             model = _build_embedder(config.EMBEDDING_MODEL, config.REMOTE_MODEL_URL,
                                     device="cpu", verify_remote=True)
-        except Exception as exc:
+        except Exception:
             logging.getLogger(__name__).exception("Model activation failed")
             with self._lock:
                 if generation == self._generation:
                     self._state = "error"
-                    self._embed_error = str(exc)[:300]
         else:
             with self._lock:
                 if generation == self._generation:
                     self.embedder = model
                     self._state = "ready"
-                    self._embed_error = None
-
-    def _load_rerank(self, generation: int):
-        try:
-            url = config.REMOTE_MODEL_URL
-            health = _remote_health(url) if url else {}
-            if health:
-                model = RemoteCrossEncoderClient(url, config.RERANKER_MODEL, strict_remote=_runtime_remote_strict)
-                model.remote_device = health.get("device")
-            elif url and _runtime_remote_strict:
-                raise ConnectionError("Configured remote worker is offline.")
-            else:
-                model = _local_reranker(config.RERANKER_MODEL, "cpu")
-        except Exception as exc:
-            logging.getLogger(__name__).exception("Reranker activation failed")
-            with self._lock:
-                if generation == self._generation:
-                    self._rerank_state = "error"
-                    self._rerank_error = str(exc)[:300]
-        else:
-            with self._lock:
-                if generation == self._generation:
-                    self.reranker = model
-                    self._rerank_state = "ready"
-                    self._rerank_error = None
 
 
 server_models = ServerModels()
@@ -526,16 +354,8 @@ def get_cross_encoder(model_name=None):
                 )
                 client.remote_device = embedder.remote_device
                 return client
-            ce = _get(("server_rerank", name, embedder.base_url), remote)
-            if name == config.RERANKER_MODEL and server_models.reranker is None:
-                server_models.reranker = ce
-                server_models._rerank_state = "ready"
-            return ce
-        ce = _local_reranker(name, "cpu")
-        if name == config.RERANKER_MODEL and server_models.reranker is None:
-            server_models.reranker = ce
-            server_models._rerank_state = "ready"
-        return ce
+            return _get(("server_rerank", name, embedder.base_url), remote)
+        return _local_reranker(name, "cpu")
 
     url = config.REMOTE_MODEL_URL
     def build():
@@ -547,8 +367,4 @@ def get_cross_encoder(model_name=None):
         if url and _runtime_remote_strict:
             raise ConnectionError("The configured remote worker is offline; local CPU fallback is disabled.")
         return _local_reranker(name, None)
-    ce = _get(("rerank", name, url), build)
-    if name == config.RERANKER_MODEL and server_models.reranker is None:
-        server_models.reranker = ce
-        server_models._rerank_state = "ready"
-    return ce
+    return _get(("rerank", name, url), build)

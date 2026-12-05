@@ -198,49 +198,9 @@ const Editor = (() => {
       });
     }
 
-    // 0. Data Studio Sub-Nav Tabs (Archives | Import | Publish | Embeddings | Processing history)
+    // 0. Data Sub-Nav Tabs (Datasets | Import | Publish | Embeddings)
     const dataSectionNav = document.getElementById('data-section-nav');
     const editorViewEl = document.getElementById('editor-view');
-    const historyPanel = document.getElementById('studio-history-panel');
-    async function loadStudioHistory() {
-      const tbody = document.getElementById('studio-history-body');
-      if (!tbody) return;
-      try {
-        const res = await Api.monitoringRecords({ page: 1, perPage: 15 });
-        const recs = res.records || [];
-        if (!recs.length) {
-          tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--ink-muted);padding:14px;">No processing history recorded yet.</td></tr>';
-          return;
-        }
-        tbody.innerHTML = recs.map(r => {
-          const st = String(r.status || 'unknown');
-          const stClass = st === 'completed' ? 'status-completed' : ((st === 'failed' || st === 'interrupted') ? 'status-failed' : 'status-running');
-          const dur = r.duration_s != null ? `${Number(r.duration_s).toFixed(2)}s` : (r.duration_ms != null ? `${Math.round(r.duration_ms)}ms` : '—');
-          const when = r.started_at ? new Date(r.started_at).toLocaleString() : '—';
-          return `<tr>
-            <td><strong style="font-family:var(--font-mono);font-size:0.78rem;">${escHtml(r.job_type || r.id)}</strong></td>
-            <td>${escHtml(r.dataset_id || '—')}</td>
-            <td><span class="status-badge ${stClass}">${escHtml(st)}</span></td>
-            <td style="font-family:var(--font-mono);">${r.articles_success || 0}/${r.articles_total || 0}</td>
-            <td style="font-family:var(--font-mono);">${escHtml(dur)}</td>
-            <td style="font-size:0.76rem;color:var(--ink-secondary);">${escHtml(when)}</td>
-            <td><button type="button" class="btn btn-sm studio-hist-report-btn" data-id="${escHtml(r.id)}">Report</button></td>
-          </tr>`;
-        }).join('');
-        tbody.querySelectorAll('.studio-hist-report-btn').forEach(btn => {
-          btn.addEventListener('click', () => {
-            if (window.Monitoring?.inspectExecution) {
-              window.setAppRole?.('monitor');
-              Monitoring.inspectExecution(btn.dataset.id);
-            }
-          });
-        });
-      } catch (e) {
-        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--status-error);padding:14px;">${escHtml(e.message)}</td></tr>`;
-      }
-    }
-    document.getElementById('studio-history-refresh')?.addEventListener('click', loadStudioHistory);
-
     if (dataSectionNav && editorViewEl) {
       dataSectionNav.addEventListener('click', (e) => {
         const tab = e.target.closest('.data-section-tab');
@@ -250,49 +210,8 @@ const Editor = (() => {
         dataSectionNav.querySelectorAll('.data-section-tab').forEach(b => {
           b.classList.toggle('active', b === tab);
         });
-        if (historyPanel) historyPanel.classList.toggle('hidden', sec !== 'history');
-        if (sec === 'history') loadStudioHistory();
       });
     }
-
-    function wireCmsPreview(prefix, targetIds) {
-      const update = () => {
-        const title = (document.getElementById(`${prefix}-title`)?.value || '').trim();
-        const section = (document.getElementById(`${prefix}-section`)?.value || '').trim();
-        const desc = (document.getElementById(`${prefix}-description`)?.value || '').trim();
-        const imgUrl = (document.getElementById(`${prefix}-image`)?.value || '').trim();
-        const dateVal = document.getElementById(`${prefix}-date`)?.value || '';
-
-        const titleEl = document.getElementById(targetIds.title);
-        const metaEl = document.getElementById(targetIds.meta);
-        const descEl = document.getElementById(targetIds.desc);
-        const mediaEl = document.getElementById(targetIds.media);
-        const imgEl = document.getElementById(targetIds.img);
-        if (titleEl) titleEl.textContent = title || 'Headline preview appears as you type';
-        if (descEl) descEl.textContent = desc || 'Lead summary and publication metadata will appear here before saving.';
-        if (metaEl) metaEl.textContent = [section || 'Section', dateVal ? formatEditorialDate(dateVal) : 'Today'].join(' · ');
-        if (mediaEl && imgEl) {
-          if (isSafeHttpUrl(imgUrl)) {
-            imgEl.src = imgUrl;
-            mediaEl.classList.remove('hidden');
-          } else {
-            mediaEl.classList.add('hidden');
-          }
-        }
-      };
-      ['title', 'section', 'description', 'image', 'date'].forEach(f => {
-        document.getElementById(`${prefix}-${f}`)?.addEventListener('input', update);
-        document.getElementById(`${prefix}-${f}`)?.addEventListener('change', update);
-      });
-    }
-    wireCmsPreview('manual', {
-      title: 'manual-preview-title', meta: 'manual-preview-meta',
-      desc: 'manual-preview-desc', media: 'manual-preview-media', img: 'manual-preview-img',
-    });
-    wireCmsPreview('manual-live', {
-      title: 'manual-live-preview-title', meta: 'manual-live-preview-meta',
-      desc: 'manual-live-preview-desc', media: 'manual-live-preview-media', img: 'manual-live-preview-img',
-    });
 
     // 4. Create Precompute Run Toggle & Submit
     const toggleCard = (card, show) => {
@@ -373,8 +292,8 @@ const Editor = (() => {
         const isHidden = dom.manualForm.style.display === 'none';
         dom.manualForm.style.display = isHidden ? 'block' : 'none';
         dom.toggleManualBtn.innerHTML = isHidden
-          ? '<span>Hide Form</span>'
-          : `${UI.icon('edit', 13)} <span>Write / Publish Article</span>`;
+          ? '<span>✕</span> Close Manual Editor'
+          : '<span id="manual-form-toggle-icon">✏️</span> Write / Publish Single Article';
       });
       dom.manualForm.addEventListener('submit', handleManualPrecompSubmit);
     }
@@ -385,8 +304,8 @@ const Editor = (() => {
         const isHidden = dom.manualLiveForm.style.display === 'none';
         dom.manualLiveForm.style.display = isHidden ? 'block' : 'none';
         dom.toggleManualLiveBtn.innerHTML = isHidden
-          ? '<span>Hide Form</span>'
-          : `${UI.icon('edit', 13)} <span>Write Article</span>`;
+          ? '<span>✕</span> Close Form'
+          : '<span id="manual-live-toggle-icon">✏️</span> Write Single Article';
       });
       dom.manualLiveForm.addEventListener('submit', handleManualLiveSubmit);
     }
@@ -564,20 +483,15 @@ const Editor = (() => {
       if (cachedTable) {
         cachedTable.innerHTML = datasets.length ? datasets.map(d => {
           const active = d.id === currentVal;
-          const arts = Number(d.article_count || 0);
-          const vecs = Number(d.embedded_count ?? arts);
-          const pct = d.embedding_coverage_pct != null ? d.embedding_coverage_pct : (arts > 0 ? Math.round((vecs / arts) * 100) : 0);
-          const span = [d.earliest_date?.slice(0, 10), d.latest_date?.slice(0, 10)].filter(Boolean).join(' to ') || '—';
           return `<tr>
             <td><strong>${escHtml(d.name || d.id)}</strong><div class="job-id">${escHtml(d.id)}${d.is_protected ? ' · Protected' : ''}</div></td>
             <td style="font-family:var(--font-mono);font-size:0.76rem;">${escHtml(d.schema_name)}</td>
-            <td style="font-family:var(--font-mono);">${arts.toLocaleString()}</td>
-            <td style="font-family:var(--font-mono);">${vecs.toLocaleString()} (${pct}%)</td>
-            <td style="font-family:var(--font-mono);">${Number(d.recommendation_count ?? d.rec_count ?? 0).toLocaleString()}</td>
-            <td style="font-family:var(--font-mono);font-size:0.74rem;">${escHtml(span)} · ${escHtml(d.size_pretty || '—')}</td>
+            <td style="font-family:var(--font-mono);">${Number(d.article_count || 0).toLocaleString()}</td>
+            <td style="font-family:var(--font-mono);">${Number(d.embedded_count ?? d.article_count ?? 0).toLocaleString()}</td>
+            <td style="font-family:var(--font-mono);">${Number(d.rec_count || 0).toLocaleString()}</td>
             <td><button type="button" class="btn btn-sm wb-select-cached-ds" data-ds-id="${escHtml(d.id)}" ${active ? 'disabled' : ''}>${active ? 'Active' : 'Select'}</button></td>
           </tr>`;
-        }).join('') : '<tr><td colspan="7" style="text-align:center;color:var(--ink-muted);padding:14px;">No saved archives created yet.</td></tr>';
+        }).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--ink-muted);padding:14px;">No saved datasets created yet.</td></tr>';
         cachedTable.querySelectorAll('.wb-select-cached-ds').forEach(btn => {
           btn.addEventListener('click', () => {
             if (!dom.precompDsSelect) return;
@@ -585,27 +499,6 @@ const Editor = (() => {
             dom.precompDsSelect.dispatchEvent(new Event('change'));
           });
         });
-      }
-
-      const activeCached = datasets.find(d => d.id === currentVal) || datasets[0];
-      const embStrip = document.getElementById('emb-summary-strip');
-      if (embStrip) {
-        if (!activeCached) {
-          embStrip.innerHTML = '';
-        } else {
-          const arts = Number(activeCached.article_count || 0);
-          const vecs = Number(activeCached.embedded_count ?? 0);
-          const missing = Math.max(0, arts - vecs);
-          const pct = activeCached.embedding_coverage_pct != null ? activeCached.embedding_coverage_pct : (arts > 0 ? Math.round((vecs / arts) * 100) : 0);
-          embStrip.innerHTML = `
-            <div class="emb-summary-grid">
-              <div><span>Archive</span><strong>${escHtml(activeCached.name || activeCached.id)}</strong></div>
-              <div><span>Coverage</span><strong>${vecs.toLocaleString()} / ${arts.toLocaleString()} (${pct}%)</strong></div>
-              <div><span>Missing vectors</span><strong>${missing.toLocaleString()}</strong></div>
-              <div><span>Model &amp; dim</span><strong>bge-small-en-v1.5 · 384d</strong></div>
-            </div>
-          `;
-        }
       }
 
       window.setReaderDatasets('cached', datasets);
@@ -640,20 +533,15 @@ const Editor = (() => {
       if (liveTable) {
         liveTable.innerHTML = datasets.length ? datasets.map(d => {
           const active = d.id === currentVal;
-          const arts = Number(d.article_count || 0);
-          const vecs = Number(d.embedded_count ?? arts);
-          const pct = d.embedding_coverage_pct != null ? d.embedding_coverage_pct : (arts > 0 ? Math.round((vecs / arts) * 100) : 0);
-          const span = [d.earliest_date?.slice(0, 10), d.latest_date?.slice(0, 10)].filter(Boolean).join(' to ') || '—';
           return `<tr>
             <td><strong>${escHtml(d.name || d.id)}</strong><div class="job-id">${escHtml(d.id)}</div></td>
             <td style="font-family:var(--font-mono);font-size:0.76rem;">${escHtml(d.schema_name)}</td>
-            <td style="font-family:var(--font-mono);">${arts.toLocaleString()}</td>
-            <td style="font-family:var(--font-mono);">${vecs.toLocaleString()} (${pct}%)</td>
-            <td style="font-family:var(--font-mono);">HNSW + GIN</td>
-            <td style="font-family:var(--font-mono);font-size:0.74rem;">${escHtml(span)} · ${escHtml(d.size_pretty || '—')}</td>
+            <td style="font-family:var(--font-mono);">${Number(d.article_count || 0).toLocaleString()}</td>
+            <td style="font-family:var(--font-mono);">${Number(d.embedded_count ?? d.article_count ?? 0).toLocaleString()}</td>
+            <td style="font-family:var(--font-mono);">Runtime</td>
             <td><button type="button" class="btn btn-sm wb-select-live-ds" data-ds-id="${escHtml(d.id)}" ${active ? 'disabled' : ''}>${active ? 'Active' : 'Select'}</button></td>
           </tr>`;
-        }).join('') : '<tr><td colspan="7" style="text-align:center;color:var(--ink-muted);padding:14px;">No live corpora created yet.</td></tr>';
+        }).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--ink-muted);padding:14px;">No live corpora created yet.</td></tr>';
         liveTable.querySelectorAll('.wb-select-live-ds').forEach(btn => {
           btn.addEventListener('click', () => {
             if (!dom.liveDsSelect) return;
@@ -661,27 +549,6 @@ const Editor = (() => {
             dom.liveDsSelect.dispatchEvent(new Event('change'));
           });
         });
-      }
-
-      const activeLive = datasets.find(d => d.id === currentVal) || datasets[0];
-      const liveEmbStrip = document.getElementById('live-emb-summary-strip');
-      if (liveEmbStrip) {
-        if (!activeLive) {
-          liveEmbStrip.innerHTML = '';
-        } else {
-          const arts = Number(activeLive.article_count || 0);
-          const vecs = Number(activeLive.embedded_count ?? 0);
-          const missing = Math.max(0, arts - vecs);
-          const pct = activeLive.embedding_coverage_pct != null ? activeLive.embedding_coverage_pct : (arts > 0 ? Math.round((vecs / arts) * 100) : 0);
-          liveEmbStrip.innerHTML = `
-            <div class="emb-summary-grid">
-              <div><span>Live Corpus</span><strong>${escHtml(activeLive.name || activeLive.id)}</strong></div>
-              <div><span>Vectorized</span><strong>${vecs.toLocaleString()} / ${arts.toLocaleString()} (${pct}%)</strong></div>
-              <div><span>Missing vectors</span><strong>${missing.toLocaleString()}</strong></div>
-              <div><span>Model &amp; index</span><strong>bge-small-en-v1.5 · 384d HNSW</strong></div>
-            </div>
-          `;
-        }
       }
 
       window.setReaderDatasets('live', datasets);
@@ -713,7 +580,7 @@ const Editor = (() => {
       }
       if (vecBadge) {
         vecBadge.className = data.pgvector_ready ? 'stat-badge ready' : 'stat-badge warning';
-        vecBadge.innerHTML = data.pgvector_ready ? `${UI.icon('check', 12)} pgvector Ready (384d)` : `${UI.icon('warn', 12)} Extension Missing`;
+        vecBadge.innerHTML = data.pgvector_ready ? '⚡ pgvector Ready (384d)' : '⚠️ Extension Missing';
       }
       if (totalArts) totalArts.textContent = (data.total_articles || 0).toLocaleString();
       if (totalVecs) totalVecs.textContent = (data.embedded_articles || 0).toLocaleString();
@@ -742,7 +609,7 @@ const Editor = (() => {
 
       if (pgBadge) {
         pgBadge.className = data.connected ? 'stat-badge ready' : 'stat-badge error';
-        pgBadge.textContent = data.connected ? `Connected (${data.schema})` : 'Disconnected';
+        pgBadge.innerHTML = data.connected ? `🟢 Connected (${data.schema})` : '🔴 Disconnected';
       }
       if (totalArts) totalArts.textContent = (data.total_articles || 0).toLocaleString();
       if (totalVecs) totalVecs.textContent = (data.embedded_articles || 0).toLocaleString();
@@ -867,38 +734,6 @@ const Editor = (() => {
     }
   }
 
-  function inspectCsvFileMetadata(file, previewContainerId) {
-    const box = document.getElementById(previewContainerId);
-    if (!box) return;
-    box.classList.remove('hidden');
-    const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
-    box.innerHTML = `<div style="font-size:0.78rem;color:var(--ink-secondary);">Inspecting CSV header (${sizeMb} MB)…</div>`;
-    try {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const text = String(reader.result || '');
-        const firstLine = (text.split(/\r?\n/).find(l => l.trim()) || '').trim();
-        const cols = firstLine.split(',').map(c => c.replace(/^"|"$/g, '').trim()).filter(Boolean);
-        const lowerCols = new Set(cols.map(c => c.toLowerCase()));
-        const hasTitle = lowerCols.has('title') || lowerCols.has('headline');
-        const validationBadge = hasTitle
-          ? '<span class="stat-badge ready">Required columns detected</span>'
-          : '<span class="stat-badge warning">Expected title/headline column missing</span>';
-        box.innerHTML = `
-          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
-            <span style="font-size:0.78rem;font-weight:600;color:var(--ink-primary);">File Validation (${escHtml(sizeMb)} MB)</span>
-            ${validationBadge}
-          </div>
-          <div style="font-size:0.74rem;color:var(--ink-secondary);">
-            Detected ${cols.length} columns: <code style="font-family:var(--font-mono);">${escHtml(cols.slice(0, 12).join(', '))}${cols.length > 12 ? ` (+${cols.length - 12} more)` : ''}</code>
-          </div>`;
-      };
-      reader.readAsText(file.slice(0, 4096));
-    } catch (_) {
-      box.classList.add('hidden');
-    }
-  }
-
   // ─── Precomputed Pipeline Ingestion Handlers ──────────────────────────────
   function onPrecompFileChosen(file) {
     if (!file.name.toLowerCase().endsWith('.csv')) {
@@ -910,7 +745,6 @@ const Editor = (() => {
       dom.precompPreviewName.textContent = `${file.name} (${(file.size / (1024 * 1024)).toFixed(2)} MB)`;
       dom.precompPreview.classList.remove('hidden');
     }
-    inspectCsvFileMetadata(file, 'cached-import-meta-preview');
     if (dom.precompUploadBtn) {
       dom.precompUploadBtn.disabled = !dom.precompDsSelect?.value;
       dom.precompUploadBtn.textContent = `Run Ingestion on ${file.name.slice(0, 18)}...`;
@@ -956,7 +790,7 @@ const Editor = (() => {
       showToast(`Error: ${err.message}`, 'error');
       if (dom.precompDemoBtn) {
         dom.precompDemoBtn.disabled = false;
-        dom.precompDemoBtn.textContent = 'Ingest Sample (100 Demo)';
+        dom.precompDemoBtn.textContent = '⚡ Ingest Sample (100 Demo)';
       }
       if (dom.precompUploadBtn && selectedPrecompFile) dom.precompUploadBtn.disabled = false;
     }
@@ -967,7 +801,7 @@ const Editor = (() => {
     if (!dom.manualAlert) return;
     dom.manualAlert.style.display = 'block';
     dom.manualAlert.className = 'alert alert-info';
-    dom.manualAlert.innerHTML = '<strong>Publishing &amp; Precomputing...</strong> Generating 384d vectors and reranking top-10 candidates...';
+    dom.manualAlert.innerHTML = '⏳ <strong>Publishing &amp; Precomputing...</strong> Generating 384d vectors and reranking top-10 candidates...';
     if (dom.manualSubmitBtn) dom.manualSubmitBtn.disabled = true;
 
     try {
@@ -992,15 +826,15 @@ const Editor = (() => {
       window.refreshReaderAfterIngest?.("cached", targetDs);
       dom.manualAlert.className = 'alert alert-success';
       dom.manualAlert.innerHTML = `
-        <div style="font-weight:700;margin-bottom:4px;">${UI.icon('check', 14)} Article Ingested &amp; Precomputed</div>
+        <div style="font-weight:700;margin-bottom:4px;">🎉 Article Ingested &amp; Precomputed Successfully!</div>
         <div style="font-size:0.83rem;">
-          <strong>ID:</strong> ${escHtml(res.article_id)} | <strong>Archive:</strong> ${escHtml(targetDs)} | <strong>Section:</strong> ${escHtml(res.article.section)}<br/>
-          <strong>Precomputed Recs:</strong> ${res.recommendations_count} saved |
-          <strong>Archive Stories Refreshed:</strong> ${res.refreshed_old_articles}
+          <strong>ID:</strong> ${res.article_id} | <strong>Run:</strong> ${targetDs} | <strong>Section:</strong> ${res.article.section}<br/>
+          <strong>Precomputed Recs:</strong> ${res.recommendations_count} saved | 
+          <strong>Matching Archive Stories Refreshed:</strong> ${res.refreshed_old_articles}
         </div>
         <div style="margin-top:8px;">
-          <button type="button" class="btn btn-sm" onclick="Editor.inspectArticle('${escHtml(res.article_id)}')">
-            Inspect Stored Evidence
+          <button type="button" class="btn btn-secondary" style="font-size:0.75rem;padding:4px 10px;" onclick="Editor.inspectArticle('${res.article_id}')">
+            🔍 Inspect Stored Evidence &amp; Recommendations
           </button>
         </div>
       `;
@@ -1010,7 +844,7 @@ const Editor = (() => {
       loadRecentPrecompJobs();
     } catch (err) {
       dom.manualAlert.className = 'alert alert-danger';
-      dom.manualAlert.innerHTML = `<strong>Error Publishing Article:</strong> ${escHtml(err.message)}`;
+      dom.manualAlert.innerHTML = `<strong>Error Publishing Article:</strong> ${err.message}`;
     } finally {
       if (dom.manualSubmitBtn) dom.manualSubmitBtn.disabled = false;
     }
@@ -1027,10 +861,9 @@ const Editor = (() => {
       dom.livePreviewName.textContent = `${file.name} (${(file.size / (1024 * 1024)).toFixed(2)} MB)`;
       dom.livePreview.classList.remove('hidden');
     }
-    inspectCsvFileMetadata(file, 'live-import-meta-preview');
     if (dom.liveUploadBtn) {
       dom.liveUploadBtn.disabled = false;
-      dom.liveUploadBtn.textContent = `Ingest ${file.name.slice(0, 18)} (Live Stream)`;
+      dom.liveUploadBtn.textContent = `🚀 Ingest ${file.name.slice(0, 18)} (Fast Embed)`;
     }
   }
 
@@ -1098,7 +931,7 @@ const Editor = (() => {
     } catch (err) {
       showToast(`Live upload failed: ${err.message}`, 'error');
       if (dom.liveCsvStatusText) {
-        dom.liveCsvStatusText.innerHTML = `<span style="color:var(--status-error);">Ingestion failed: ${escHtml(err.message)}</span>`;
+        dom.liveCsvStatusText.innerHTML = `<span style="color:#ef4444;">❌ Ingestion failed: ${escHtml(err.message)}</span>`;
       }
       if (dom.liveUploadBtn) dom.liveUploadBtn.disabled = false;
     }
@@ -1115,7 +948,7 @@ const Editor = (() => {
 
     dom.manualLiveAlert.style.display = 'block';
     dom.manualLiveAlert.className = 'alert alert-info';
-    dom.manualLiveAlert.innerHTML = '<strong>Ingesting Article...</strong> Generating 384d embedding vector...';
+    dom.manualLiveAlert.innerHTML = '⏳ <strong>Ingesting Article...</strong> Generating 384d embedding vector...';
     if (dom.manualLiveSubmitBtn) dom.manualLiveSubmitBtn.disabled = true;
 
     try {
@@ -1136,10 +969,10 @@ const Editor = (() => {
       window.refreshReaderAfterIngest?.("live", targetDs);
       dom.manualLiveAlert.className = 'alert alert-success';
       dom.manualLiveAlert.innerHTML = `
-        <div style="font-weight:700;margin-bottom:4px;">${UI.icon('check', 14)} Article Ingested &amp; Embedded</div>
+        <div style="font-weight:700;margin-bottom:4px;">⚡ Article Ingested &amp; Embedded Successfully!</div>
         <div style="font-size:0.83rem;">
-          <strong>ID:</strong> ${escHtml(res.article_id)} | <strong>Live Corpus:</strong> ${escHtml(targetDs)} | <strong>Execution:</strong> ${res.duration_ms} ms<br/>
-          <em>Article is immediately searchable in live semantic and hybrid search without precomputation overhead.</em>
+          <strong>ID:</strong> ${res.article_id} | <strong>Live Dataset:</strong> ${targetDs} | <strong>Execution:</strong> ${res.duration_ms} ms<br/>
+          <em>Article is immediately searchable in live semantic and hybrid search without precomputation table overhead.</em>
         </div>
       `;
 
@@ -1147,7 +980,7 @@ const Editor = (() => {
       loadRecentLiveJobs();
     } catch (err) {
       dom.manualLiveAlert.className = 'alert alert-danger';
-      dom.manualLiveAlert.innerHTML = `<strong>Error Publishing Article:</strong> ${escHtml(err.message)}`;
+      dom.manualLiveAlert.innerHTML = `<strong>Error Publishing Article:</strong> ${err.message}`;
     } finally {
       if (dom.manualLiveSubmitBtn) dom.manualLiveSubmitBtn.disabled = false;
     }
@@ -1166,7 +999,7 @@ const Editor = (() => {
 
     if (dom.startLivePrepBtn) {
       dom.startLivePrepBtn.disabled = true;
-      dom.startLivePrepBtn.textContent = 'Running Live Embedding Pass…';
+      dom.startLivePrepBtn.textContent = '⚡ Running Live Preprocessing...';
     }
     if (dom.livePrepProgress) dom.livePrepProgress.style.display = 'block';
     if (dom.livePrepStatusText) dom.livePrepStatusText.textContent = `Generating embeddings for dataset "${targetDs}"...`;
@@ -1175,14 +1008,14 @@ const Editor = (() => {
 
     try {
       const res = await Api.preprocessLive({ dataset: targetDs, batchSize, recomputeAll });
-      showToast(`Started live embedding pass: ${res.job_id}`, 'info');
+      showToast(`Started live preprocessing job: ${res.job_id}`, 'info');
       startLiveJobMonitor(res.job_id, targetDs, 'prep', jobStartedAt);
     } catch (err) {
       showToast(`Preprocessing error: ${err.message}`, 'error');
       if (dom.livePrepStatusText) dom.livePrepStatusText.textContent = `Error: ${err.message}`;
       if (dom.startLivePrepBtn) {
         dom.startLivePrepBtn.disabled = false;
-        dom.startLivePrepBtn.textContent = 'Run Embedding Pass';
+        dom.startLivePrepBtn.textContent = '⚡ Run Live Preprocessing';
       }
     }
   }
@@ -1257,7 +1090,7 @@ const Editor = (() => {
           const refreshed = job.refreshed_articles || 0;
           appendPrecompLog(`Completed in ${formatDuration(job.duration_seconds)}. ${cleanMsg}`);
           if (refreshed > 0) {
-            appendPrecompLog(`[Reverse Update] Refreshed recommendations for ${refreshed} existing article(s).`);
+            appendPrecompLog(`🔄 [Reverse Update] Refreshed recommendations for ${refreshed} existing article(s).`);
           }
 
           if (dom.completion) {
@@ -1269,16 +1102,16 @@ const Editor = (() => {
               const fileName = job.filename || selectedPrecompFile?.name || 'CSV Batch Upload';
               summary.innerHTML = `
                 <div style="margin-bottom:6px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                  <span><strong>File:</strong> ${escHtml(fileName)}</span>
+                  <span><strong>📄 File:</strong> ${escHtml(fileName)}</span>
                   <span>&middot;</span>
-                  <span><strong>Uploaded:</strong> ${whenStr}</span>
+                  <span><strong>📅 Uploaded:</strong> ${whenStr}</span>
                   <span><strong>Finished:</strong> ${formatWhen(job.updated_at)}</span>
                   <span>&middot;</span>
                   <span class="badge">
                     Time Taken: ${durStr}
                   </span>
                 </div>
-                <div style="font-size:0.83rem;color:var(--ink-secondary);">
+                <div style="font-size:0.83rem;color:var(--text-secondary);">
                   ${escHtml(cleanMsg)}
                 </div>
               `;
@@ -1286,7 +1119,7 @@ const Editor = (() => {
           }
 
           window.refreshReaderAfterIngest?.('cached', dataset);
-          showToast('Precomputed Run Finished. Recommendations are ready.', 'success');
+          showToast('Precomputed Run Finished! Recommendations are ready.', 'success');
           await refreshPrecompDbHealth();
           loadInspectorArticles();
           loadRecentPrecompJobs();
@@ -1295,18 +1128,18 @@ const Editor = (() => {
           precompPollInterval = null;
           showToast('Upload cancelled and rolled back.', 'info');
           loadRecentPrecompJobs();
-        } else if (job.status === 'failed' || job.status === 'interrupted') {
+        } else if (job.status === 'failed') {
           clearInterval(precompPollInterval);
           precompPollInterval = null;
-          appendPrecompLog(`[${job.status.toUpperCase()}] ${job.error || 'Pipeline did not complete.'}`);
-          showToast(`Pipeline ${job.status}: ${job.error || 'interrupted'}`, 'error');
+          appendPrecompLog(`❌ [Failed] ${job.error || 'Pipeline encountered an error.'}`);
+          showToast(`Pipeline failed: ${job.error}`, 'error');
           loadRecentPrecompJobs();
         }
         if (finished) {
           if (dom.precompUploadBtn && selectedPrecompFile) dom.precompUploadBtn.disabled = false;
           if (dom.precompDemoBtn) {
             dom.precompDemoBtn.disabled = false;
-            dom.precompDemoBtn.textContent = 'Ingest Sample (100 Demo)';
+            dom.precompDemoBtn.textContent = '⚡ Ingest Sample (100 Demo)';
           }
         }
       } catch (e) {
@@ -1397,15 +1230,16 @@ const Editor = (() => {
       const spinnerHtml = `<span class="spinner" style="width:14px;height:14px;border:2px solid var(--border-color);border-top-color:var(--accent-primary);border-radius:50%;animation:spin 0.8s linear infinite;display:inline-block;vertical-align:middle;margin-right:6px;"></span>`;
 
       // Both live cards mirror the same job; only the active one owns the log.
-      const terminal = ['completed', 'failed', 'cancelled', 'interrupted'].includes(job.status);
       [ui, other].forEach(u => {
         if (u.fill) u.fill.style.width = `${pct}%`;
-        if (u.pct) u.pct.textContent = pct === 0 && !terminal ? 'Working…' : `${pct}%`;
+        if (u.pct) u.pct.textContent = `${pct}%`;
+        const terminal = job.status === 'completed' || job.status === 'failed';
         if (u.status && !terminal) {
           u.status.innerHTML = `${spinnerHtml} <span>${escHtml(detail)}</span>`;
         }
       });
 
+      const terminal = job.status === 'completed' || job.status === 'failed';
       const statusChanged = job.status !== run.lastStatus;
       if (statusChanged) {
         run.lastStatus = job.status;
@@ -1459,13 +1293,13 @@ const Editor = (() => {
 
           if (ui.status) ui.status.innerHTML = successHtml;
           if (other.status) other.status.innerHTML = successHtml;
-          appendLiveLog(ui, `Completed in ${formatDuration((finishedAt - run.startedAt) / 1000)} — ${detail}`);
+          appendLiveLog(ui, `🎉 Completed in ${formatDuration((finishedAt - run.startedAt) / 1000)} — ${detail}`);
 
-          showToast(`Live upload & embedding completed in ${durStr}.`, 'success');
+          showToast(`Live upload & embedding completed in ${durStr}!`, 'success');
 
           if (dom.startLivePrepBtn) {
             dom.startLivePrepBtn.disabled = false;
-            dom.startLivePrepBtn.textContent = 'Run Embedding Pass';
+            dom.startLivePrepBtn.textContent = '⚡ Run Live Preprocessing';
           }
           if (dom.liveUploadBtn && selectedLiveFile) dom.liveUploadBtn.disabled = false;
 
@@ -1473,28 +1307,16 @@ const Editor = (() => {
           loadRecentLiveJobs();
           window.refreshReaderAfterIngest?.('live', dataset);
 
-        } else if (job.status === 'cancelled' || job.status === 'interrupted') {
-          const haltHtml = `<span style="color:var(--status-warning);">${escHtml(job.status)}: ${escHtml(job.error || 'Stopped')}</span>`;
-          if (ui.status) ui.status.innerHTML = haltHtml;
-          if (other.status) other.status.innerHTML = haltHtml;
-          appendLiveLog(ui, `[${job.status.toUpperCase()}] ${job.error || 'Job stopped'}`);
-          showToast(`Live job ${job.status}.`, 'warn');
-          if (dom.startLivePrepBtn) {
-            dom.startLivePrepBtn.disabled = false;
-            dom.startLivePrepBtn.textContent = 'Run Embedding Pass';
-          }
-          if (dom.liveUploadBtn && selectedLiveFile) dom.liveUploadBtn.disabled = false;
-          loadRecentLiveJobs();
         } else {
-          const failHtml = `<span style="color:var(--status-error);">Failed: ${escHtml(job.error || 'Job failed')}</span>`;
+          const failHtml = `<span style="color:#ef4444;">❌ Failed: ${escHtml(job.error || 'Job failed')}</span>`;
           if (ui.status) ui.status.innerHTML = failHtml;
           if (other.status) other.status.innerHTML = failHtml;
-          appendLiveLog(ui, `[FAILED] ${job.error || 'Job failed'}`);
+          appendLiveLog(ui, `❌ FAILED — ${job.error || 'Job failed'}`);
 
           showToast(`Live job failed: ${job.error}`, 'error');
           if (dom.startLivePrepBtn) {
             dom.startLivePrepBtn.disabled = false;
-            dom.startLivePrepBtn.textContent = 'Run Embedding Pass';
+            dom.startLivePrepBtn.textContent = '⚡ Run Live Preprocessing';
           }
           if (dom.liveUploadBtn && selectedLiveFile) dom.liveUploadBtn.disabled = false;
           loadRecentLiveJobs();
@@ -1508,7 +1330,6 @@ const Editor = (() => {
       const el = document.getElementById(id);
       if (el) {
         el.className = 'pipeline-node';
-        el.dataset.status = 'waiting';
         const st = el.querySelector('.node-status');
         if (st) st.textContent = 'Waiting';
       }
@@ -1531,11 +1352,10 @@ const Editor = (() => {
     const conf = stageMap[stage] || stageMap['PARSE'];
     conf.done.forEach(id => {
       const el = document.getElementById(id);
-      if (el) {
+      if (el && !el.classList.contains('done')) {
         el.className = 'pipeline-node done';
-        el.dataset.status = 'completed';
         const st = el.querySelector('.node-status');
-        if (st) st.textContent = 'Completed';
+        if (st) st.textContent = '✓ Done';
       }
     });
 
@@ -1543,9 +1363,8 @@ const Editor = (() => {
       const el = document.getElementById(conf.curr);
       if (el) {
         el.className = 'pipeline-node active';
-        el.dataset.status = 'running';
         const st = el.querySelector('.node-status');
-        if (st) st.textContent = 'Running…';
+        if (st) st.textContent = '⚡ Running...';
       }
     }
   }
@@ -1555,9 +1374,8 @@ const Editor = (() => {
       const el = document.getElementById(id);
       if (el) {
         el.className = 'pipeline-node done';
-        el.dataset.status = 'completed';
         const st = el.querySelector('.node-status');
-        if (st) st.textContent = 'Stored';
+        if (st) st.textContent = '✓ Stored';
       }
     });
   }
@@ -1608,7 +1426,7 @@ const Editor = (() => {
     ui.stuck.style.display = stuck ? 'inline-flex' : 'none';
     if (stuck && reason && run.stuckReason !== reason) {
       run.stuckReason = reason;
-      appendLiveLog(ui, `[STALLED] ${reason}`);
+      appendLiveLog(ui, `⚠ STUCK — ${reason}`);
     }
     if (!stuck) run.stuckReason = null;
   }
@@ -1634,7 +1452,7 @@ const Editor = (() => {
       const quietMs = Date.now() - run.lastChangeAt;
       if (quietMs >= 20000 && Date.now() - run.lastBeatAt >= 20000) {
         run.lastBeatAt = Date.now();
-        appendLiveLog(ui, `Still running (${run.stage} stage, no new update for ${formatDuration(quietMs / 1000)}).`);
+        appendLiveLog(ui, `⏳ Still running — ${run.stage} stage, no new update for ${formatDuration(quietMs / 1000)}.`);
       }
       if (quietMs > stuckLimitMs(run.stage)) {
         setLiveStuck(run, ui, true, `no update for ${formatDuration(quietMs / 1000)} during ${run.stage}`);
@@ -1666,7 +1484,7 @@ const Editor = (() => {
       if (dom.liveUploadBtn && selectedLiveFile) dom.liveUploadBtn.disabled = false;
       if (dom.startLivePrepBtn) {
         dom.startLivePrepBtn.disabled = false;
-        dom.startLivePrepBtn.textContent = 'Run Embedding Pass';
+        dom.startLivePrepBtn.textContent = '⚡ Run Live Preprocessing';
       }
       await refreshLiveDbHealth();
       loadRecentLiveJobs();
@@ -1773,24 +1591,35 @@ const Editor = (() => {
         return `
           <tr>
             <td>
-              <div class="job-file" style="font-weight:700;color:var(--ink-primary);">
-                ${escHtml(fileName)}
-              </div>
-              <div class="job-id" style="font-size:0.7rem;color:var(--ink-muted);font-family:var(--font-mono);">${escHtml(job.id)}</div>
+              <div style="font-weight:600;font-size:0.79rem;color:var(--text-primary);white-space:nowrap;">${uploadDate}</div>
+              ${job.status === 'completed' ? `<div>Finished ${formatWhen(job.updated_at)}</div>` : ''}
             </td>
-            <td><span class="stat-badge ${badgeClass}">${escHtml(job.status)}</span></td>
             <td>
-              <strong>${articlesCell}</strong>
-              <div style="font-size:0.7rem;color:var(--ink-secondary);">${escHtml(durationStr)}</div>
+              <div class="job-file" style="font-weight:700;color:var(--text-primary);display:flex;align-items:center;gap:6px;">
+                <span>📄</span> ${escHtml(fileName)}
+              </div>
+              <div class="job-id" style="font-size:0.7rem;color:var(--text-muted);font-family:var(--font-mono);">${escHtml(job.id)}</div>
+              <div style="font-size:0.7rem;color:var(--text-secondary);margin-top:2px;">Cached shortlist reverse</div>
+            </td>
+            <td><strong>${articlesCell}</strong></td>
+            <td>
+              <span class="badge">
+                ${durationStr}
+              </span>
+              <div style="font-size:0.7rem;color:var(--text-secondary);margin-top:4px;">
+                Forward: ${job.stage_timings?.rerank_ms == null ? 'not recorded' : formatDuration(job.stage_timings.rerank_ms / 1000)}<br>
+                ${job.stage_timings?.reverse_scored_pairs == null ? '' : `Pairs: ${job.stage_timings.reverse_scored_pairs} scored / ${job.stage_timings.reverse_reused_pairs || 0} reused`}
+              </div>
             </td>
             <td>
               <strong style="white-space:nowrap">${reverseTime}${archiveRefresh.percent ? ` · ${archiveRefresh.percent}` : ''}</strong>
+              ${job.reverse_estimate_seconds == null ? '' : `<div>Estimate: ${formatDuration(job.reverse_estimate_seconds)}</div>`}
               <div class="job-refresh-count ${refreshed > 0 ? '' : 'zero'}">${archiveRefresh.label}</div>
             </td>
+            <td><span class="stat-badge ${badgeClass}">${job.status}</span></td>
             <td>
-              <div style="font-size:0.72rem;color:var(--ink-secondary);margin-bottom:4px;">${escHtml(uploadDate)}</div>
-              <button type="button" class="btn btn-sm btn-inspect-job-mon" data-id="${escHtml(job.id)}">
-                ${UI.icon('activity', 13)} Telemetry
+              <button type="button" class="btn btn-secondary btn-inspect-job-mon" data-id="${job.id}" style="font-size:0.72rem;padding:3px 8px;">
+                📊 Telemetry
               </button>
             </td>
           </tr>
@@ -1842,20 +1671,23 @@ const Editor = (() => {
         return `
           <tr>
             <td>
+              <div style="font-weight:600;font-size:0.79rem;color:var(--text-primary);white-space:nowrap;">${uploadDate}</div>
+            </td>
+            <td>
               <div class="job-file" style="font-weight:600;color:var(--ink-primary);">
                 ${escHtml(fileName)}
               </div>
               <div class="job-id" style="font-size:0.7rem;color:var(--ink-muted);font-family:var(--font-mono);">${escHtml(job.id)}</div>
             </td>
-            <td><span class="stat-badge ${badgeClass}">${escHtml(job.status)}</span></td>
+            <td><strong>${job.processed_articles || job.total_articles || 0}</strong></td>
             <td>
-              <strong>${job.processed_articles || job.total_articles || 0}</strong>
-              <div style="font-size:0.72rem;color:var(--status-success);">${escHtml(durationStr)} · ${escHtml(throughput)}</div>
+              <span class="badge">${durationStr}</span>
             </td>
+            <td><span style="color:var(--status-success);font-weight:600;font-size:0.78rem;">${throughput}</span></td>
+            <td><span class="stat-badge ${badgeClass}">${job.status}</span></td>
             <td>
-              <div style="font-size:0.72rem;color:var(--ink-secondary);margin-bottom:4px;">${escHtml(uploadDate)}</div>
-              <button type="button" class="btn btn-sm btn-inspect-live-mon" data-id="${escHtml(job.id)}">
-                ${UI.icon('activity', 13)} Telemetry
+              <button type="button" class="btn btn-secondary btn-inspect-live-mon" data-id="${job.id}" style="font-size:0.72rem;padding:3px 8px;">
+                📊 Telemetry
               </button>
             </td>
           </tr>

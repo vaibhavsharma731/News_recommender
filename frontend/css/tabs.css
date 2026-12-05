@@ -27,7 +27,7 @@
 .tab-btn.active {
   background: var(--surface-paper);
   color: var(--accent-primary);
-  box-shadow: 0 1px 2px rgba(20, 47, 64, 0.08);
+  box-shadow: 0 1px 2px rgba(24, 28, 36, 0.08);
 }
 
 .tab-panel { display: none; }
@@ -64,8 +64,8 @@
   font-size: 0.72rem;
   font-weight: 600;
   color: var(--status-success);
-  background: rgba(54, 116, 84, 0.1);
-  border: 1px solid rgba(54, 116, 84, 0.25);
+  background: rgba(35, 122, 87, 0.1);
+  border: 1px solid rgba(35, 122, 87, 0.25);
   padding: 2px 8px;
   border-radius: var(--radius-sm);
 }
@@ -138,7 +138,7 @@
 }
 .story-finder-input-wrap:focus-within {
   border-color: var(--accent-primary);
-  box-shadow: 0 0 0 2px rgba(35, 107, 115, 0.16);
+  box-shadow: 0 0 0 2px rgba(52, 89, 199, 0.14);
 }
 .story-finder-icon { font-size: 0.9rem; color: var(--ink-muted); }
 #story-finder-input, #compare-story-input {
@@ -205,8 +205,8 @@
   gap: 8px;
 }
 .feed-widget.widget-highlighted .editorial-sheet {
-  border-color: var(--accent-primary);
-  box-shadow: 0 0 0 2px rgba(35, 107, 115, 0.18);
+  border-color: #A52228;
+  box-shadow: 0 0 0 2px rgba(165, 34, 40, 0.14);
 }
 
 /* ─── Preview Toolbar (OUTSIDE the newspaper surface) ────────────────────── */
@@ -260,7 +260,7 @@
 .preview-mode-btn.active {
   background: var(--surface-paper);
   color: var(--accent-primary);
-  box-shadow: 0 1px 2px rgba(20, 47, 64, 0.08);
+  box-shadow: 0 1px 2px rgba(24, 28, 36, 0.08);
 }
 
 .feed-mmr-btn {
@@ -278,11 +278,11 @@
 .feed-mmr-btn:hover { background: var(--surface-muted); color: var(--ink-primary); }
 .feed-mmr-btn.active {
   color: var(--status-success);
-  border-color: rgba(54, 116, 84, 0.35);
+  border-color: rgba(35, 122, 87, 0.35);
 }
 .feed-mmr-btn.inactive {
   color: var(--status-warning);
-  border-color: rgba(148, 98, 31, 0.35);
+  border-color: rgba(152, 98, 26, 0.35);
 }
 
 .btn-inspect-precomp {

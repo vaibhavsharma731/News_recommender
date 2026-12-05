@@ -35,8 +35,8 @@
   color: var(--accent-primary);
 }
 .hero-title {
-  font-family: var(--font-serif);
-  font-size: 1.28rem;
+  font-family: var(--font-heading);
+  font-size: 1.25rem;
   font-weight: 700;
   color: var(--ink-primary);
   line-height: 1.26;

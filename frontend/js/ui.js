@@ -63,36 +63,15 @@ function isSafeHttpUrl(url) {
   return /^https?:\/\//i.test(String(url || '').trim());
 }
 
-const LUCIDE_PATHS = {
-  check: '<polyline points="20 6 9 17 4 12" />',
-  info: '<circle cx="12" cy="12" r="10" /><line x1="12" y1="16" x2="12" y2="12" /><line x1="12" y1="8" x2="12.01" y2="8" />',
-  warn: '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" />',
-  error: '<circle cx="12" cy="12" r="10" /><line x1="15" y1="9" x2="9" y2="15" /><line x1="9" y1="9" x2="15" y2="15" />',
-  search: '<circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />',
-  edit: '<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />',
-  clock: '<circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" />',
-  database: '<ellipse cx="12" cy="5" rx="9" ry="3" /><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" /><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />',
-  cpu: '<rect x="4" y="4" width="16" height="16" rx="2" /><rect x="9" y="9" width="6" height="6" /><line x1="9" y1="1" x2="9" y2="4" /><line x1="15" y1="1" x2="15" y2="4" /><line x1="9" y1="20" x2="9" y2="23" /><line x1="15" y1="20" x2="15" y2="23" /><line x1="20" y1="9" x2="23" y2="9" /><line x1="20" y1="14" x2="23" y2="14" /><line x1="1" y1="9" x2="4" y2="9" /><line x1="1" y1="14" x2="4" y2="14" />',
-  activity: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />',
-  external: '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" />',
-  chevronDown: '<polyline points="6 9 12 15 18 9" />',
-  chevronUp: '<polyline points="18 15 12 9 6 15" />',
-};
-
-function icon(name, size = 14) {
-  const paths = LUCIDE_PATHS[name] || LUCIDE_PATHS.info;
-  return `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
-}
-
 // ─── Toast ──────────────────────────────────────────────────────────────────
 function showToast(message, type = 'success', duration = 3500) {
   const container = document.getElementById('toast-container');
   if (!container) return;
-  const key = type === 'warn' ? 'warn' : type === 'error' ? 'error' : type === 'info' ? 'info' : 'check';
+  const icons = { success: '✓', info: 'i', warn: '!', error: '×' };
   const toast = document.createElement('div');
   toast.className = `toast toast-${type}`;
   toast.innerHTML = `
-    <span class="toast-icon">${icon(key, 15)}</span>
+    <span class="toast-icon">${icons[type] || 'i'}</span>
     <span class="toast-msg">${escHtml(message)}</span>`;
   container.appendChild(toast);
   setTimeout(() => {
@@ -101,7 +80,7 @@ function showToast(message, type = 'success', duration = 3500) {
   }, duration);
 }
 
-window.UI = { showToast, escHtml, formatEditorialDate, titleCase, isSafeHttpUrl, icon };
+window.UI = { showToast, escHtml, formatEditorialDate, titleCase, isSafeHttpUrl };
 
 // ─── Shared 3-Level Recommendation Evidence Drawer ──────────────────────────
 const EvidenceDrawer = (() => {

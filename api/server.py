@@ -841,7 +841,7 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
     direct_count = sum(r["evidence"]["qualification"] in {"direct_development", "related_feature"} for r in recs)
     mark_stage("evidence_and_response")
     total_ms = (last - started) * 1000
-    payload = {
+    return {
         "method": "live_story_hybrid", "effective_method": "live_story_hybrid",
         "candidate_strategy": (requested_strategy if requested_strategy in {"dense_only", "lexical_only"}
                                else "independent_story_branches"),
@@ -863,16 +863,6 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
         "recommendations": recs,
         **({"fallback": fallback} if fallback else {}),
     }
-    record_live_query(
-        method="live_story_hybrid",
-        query_type="similar",
-        timings=payload["timings"],
-        article_id=str(source_art.id),
-        source="live",
-        dataset_id=body.dataset or "default",
-        category="live_recommend",
-    )
-    return payload
 
 
 def _compute_db_backed_recommendations(body: RecommendRequest) -> dict:
@@ -1120,18 +1110,7 @@ def _compute_db_backed_recommendations(body: RecommendRequest) -> dict:
         }
         if source_art:
             payload = _attach_fallback(payload, source_art, [r["article"]["id"] for r in recs])
-        out = _sort_search_payload(payload, body.result_sort) if body.query else payload
-        record_live_query(
-            method=effective_method,
-            query_type="search" if body.query else "similar",
-            timings=out["timings"],
-            query_str=body.query,
-            article_id=str(body.article_id) if body.article_id else None,
-            source="live",
-            dataset_id=body.dataset or "default",
-            category="semantic_search" if body.query else "live_recommend",
-        )
-        return out
+        return _sort_search_payload(payload, body.result_sort) if body.query else payload
 
 
 @app.post("/api/recommend")
@@ -1249,8 +1228,6 @@ def recommend(body: RecommendRequest):
             timings=payload["timings"],
             article_id=str(body.article_id),
             source="postgresql",
-            dataset_id=body.dataset or "default",
-            category="precomputed_serve",
         )
         final_payload = _attach_fallback(
             payload,
@@ -1296,8 +1273,6 @@ def recommend(body: RecommendRequest):
             query_str=body.query,
             article_id=str(body.article_id) if body.article_id else None,
             source="live",
-            dataset_id=body.dataset or "default",
-            category="semantic_search" if body.query else "live_recommend",
         )
         # Only article-to-article requests have a section to scope "trending" to.
         if body.article_id:

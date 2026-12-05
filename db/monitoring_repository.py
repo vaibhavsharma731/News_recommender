@@ -10,14 +10,13 @@ from __future__ import annotations
 import json
 import os
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 from sqlalchemy import func as sql_func, text
 
-from .models import ExecutionEvent, ExecutionRecord, ExecutionResourceSample, ExecutionStage
-from monitoring.stage_timer import detect_environment_name, sanitize_log_message
+from .models import ExecutionRecord, ExecutionStage
 
 
 def _hex8() -> str:
@@ -50,14 +49,6 @@ class MonitoringRepository:
         dataset_id: str = "default",
         articles_total: int = 0,
         metadata: Optional[dict] = None,
-        *,
-        dataset_name: Optional[str] = None,
-        pipeline_type: Optional[str] = None,
-        environment: Optional[str] = None,
-        source_filename: Optional[str] = None,
-        execution_target: Optional[str] = None,
-        config_snapshot: Optional[dict] = None,
-        model_versions: Optional[dict] = None,
     ) -> ExecutionRecord:
         """
         Open a new execution record and immediately persist it so the UI can
@@ -66,21 +57,14 @@ class MonitoringRepository:
         rec = ExecutionRecord(
             id=f"exec_{_hex8()}",
             dataset_id=dataset_id or "default",
-            dataset_name=dataset_name or dataset_id or "default",
-            pipeline_type=pipeline_type,
-            environment=environment or detect_environment_name(),
             job_type=job_type,
             job_id=job_id,
-            source_filename=sanitize_log_message(source_filename, 250) if source_filename else None,
             pipeline_version=pipeline_version,
             model_version=model_version,
             status="running",
-            execution_target=execution_target,
             started_at=_now(),
             articles_total=articles_total,
             metadata_json=json.dumps(metadata) if metadata else None,
-            config_json=json.dumps(config_snapshot) if config_snapshot else None,
-            model_versions_json=json.dumps(model_versions) if model_versions else None,
         )
         db.add(rec)
         db.commit()
@@ -108,16 +92,11 @@ class MonitoringRepository:
         resource_summary: Optional[dict] = None,
         stage_timings: Optional[dict] = None,
         error_message: Optional[str] = None,
-        *,
-        articles_total: Optional[int] = None,
-        duplicates_skipped: Optional[int] = None,
-        embeddings_generated: Optional[int] = None,
-        recommendations_saved: Optional[int] = None,
-        reverse_updates_committed: Optional[int] = None,
-        execution_target: Optional[str] = None,
     ) -> None:
         """
-        Close out an execution record once the job finishes, fails, cancels, or is interrupted.
+        Close out an execution record once the job is done/failed.
+        resource_summary should come from BackgroundResourceMonitor.get_summary().
+        stage_timings should come from ExecutionContext.flat_timings().
         """
         rs = resource_summary or {}
         throughput = None
@@ -131,8 +110,9 @@ class MonitoringRepository:
             "articles_success": articles_success,
             "articles_failed": articles_failed,
             "throughput_rps": throughput,
-            "error_message": sanitize_log_message(error_message, 1500) if error_message else None,
+            "error_message": error_message,
             "stage_timings": json.dumps(stage_timings) if stage_timings else None,
+            # Resources
             "cpu_start_pct": _round(rs.get("cpu_start_pct")),
             "cpu_peak_pct": _round(rs.get("cpu_peak_pct")),
             "cpu_avg_pct": _round(rs.get("cpu_avg_pct")),
@@ -147,30 +127,7 @@ class MonitoringRepository:
             "cpu_time_user_s": _round(rs.get("cpu_time_user_delta")),
             "cpu_time_sys_s": _round(rs.get("cpu_time_sys_delta")),
         }
-        if articles_total is not None:
-            updates["articles_total"] = articles_total
-        if duplicates_skipped is not None:
-            updates["duplicates_skipped"] = duplicates_skipped
-        if embeddings_generated is not None:
-            updates["embeddings_generated"] = embeddings_generated
-        if recommendations_saved is not None:
-            updates["recommendations_saved"] = recommendations_saved
-        if reverse_updates_committed is not None:
-            updates["reverse_updates_committed"] = reverse_updates_committed
-        if execution_target is not None:
-            updates["execution_target"] = execution_target
-
         db.query(ExecutionRecord).filter(ExecutionRecord.id == record_id).update(updates)
-        # Mark any unclosed stages consistently if the run ended abnormally
-        if status in ("failed", "cancelled", "interrupted"):
-            db.query(ExecutionStage).filter(
-                ExecutionStage.record_id == record_id,
-                ExecutionStage.status == "running",
-            ).update({"status": status, "end_at": _now()}, synchronize_session=False)
-            db.query(ExecutionStage).filter(
-                ExecutionStage.record_id == record_id,
-                ExecutionStage.status == "waiting",
-            ).update({"status": "skipped"}, synchronize_session=False)
         db.commit()
 
     # ── Stages ───────────────────────────────────────────────────────────────
@@ -187,24 +144,13 @@ class MonitoringRepository:
         ram_mb: Optional[float] = None,
         extra: Optional[dict] = None,
         commit: bool = True,
-        *,
-        stage_order: int = 0,
-        end_at: Optional[datetime] = None,
-        status: str = "completed",
-        batch_count: Optional[int] = None,
-        throughput_rps: Optional[float] = None,
     ) -> ExecutionStage:
         stage = ExecutionStage(
             record_id=record_id,
             stage_name=stage_name,
-            stage_order=stage_order,
             started_at=started_at or _now(),
-            end_at=end_at,
             duration_ms=_round(duration_ms),
-            status=status,
             articles_processed=articles_processed,
-            batch_count=batch_count,
-            throughput_rps=_round(throughput_rps, 3) if throughput_rps is not None else None,
             cpu_pct=_round(cpu_pct),
             ram_mb=_round(ram_mb),
             extra_json=json.dumps(extra) if extra else None,
@@ -213,173 +159,6 @@ class MonitoringRepository:
         if commit:
             db.commit()
         return stage
-
-    @staticmethod
-    def init_planned_stages(db: Session, record_id: str, stages: list[tuple[str, int]]) -> None:
-        existing = {
-            r[0] for r in db.query(ExecutionStage.stage_name).filter(ExecutionStage.record_id == record_id).all()
-        }
-        for stage_name, stage_order in stages:
-            if stage_name not in existing:
-                db.add(ExecutionStage(
-                    record_id=record_id,
-                    stage_name=stage_name,
-                    stage_order=stage_order,
-                    status="waiting",
-                    articles_processed=0,
-                ))
-        db.commit()
-
-    @staticmethod
-    def upsert_stage(
-        db: Session,
-        record_id: str,
-        stage_name: str,
-        *,
-        stage_order: int = 0,
-        status: str = "running",
-        started_at: Optional[datetime] = None,
-        end_at: Optional[datetime] = None,
-        duration_ms: Optional[float] = None,
-        articles_processed: int = 0,
-        batch_count: Optional[int] = None,
-        throughput_rps: Optional[float] = None,
-        extra: Optional[dict] = None,
-    ) -> ExecutionStage:
-        row = (
-            db.query(ExecutionStage)
-            .filter(ExecutionStage.record_id == record_id, ExecutionStage.stage_name == stage_name)
-            .first()
-        )
-        if row is None:
-            row = ExecutionStage(
-                record_id=record_id,
-                stage_name=stage_name,
-                stage_order=stage_order,
-                status=status,
-                started_at=started_at or _now(),
-                end_at=end_at,
-                duration_ms=_round(duration_ms),
-                articles_processed=articles_processed,
-                batch_count=batch_count,
-                throughput_rps=_round(throughput_rps, 3) if throughput_rps is not None else None,
-                extra_json=json.dumps(extra) if extra else None,
-            )
-            db.add(row)
-        else:
-            row.stage_order = stage_order or row.stage_order
-            row.status = status
-            if started_at and (row.started_at is None or status == "running"):
-                row.started_at = started_at
-            if end_at is not None:
-                row.end_at = end_at
-            if duration_ms is not None:
-                row.duration_ms = _round(duration_ms)
-            if articles_processed:
-                row.articles_processed = articles_processed
-            if batch_count is not None:
-                row.batch_count = batch_count
-            if throughput_rps is not None:
-                row.throughput_rps = _round(throughput_rps, 3)
-            if extra is not None:
-                row.extra_json = json.dumps(extra)
-        db.commit()
-        return row
-
-    @staticmethod
-    def add_event(
-        db: Session,
-        record_id: Optional[str],
-        event_type: str,
-        message: str,
-        *,
-        stage_name: Optional[str] = None,
-    ) -> ExecutionEvent:
-        ev = ExecutionEvent(
-            record_id=record_id,
-            event_type=event_type,
-            stage_name=stage_name,
-            message=sanitize_log_message(message),
-        )
-        db.add(ev)
-        db.commit()
-        return ev
-
-    @staticmethod
-    def get_events(db: Session, record_id: str, limit: int = 100) -> List[ExecutionEvent]:
-        return (
-            db.query(ExecutionEvent)
-            .filter(ExecutionEvent.record_id == record_id)
-            .order_by(ExecutionEvent.id.asc())
-            .limit(limit)
-            .all()
-        )
-
-    @staticmethod
-    def list_recent_events(db: Session, limit: int = 20) -> List[ExecutionEvent]:
-        return (
-            db.query(ExecutionEvent)
-            .order_by(ExecutionEvent.created_at.desc(), ExecutionEvent.id.desc())
-            .limit(limit)
-            .all()
-        )
-
-    @staticmethod
-    def add_resource_sample(
-        db: Session,
-        record_id: str,
-        *,
-        source: str = "backend",
-        cpu_pct: Optional[float] = None,
-        ram_mb: Optional[float] = None,
-        gpu_util_pct: Optional[float] = None,
-        gpu_mem_mb: Optional[float] = None,
-    ) -> None:
-        db.add(ExecutionResourceSample(
-            record_id=record_id,
-            source=source,
-            cpu_pct=_round(cpu_pct),
-            ram_mb=_round(ram_mb),
-            gpu_util_pct=_round(gpu_util_pct),
-            gpu_mem_mb=_round(gpu_mem_mb),
-        ))
-        db.commit()
-
-    @staticmethod
-    def get_resource_samples(db: Session, record_id: str, limit: int = 120) -> List[ExecutionResourceSample]:
-        return (
-            db.query(ExecutionResourceSample)
-            .filter(ExecutionResourceSample.record_id == record_id)
-            .order_by(ExecutionResourceSample.sampled_at.asc())
-            .limit(limit)
-            .all()
-        )
-
-    @staticmethod
-    def mark_orphaned_records_interrupted(db: Session) -> int:
-        """Mark stale running execution records honestly as interrupted on restart/reset."""
-        now = _now()
-        running = db.query(ExecutionRecord).filter(ExecutionRecord.status == "running").all()
-        for rec in running:
-            rec.status = "interrupted"
-            rec.completed_at = now
-            rec.error_message = "Execution interrupted before completion (server restart or reset)."
-            db.query(ExecutionStage).filter(
-                ExecutionStage.record_id == rec.id,
-                ExecutionStage.status == "running",
-            ).update({"status": "interrupted", "end_at": now}, synchronize_session=False)
-            db.query(ExecutionStage).filter(
-                ExecutionStage.record_id == rec.id,
-                ExecutionStage.status == "waiting",
-            ).update({"status": "skipped"}, synchronize_session=False)
-            db.add(ExecutionEvent(
-                record_id=rec.id,
-                event_type="interrupted",
-                message="Execution interrupted before completion.",
-            ))
-        if running:
-            db.commit()
-        return len(running)
 
     @staticmethod
     def add_stages_from_context(db: Session, record_id: str, ctx_dict: dict) -> None:
@@ -416,7 +195,7 @@ class MonitoringRepository:
         return (
             db.query(ExecutionStage)
             .filter(ExecutionStage.record_id == record_id)
-            .order_by(ExecutionStage.stage_order.asc(), ExecutionStage.id.asc())
+            .order_by(ExecutionStage.id)
             .all()
         )
 
@@ -427,8 +206,6 @@ class MonitoringRepository:
         status: Optional[str] = None,
         pipeline_version: Optional[str] = None,
         dataset_id: Optional[str] = None,
-        environment: Optional[str] = None,
-        pipeline_type: Optional[str] = None,
         start_date: Optional[str] = None,   # ISO date string "YYYY-MM-DD"
         end_date: Optional[str] = None,
         limit: int = 50,
@@ -438,10 +215,6 @@ class MonitoringRepository:
         q = db.query(ExecutionRecord)
         if dataset_id:
             q = q.filter(ExecutionRecord.dataset_id == dataset_id)
-        if environment:
-            q = q.filter(ExecutionRecord.environment == environment)
-        if pipeline_type:
-            q = q.filter(ExecutionRecord.pipeline_type == pipeline_type)
         if job_type:
             q = q.filter(ExecutionRecord.job_type == job_type)
         if status:
@@ -450,14 +223,15 @@ class MonitoringRepository:
             q = q.filter(ExecutionRecord.pipeline_version == pipeline_version)
         if start_date:
             try:
+                from datetime import date
                 d = datetime.fromisoformat(start_date).replace(tzinfo=timezone.utc)
                 q = q.filter(ExecutionRecord.created_at >= d)
             except Exception:
                 pass
         if end_date:
             try:
-                d = (datetime.fromisoformat(end_date) + timedelta(days=1)).replace(tzinfo=timezone.utc)
-                q = q.filter(ExecutionRecord.created_at < d)
+                d = datetime.fromisoformat(end_date).replace(tzinfo=timezone.utc)
+                q = q.filter(ExecutionRecord.created_at <= d)
             except Exception:
                 pass
         total = q.count()
@@ -536,21 +310,15 @@ class MonitoringRepository:
     ) -> int:
         """
         Delete execution records older than N days.
-        Ingestion, live ingestion, embedding backfill, manual publish, and recompute
-        records are preserved by default so operational history is never silently dropped.
+        Ingestion records are always kept by default.
+        Returns the number of rows deleted.
         """
-        from datetime import timedelta
-        keep = keep_job_types or [
-            "ingestion",
-            "live_csv_ingestion",
-            "live_preprocessing",
-            "manual_ingestion",
-            "live_manual_ingestion",
-            "recompute",
-        ]
+        keep = keep_job_types or ["ingestion"]
         cutoff = datetime.now(timezone.utc).replace(
             hour=0, minute=0, second=0, microsecond=0
-        ) - timedelta(days=days_older_than)
+        )
+        from datetime import timedelta
+        cutoff = cutoff - timedelta(days=days_older_than)
         q = (
             db.query(ExecutionRecord)
             .filter(ExecutionRecord.created_at < cutoff)
