@@ -12,6 +12,8 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 import config
+from db.connection import SessionLocal
+from db.runtime_settings import set_runtime_setting
 from src import model_registry
 
 
@@ -189,6 +191,9 @@ def connect_worker(payload: WorkerPayload, x_admin_token: str | None = Header(No
     if not config.USE_NEURAL_MODELS:
         raise HTTPException(status_code=409, detail="Set NEWSREC_NEURAL=1 on this server before connecting a worker.")
     try:
-        return model_registry.server_models.configure_remote(payload.url)
+        result = model_registry.server_models.configure_remote(payload.url)
+        with SessionLocal() as db:
+            set_runtime_setting(db, "remote_model_url", config.REMOTE_MODEL_URL)
+        return result
     except (ValueError, ConnectionError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

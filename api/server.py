@@ -99,6 +99,17 @@ async def lifespan(_app: FastAPI):
     except Exception as e:
         print(f"[Startup] Schema check skipped: {e}")
 
+    # Remember the Admin-selected Kaggle worker across Render restarts without
+    # loading either neural model during startup.
+    try:
+        from db.runtime_settings import get_runtime_setting
+        with SessionLocal() as db:
+            saved_worker = get_runtime_setting(db, "remote_model_url")
+            if saved_worker:
+                config.REMOTE_MODEL_URL = saved_worker.rstrip("/")
+    except Exception as e:
+        print(f"[Startup] Saved worker URL could not be loaded: {e}")
+
     try:
         with SessionLocal() as db:
             closed = ArticleRepository.fail_orphaned_jobs(db)
