@@ -31,11 +31,18 @@
 
 .connection-status-badge {
   min-height: 34px; padding: 6px 11px; border-radius: 999px;
+  display: inline-flex; align-items: center; gap: 7px;
   border: 1px solid var(--border-default); background: var(--surface-raised);
   color: var(--text-secondary); font-size: .72rem; font-weight: 700; white-space: nowrap;
 }
 .connection-status-badge[data-state="online"] { color: var(--color-success); border-color: color-mix(in srgb, var(--color-success) 45%, transparent); }
 .connection-status-badge[data-state="offline"] { color: var(--color-danger); border-color: color-mix(in srgb, var(--color-danger) 45%, transparent); }
+.worker-live-indicator { width: 9px; height: 9px; flex: 0 0 9px; border-radius: 50%; background: var(--text-muted); box-shadow: 0 0 0 2px color-mix(in srgb, var(--text-muted) 20%, transparent); }
+.worker-live-indicator[data-state="online"] { background: #22c55e; animation: worker-live-pulse 1.15s ease-in-out infinite; }
+@keyframes worker-live-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(34,197,94,.25); opacity: 1; }
+  50% { box-shadow: 0 0 0 7px rgba(34,197,94,0); opacity: .55; }
+}
 .connection-chooser {
   position: fixed; inset: 0; z-index: 10000; display: grid; place-items: center; padding: 20px;
   background: rgba(4, 7, 18, .76); backdrop-filter: blur(10px);

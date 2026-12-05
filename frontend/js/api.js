@@ -31,7 +31,8 @@ const ConnectionManager = (() => {
     if (!badge) return;
     const selected = profile() === 'local' ? 'Local' : 'AWS RDS';
     badge.dataset.state = state;
-    badge.textContent = `${selected} · ${state === 'online' ? 'Online' : state === 'offline' ? 'Offline' : 'Checking'}`;
+    const label = document.getElementById('connection-status-text');
+    if (label) label.textContent = `${selected} · ${state === 'online' ? 'Online' : state === 'offline' ? 'Offline' : 'Checking'}`;
     badge.title = profile() === 'local' ? baseUrl() : 'Render FastAPI connected to AWS RDS';
   }
 
@@ -121,18 +122,34 @@ const ConnectionManager = (() => {
   }
 
   queueMicrotask(bind);
-  return {ready: () => readyPromise, apiBase, profile, show, updateBadge};
+  function updateWorkerIndicator(online, detail = '') {
+    const indicator = document.getElementById('worker-live-indicator');
+    if (!indicator) return;
+    indicator.dataset.state = online ? 'online' : 'offline';
+    const label = online ? `Kaggle GPU active${detail ? ` (${detail})` : ''}` : 'Kaggle GPU offline';
+    indicator.title = label;
+    indicator.setAttribute('aria-label', label);
+  }
+
+  return {ready: () => readyPromise, apiBase, profile, show, updateBadge, updateWorkerIndicator};
 })();
 
 const Api = (() => {
 
+  const adminToken = () => sessionStorage.getItem('newsrec_admin_token') || '';
+  const mutationHeaders = (headers = {}) => {
+    const token = adminToken();
+    return token ? {...headers, 'X-Admin-Token': token} : headers;
+  };
+
   async function _fetch(path, opts = {}) {
     let res;
     try {
-      res = await fetch(`${ConnectionManager.apiBase()}${path}`, {
-        headers: { 'Content-Type': 'application/json' },
-        ...opts,
-      });
+      const method = String(opts.method || 'GET').toUpperCase();
+      const headers = method === 'GET' || method === 'HEAD'
+        ? {'Content-Type': 'application/json', ...(opts.headers || {})}
+        : mutationHeaders({'Content-Type': 'application/json', ...(opts.headers || {})});
+      res = await fetch(`${ConnectionManager.apiBase()}${path}`, {...opts, headers});
     } catch (err) {
       ConnectionManager.updateBadge('offline');
       throw err;
@@ -263,6 +280,7 @@ const Api = (() => {
     formData.append('file', file);
     const res = await fetch(`${ConnectionManager.apiBase()}/db/upload-csv?dataset=${encodeURIComponent(ds)}`, {
       method: 'POST',
+      headers: mutationHeaders(),
       body: formData,
     });
     if (!res.ok) {
@@ -279,7 +297,7 @@ const Api = (() => {
 
   async function cancelJob(jobId, dataset = null) {
     const params = dataset ? `?dataset=${encodeURIComponent(dataset)}` : '';
-    const res = await fetch(`${ConnectionManager.apiBase()}/db/jobs/${encodeURIComponent(jobId)}/cancel${params}`, { method: 'POST' });
+    const res = await fetch(`${ConnectionManager.apiBase()}/db/jobs/${encodeURIComponent(jobId)}/cancel${params}`, { method: 'POST', headers: mutationHeaders() });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.detail || `Cancel failed with status ${res.status}`);
@@ -288,7 +306,7 @@ const Api = (() => {
   }
 
   async function resetStuckJobs() {
-    const res = await fetch(`${ConnectionManager.apiBase()}/db/jobs/reset-stuck`, { method: 'POST' });
+    const res = await fetch(`${ConnectionManager.apiBase()}/db/jobs/reset-stuck`, { method: 'POST', headers: mutationHeaders() });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.detail || `Reset failed with status ${res.status}`);
@@ -306,7 +324,7 @@ const Api = (() => {
   async function ingestDefault(limit = null, dataset = 'default') {
     const ds = dataset || (typeof State !== 'undefined' ? State.get().activeDataset : 'default') || 'default';
     const query = `?dataset=${encodeURIComponent(ds)}${limit ? `&limit=${limit}` : ''}`;
-    const res = await fetch(`${ConnectionManager.apiBase()}/db/ingest-default${query}`, { method: 'POST' });
+    const res = await fetch(`${ConnectionManager.apiBase()}/db/ingest-default${query}`, { method: 'POST', headers: mutationHeaders() });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.detail || 'Default dataset ingest failed');
@@ -343,6 +361,7 @@ const Api = (() => {
     formData.append('file', file);
     const res = await fetch(`${ConnectionManager.apiBase()}/db/upload-live-csv?dataset=${encodeURIComponent(ds)}&batch_size=${batchSize}`, {
       method: 'POST',
+      headers: mutationHeaders(),
       body: formData,
     });
     if (!res.ok) {

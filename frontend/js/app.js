@@ -13,6 +13,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function showModelState({state, backend, device}) {
     const remoteGpu = /cuda|gpu|tesla|nvidia/i.test(device || '');
+    ConnectionManager.updateWorkerIndicator(state === 'ready' && backend === 'remote' && remoteGpu, device || '');
     const provider = backend === 'local' ? 'Local CPU' : remoteGpu ? 'Remote GPU' : 'Remote worker';
     const labels = {
       off: ['Model On', 'Enable neural search and ingestion. Live related articles work with models off.'],

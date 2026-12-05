@@ -118,7 +118,9 @@
 
       <div class="navbar-right">
         <button id="connection-status-badge" class="connection-status-badge" data-state="checking" type="button"
-          title="Change database connection">AWS RDS · Checking</button>
+          title="Change database connection"><span id="connection-status-text">AWS RDS · Checking</span><span
+            id="worker-live-indicator" class="worker-live-indicator" data-state="offline"
+            aria-label="Kaggle GPU offline" title="Kaggle GPU offline"></span></button>
         <button class="model-power" id="model-power" type="button" disabled
           aria-describedby="model-power-status">
           <span aria-hidden="true">⏻</span>
@@ -208,17 +210,6 @@
             </div>
           </div>
 
-          <div class="worker-connect-row" aria-label="Cached pipeline model worker">
-            <div>
-              <strong>Kaggle GPU worker</strong>
-              <span>Paste the new Cloudflare URL each time the notebook restarts.</span>
-            </div>
-            <input type="url" id="precomp-worker-url" class="select-input"
-              placeholder="https://your-new-url.trycloudflare.com" inputmode="url" />
-            <button type="button" class="btn btn-secondary" id="btn-connect-worker">Connect &amp; test</button>
-            <span id="precomp-worker-status" role="status">Not changed this session</span>
-          </div>
-
           <!-- Create Precomputed Dataset Inline Form (Toggleable) -->
           <div id="create-dataset-form-card"
             style="display:none;margin-bottom:20px;padding:16px;background:var(--surface-sunken, rgba(0,0,0,0.2));border:1px solid var(--border-subtle);border-radius:8px;">
@@ -249,14 +240,6 @@
                 <input type="text" id="new-ds-desc" class="select-input"
                   placeholder="Notes on model, reranking strategy, or corpus slice..."
                   style="width:100%;padding:8px 12px;" />
-              </div>
-              <div style="grid-column: span 2;">
-                <label for="new-ds-worker-url"
-                  style="display:block;font-size:0.75rem;font-weight:700;color:var(--text-secondary);margin-bottom:4px;">KAGGLE WORKER URL (OPTIONAL)</label>
-                <input type="url" id="new-ds-worker-url" class="select-input"
-                  placeholder="https://your-new-url.trycloudflare.com" inputmode="url"
-                  style="width:100%;padding:8px 12px;" />
-                <small style="display:block;margin-top:5px;color:var(--text-muted);">If supplied, the server tests /health and one 384d embedding before creating the schema.</small>
               </div>
               <div style="grid-column: span 2;display:flex;justify-content:flex-end;gap:10px;margin-top:6px;">
                 <button type="button" class="btn btn-secondary" id="btn-cancel-create-ds"

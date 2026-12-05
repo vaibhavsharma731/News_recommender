@@ -1,14 +1,11 @@
-"""Read-only, model-free ASGI entrypoint for the public Render demo.
-
-The development server intentionally exposes editor, ingestion, model activation,
-dataset mutation, and monitoring cleanup routes.  A public viewer must not expose
-those operations.  Render starts this module instead of ``api.server`` so the
-reader endpoints and static frontend remain available while mutating routes are
-removed from the FastAPI router.
-"""
+"""Production ASGI entrypoint with protected editor mutations."""
 from __future__ import annotations
 
+import hmac
 import os
+
+from fastapi import Request
+from fastapi.responses import JSONResponse
 
 
 # Set this before importing api.server/config.  Stored cached recommendations and
@@ -22,31 +19,19 @@ _MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 _PUBLIC_POST_PATHS = {"/api/recommend"}
 
 
-def _is_safe(route) -> bool:
-    methods = set(getattr(route, "methods", ()) or ())
-    path = getattr(route, "path", "")
-    mutating = methods & _MUTATING_METHODS
-    return not mutating or path.startswith("/api/admin/control/") or (
-        mutating == {"POST"} and path in _PUBLIC_POST_PATHS
+@app.middleware("http")
+async def protect_production_mutations(request: Request, call_next):
+    path = request.url.path.rstrip("/") or "/"
+    needs_token = (
+        request.method.upper() in _MUTATING_METHODS
+        and path not in _PUBLIC_POST_PATHS
+        and not path.startswith("/api/admin/control")
     )
-
-
-def make_read_only(application) -> None:
-    """Remove public HTTP routes that can change data or activate models.
-
-    Newer FastAPI versions retain included routers as lightweight wrapper routes
-    instead of immediately flattening them.  Expand those wrappers explicitly so
-    filtering applies to their real APIRoutes too.
-    """
-    safe_routes = []
-    for route in application.router.routes:
-        included = getattr(route, "original_router", None)
-        if included is not None:
-            safe_routes.extend(child for child in included.routes if _is_safe(child))
-            continue
-        if _is_safe(route):
-            safe_routes.append(route)
-    application.router.routes = safe_routes
-
-
-make_read_only(app)
+    if needs_token:
+        expected = os.getenv("NEWSREC_ADMIN_TOKEN", "").strip()
+        supplied = request.headers.get("X-Admin-Token", "")
+        if not expected or not supplied or not hmac.compare_digest(supplied, expected):
+            return JSONResponse(status_code=401, content={
+                "detail": "Open Admin Control and unlock protected actions first."
+            })
+    return await call_next(request)

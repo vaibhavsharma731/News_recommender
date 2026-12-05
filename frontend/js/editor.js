@@ -36,9 +36,6 @@ const Editor = (() => {
     dom.btnCloneCorpus = document.getElementById('btn-show-clone-dataset');
     dom.btnDeletePrecompRun = document.getElementById('btn-delete-precomp-dataset');
     dom.btnRefreshPrecomp = document.getElementById('btn-refresh-datasets');
-    dom.workerUrl = document.getElementById('precomp-worker-url');
-    dom.btnConnectWorker = document.getElementById('btn-connect-worker');
-    dom.workerStatus = document.getElementById('precomp-worker-status');
 
     dom.createPrecompCard = document.getElementById('create-dataset-form-card');
     dom.createPrecompForm = document.getElementById('create-dataset-form');
@@ -238,7 +235,6 @@ const Editor = (() => {
         showToast('Precomputed runs refreshed.', 'info');
       });
     }
-    dom.btnConnectWorker?.addEventListener('click', handleConnectWorker);
 
     // 7. Create Live Dataset Toggle & Submit
     if (dom.btnNewLiveDs && dom.createLiveCard) {
@@ -568,7 +564,6 @@ const Editor = (() => {
     const name = document.getElementById('new-ds-name')?.value.trim();
     const customId = document.getElementById('new-ds-id')?.value.trim();
     const desc = document.getElementById('new-ds-desc')?.value.trim();
-    const remoteModelUrl = document.getElementById('new-ds-worker-url')?.value.trim();
     if (!name) return;
 
     try {
@@ -578,15 +573,8 @@ const Editor = (() => {
         description: desc,
         datasetId: customId || undefined,
         pipelineType: 'cached',
-        remoteModelUrl: remoteModelUrl || undefined,
       });
       showToast(`Precomputed run "${res.dataset.name}" created!`, 'success');
-      if (remoteModelUrl && dom.workerUrl) dom.workerUrl.value = remoteModelUrl;
-      if (res.model_status && dom.workerStatus) {
-        dom.workerStatus.textContent = `Connected · ${res.model_status.remote_device || 'remote'}`;
-        dom.workerStatus.className = 'worker-status-ready';
-        window.refreshModelStatus?.();
-      }
       if (dom.createPrecompCard) dom.createPrecompCard.style.display = 'none';
       if (dom.createPrecompForm) dom.createPrecompForm.reset();
       await loadPrecomputedDatasets();
@@ -596,36 +584,6 @@ const Editor = (() => {
       loadRecentPrecompJobs();
     } catch (err) {
       showToast(`Failed to create precompute run: ${err.message}`, 'error');
-    }
-  }
-
-  async function handleConnectWorker() {
-    const url = dom.workerUrl?.value.trim();
-    if (!url) {
-      showToast('Paste the current Kaggle/Cloudflare worker URL first.', 'warn');
-      return;
-    }
-    dom.btnConnectWorker.disabled = true;
-    if (dom.workerStatus) {
-      dom.workerStatus.textContent = 'Testing worker…';
-      dom.workerStatus.className = '';
-    }
-    try {
-      const result = await Api.configureRemoteWorker(url);
-      if (dom.workerStatus) {
-        dom.workerStatus.textContent = `Connected · ${result.remote_device || 'remote'}`;
-        dom.workerStatus.className = 'worker-status-ready';
-      }
-      window.refreshModelStatus?.();
-      showToast('Kaggle worker verified. Model activation is starting.', 'success');
-    } catch (err) {
-      if (dom.workerStatus) {
-        dom.workerStatus.textContent = 'Connection failed';
-        dom.workerStatus.className = 'worker-status-error';
-      }
-      showToast(err.message, 'error');
-    } finally {
-      dom.btnConnectWorker.disabled = false;
     }
   }
 
