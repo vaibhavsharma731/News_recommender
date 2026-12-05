@@ -314,9 +314,11 @@ def build_reranker_pairs(
 
 class Reranker:
     def __init__(self, model_name=None):
-        from torch import nn
         self.model = get_cross_encoder(model_name)   # shared copy, loaded once per process
-        self._identity = nn.Identity()
+        # CrossEncoder only needs a callable here. Keeping this framework-neutral
+        # lets a lightweight Render process proxy reranking to Kaggle without
+        # installing the multi-GB local torch runtime.
+        self._identity = lambda value: value
         self.last_used_remote = False
         # Reranker tokenizer for pair budgeting (lazy-loaded)
         self._tokenizer = None
