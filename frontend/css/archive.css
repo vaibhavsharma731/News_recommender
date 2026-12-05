@@ -88,7 +88,7 @@
 }
 .discovery-filters.has-error .discovery-validation { display: block; }
 .archive-title-search { margin-top: 8px; }
-.archive-discovery .discovery-filters { grid-template-columns: repeat(2, minmax(100px, 1fr)); }
+.archive-discovery.discovery-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .archive-discovery .discovery-clear, .archive-discovery .discovery-validation { grid-column: 1 / -1; }
 
 .archive-count {
@@ -330,6 +330,13 @@
   padding: 0 14px 14px;
   border-top: 1px solid var(--border-color);
 }
+.live-timing-details summary { justify-content: flex-start; gap: 8px; }
+.live-timing-details summary strong { font-family: var(--font-mono); color: var(--ink-primary); }
+.live-timing-details summary span { margin-left: auto; }
+.live-timing-details summary::after { content: '▸'; }
+.live-timing-details[open] summary::after { content: '▾'; }
+#live-picker .archive-list { overscroll-behavior: contain; scrollbar-gutter: stable; }
+#live-picker .archive-discovery { margin-top: 10px; }
 .time-meta {
   font-family: var(--font-mono);
   margin: 10px 0;

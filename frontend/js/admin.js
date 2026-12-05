@@ -45,6 +45,7 @@ const AdminControl = (() => {
         : '';
 
       const worker = data.worker || {};
+      el('admin-worker-reconnect').disabled = !worker.configured;
       state(el('admin-worker-state'), worker.online ? `Online · ${worker.device || 'GPU'}` : 'Offline', Boolean(worker.online));
       el('admin-worker-detail').textContent = worker.online
         ? `Worker online on ${worker.device || 'remote device'}.`
@@ -84,13 +85,13 @@ const AdminControl = (() => {
     } catch (err) { message.textContent = err.message; }
   }
 
-  async function connectWorker() {
+  async function connectWorker(useConfigured = false) {
     if (!token()) {
       el('admin-action-message').textContent = 'Enter the admin token above to change the Kaggle worker.';
       return;
     }
     const message = el('admin-action-message');
-    const url = el('admin-worker-url').value.trim();
+    const url = useConfigured ? undefined : el('admin-worker-url').value.trim();
     message.textContent = 'Testing Kaggle worker health and embedding endpoint…';
     try {
       await Api.adminConnectWorker(token(), url);
@@ -101,9 +102,12 @@ const AdminControl = (() => {
 
   function init() {
     el('admin-unlock')?.addEventListener('click', async () => {
-      sessionStorage.setItem(TOKEN_KEY, el('admin-token').value);
+      const supplied = el('admin-token').value;
       try {
-        await Api.adminAuthorize(token());
+        await Api.adminAuthorize(supplied);
+        sessionStorage.setItem(TOKEN_KEY, supplied);
+        el('admin-token').value = '';
+        el('admin-login').open = false;
       } catch (err) {
         sessionStorage.removeItem(TOKEN_KEY);
         el('admin-auth-error').textContent = err.message;
@@ -117,7 +121,8 @@ const AdminControl = (() => {
     el('admin-change-connection')?.addEventListener('click', () => ConnectionManager.show(true));
     el('admin-rds-start')?.addEventListener('click', () => rdsAction('start'));
     el('admin-rds-stop')?.addEventListener('click', () => rdsAction('stop'));
-    el('admin-worker-connect')?.addEventListener('click', connectWorker);
+    el('admin-worker-reconnect')?.addEventListener('click', () => connectWorker(true));
+    el('admin-worker-connect')?.addEventListener('click', () => connectWorker());
     el('init-db-btn')?.addEventListener('click', async () => {
       const msg = el('admin-action-message');
       if (msg) msg.textContent = 'Verifying PostgreSQL schema…';

@@ -61,7 +61,8 @@
             <span id="connection-status-text">Checking DB</span>
           </button>
 
-          <span id="worker-live-indicator" class="worker-live-pill hidden" aria-live="polite"></span>
+          <span id="worker-live-indicator" class="status-pill" aria-live="polite">Kaggle · Checking</span>
+          <span id="alternate-backend" class="status-pill"></span>
 
           <button id="model-power" class="header-worker-btn" type="button" title="Toggle neural worker status">
             <span class="worker-dot"></span>
@@ -436,9 +437,12 @@
               <div class="live-exec-summary hidden" id="live-exec-summary">
                 <span class="live-exec-summary-item">Dataset: <strong id="live-summary-dataset">—</strong></span>
                 <span class="live-exec-summary-item">Mode: <strong id="live-summary-mode">Live hybrid</strong></span>
-                <span class="live-exec-summary-item">Query time: <strong id="live-duration">—</strong></span>
-                <span class="live-exec-summary-item" id="live-stage-breakdown-tags"></span>
               </div>
+
+              <details class="live-timing-details" id="live-timing-details" hidden>
+                <summary>Query time <strong id="live-duration">—</strong><span>Stage details</span></summary>
+                <div class="live-timing-details-body" id="live-timing"></div>
+              </details>
 
               <section class="live-report">
                 <div class="live-report-head">
@@ -465,14 +469,7 @@
                 </div>
               </section>
 
-              <details class="live-timing-details" id="live-timing-details">
-                <summary>
-                  <span>Stage execution timing</span>
-                  <span style="font-family:var(--font-mono);font-size:0.74rem;color:var(--ink-muted);">PostgreSQL
-                    breakdown</span>
-                </summary>
-                <div class="live-timing-details-body" id="live-timing"></div>
-              </details>
+
             </div>
           </div>
         </div>
@@ -1656,20 +1653,19 @@
             <button id="admin-refresh" class="btn btn-sm" type="button">Refresh status</button>
           </div>
 
-          <div id="admin-login" class="admin-login-card">
-            <h2>Operator unlock</h2>
-            <p>Enter the operator control token to inspect infrastructure billing details, start/stop AWS RDS, or pair
-              the GPU model worker.</p>
+          <details id="admin-login" class="admin-login-card">
+            <summary>Operator access</summary>
+            <p>Unlock once per tab to change infrastructure or manage datasets.</p>
             <div class="admin-inline">
-              <input id="admin-token" type="password" placeholder="Admin control token"
+              <input id="admin-token" type="password" aria-label="Operator token" placeholder="Admin control token"
                 autocomplete="current-password" />
               <button id="admin-unlock" class="btn btn-primary" type="button">Unlock</button>
             </div>
-            <p id="admin-auth-error" class="admin-error" role="alert"></p>
-          </div>
+          </details>
+          <p id="admin-auth-error" class="admin-error" role="alert"></p>
 
-          <div id="admin-dashboard" class="hidden">
-            <div id="admin-dashboard">
+          <div id="admin-dashboard">
+            <div>
               <div class="admin-status-strip">
                 <div>
                   <span>Active database</span>
@@ -1748,11 +1744,15 @@
                     </div>
                   </div>
                   <p id="admin-worker-detail" class="admin-note" style="margin-top:0;">—</p>
+                  <button id="admin-worker-reconnect" class="btn btn-primary btn-sm" type="button" disabled>Reconnect configured worker</button>
+                  <details>
+                  <summary>Change worker address</summary>
                   <label class="admin-label" for="admin-worker-url">Worker base URL</label>
                   <div class="admin-inline">
                     <input id="admin-worker-url" type="url" placeholder="https://your-worker.trycloudflare.com" />
                     <button id="admin-worker-connect" class="btn btn-primary btn-sm" type="button">Connect</button>
                   </div>
+                  </details>
                 </section>
 
                 <!-- Maintenance -->
@@ -1833,10 +1833,11 @@
         <div class="connection-option">
           <strong>Local PostgreSQL</strong>
           <span>Connect to a local FastAPI / pgvector instance.</span>
-          <label class="connection-url-label">
-            <span>Local backend URL</span>
-            <input id="local-backend-url" class="connection-url-input" type="url" value="http://localhost:5000" />
-          </label>
+          <details><summary>Change local address</summary>
+            <label class="connection-url-label">Local backend URL
+              <input id="local-backend-url" class="connection-url-input" type="url" value="http://localhost:5000" />
+            </label>
+          </details>
           <button id="choose-local" class="btn btn-primary btn-sm" type="button">Connect Local</button>
         </div>
       </div>

@@ -35,6 +35,8 @@ const HybridLab = (() => {
   function resetReport() {
     ++version;
     lastPayload = null;
+    byId('live-timing-details').hidden = true;
+    byId('live-timing-details').open = false;
     byId('live-run').disabled = !article || !dataset;
     byId('live-duration').textContent = '—';
     byId('live-result-count').textContent = '—';
@@ -43,10 +45,10 @@ const HybridLab = (() => {
     const summaryDs = byId('live-summary-dataset');
     if (summaryDs) summaryDs.textContent = dsLabel;
     byId('live-timing').textContent = 'Run a source article to inspect stage timings.';
-    byId('live-results').textContent = 'Select a source article and click Generate Recommendations.';
+    byId('live-results').textContent = 'Choose an anchor article, then click Find Related Articles.';
   }
 
-  function selectArticle(value, runNow = true) {
+  function selectArticle(value) {
     article = value;
     picker.highlight(article?.id);
 
@@ -95,10 +97,10 @@ const HybridLab = (() => {
     }
 
     resetReport();
-    if (article && runNow) queueMicrotask(run);
   }
 
   function renderTiming(timings, elapsed) {
+    byId('live-timing-details').hidden = false;
     const target = byId('live-timing');
     byId('live-duration').textContent = `${timings.total_ms.toFixed(2)} ms`;
     const meta = element('p', `${elapsed.toFixed(1)} ms round trip · ${timings.candidate_count} candidates · ${timings.eligible_count} eligible`, 'time-meta');
@@ -125,10 +127,10 @@ const HybridLab = (() => {
   function sortedRecs(recs) {
     const mode = byId('live-result-sort')?.value || 'backend';
     const copy = (recs || []).slice();
-    if (mode === 'newest') {
+    if (mode === 'recent') {
       copy.sort((a, b) => new Date((b.article || b).date || 0) - new Date((a.article || a).date || 0));
-    } else if (mode === 'oldest') {
-      copy.sort((a, b) => new Date((a.article || a).date || 0) - new Date((b.article || b).date || 0));
+    } else if (mode === 'score') {
+      copy.sort((a, b) => Number(b.score || 0) - Number(a.score || 0));
     }
     return copy;
   }
@@ -234,9 +236,9 @@ const HybridLab = (() => {
 
   function init() {
     picker = createArchivePicker(byId('live-picker'), selectArticle, () => {
-      selectArticle(null, false);
+      selectArticle(null);
       window.shuffleRandomizer?.();
-    }, {allYearsByDefault: true});
+    }, {yearOnly: true});
 
     byId('live-run').addEventListener('click', run);
     for (const input of document.querySelectorAll('.live-options input')) input.addEventListener('change', resetReport);
@@ -259,6 +261,7 @@ const HybridLab = (() => {
         value.value = String(topK);
         value.textContent = String(topK);
         State.set({topK});
+        resetReport();
         const cachedSlider = byId('top-k-slider');
         const cachedValue = byId('top-k-value');
         if (cachedSlider) cachedSlider.value = String(topK);
@@ -270,7 +273,7 @@ const HybridLab = (() => {
   function setDataset(id, force = false) {
     if (dataset === id && !force) return;
     dataset = id;
-    selectArticle(null, false);
+    selectArticle(null);
     picker.setDataset(id, force);
     window.syncNewsroomHeader?.();
   }

@@ -15,7 +15,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function showModelState({state, backend, device}) {
     const remoteGpu = /cuda|gpu|tesla|nvidia/i.test(device || '');
-    ConnectionManager.updateWorkerIndicator(state === 'ready' && backend === 'remote' && remoteGpu, device || '');
+    ConnectionManager.updateWorkerIndicator(state === 'ready' && backend === 'remote', state);
     const provider = backend === 'local' ? 'Local CPU' : remoteGpu ? 'Remote GPU' : 'Remote worker';
     const labels = {
       off: ['Model Off', 'Enable neural search and ingestion. Live article-to-article retrieval works with models off.'],
@@ -32,7 +32,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       power.title = detail;
     }
     if (powerLabel) powerLabel.textContent = label;
-    if (powerStatus) powerStatus.textContent = detail;
+    if (powerStatus) powerStatus.textContent = label;
     const ovModel = document.getElementById('ov-model-status');
     const ovWorker = document.getElementById('ov-status-worker');
     if (ovModel) ovModel.textContent = `Model: ${label}`;

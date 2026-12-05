@@ -331,3 +331,18 @@ button.connection-option:hover {
 @media (max-width: 640px) {
   .connection-options { grid-template-columns: 1fr; }
 }
+.navbar-right { gap: 5px; }
+.navbar-right :is(.status-pill, .header-worker-btn) {
+  height: 24px;
+  padding-inline: 7px;
+  border-radius: 12px;
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+.status-pill .status-dot { background: var(--shell-muted); }
+.status-pill[data-state="online"] .status-dot { background: var(--status-success); }
+.status-pill[data-state="offline"] .status-dot { background: var(--status-error); }
+@media (max-width: 700px) {
+  .navbar { height: auto; min-height: 52px; flex-wrap: wrap; padding-block: 6px; }
+  .navbar-right { flex-wrap: wrap; flex-shrink: 1; margin-left: 0; }
+}

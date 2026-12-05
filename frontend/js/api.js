@@ -33,7 +33,33 @@ const ConnectionManager = (() => {
     badge.dataset.state = state;
     const label = document.getElementById('connection-status-text');
     if (label) label.textContent = `${selected} · ${state === 'online' ? 'Online' : state === 'offline' ? 'Offline' : 'Checking'}`;
-    badge.title = profile() === 'local' ? baseUrl() : 'Render FastAPI connected to AWS RDS';
+    badge.title = `Selected backend: ${selected}. Open connection settings.`;
+  }
+
+  async function refreshConnections() {
+    const selected = profile();
+    if (!selected || document.hidden) return;
+    const other = document.getElementById('alternate-backend');
+    const isLocal = selected === 'local';
+    const otherUrl = isLocal ? sameOrigin() : localStorage.getItem(LOCAL_URL_KEY);
+    const otherName = isLocal ? 'AWS' : 'Local';
+    async function health(url) {
+      if (!url) return 'Unset';
+      try {
+        const data = await probe(url, '/api/connection-health');
+        return data.connected ? 'Online' : 'Unknown';
+      } catch { return 'Unreachable'; }
+    }
+    await Promise.all([
+      health(baseUrl()).then(status => {
+        if (profile() === selected) updateBadge(status === 'Online' ? 'online' : 'offline');
+      }),
+      health(otherUrl).then(status => {
+        if (!other || profile() !== selected) return;
+        other.textContent = `${otherName} · ${status}`;
+        other.title = `${otherName} backend: ${status.toLowerCase()}`;
+      }),
+    ]);
   }
 
   function show(force = false) {
@@ -41,7 +67,7 @@ const ConnectionManager = (() => {
     if (!modal || (!force && profile())) return;
     modal.hidden = false;
     const input = document.getElementById('local-backend-url');
-    if (input) input.value = localStorage.getItem(LOCAL_URL_KEY) || '';
+    if (input) input.value = localStorage.getItem(LOCAL_URL_KEY) || input.defaultValue;
   }
 
   function hide() {
@@ -49,11 +75,11 @@ const ConnectionManager = (() => {
     if (modal) modal.hidden = true;
   }
 
-  async function probe(url) {
+  async function probe(url, path = '/api/status') {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 6000);
     try {
-      const res = await fetch(`${normalize(url)}/api/status`, {cache: 'no-store', signal: controller.signal});
+      const res = await fetch(`${normalize(url)}${path}`, {cache: 'no-store', signal: controller.signal});
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json();
     } finally {
@@ -68,14 +94,16 @@ const ConnectionManager = (() => {
     if (error) error.textContent = '';
     const target = nextProfile === 'local' ? normalize(localUrl) : sameOrigin();
     if (nextProfile === 'local') {
-      if (!target || !/^https:\/\//i.test(target)) {
-        throw new Error('Enter the HTTPS tunnel URL for the FastAPI server on your laptop.');
+      const loopback = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(target);
+      if (!loopback && !/^https:\/\//i.test(target)) {
+        throw new Error('Choose localhost or enter the HTTPS address of your laptop backend.');
       }
       await probe(target);
       localStorage.setItem(LOCAL_URL_KEY, target);
     }
     localStorage.setItem(PROFILE_KEY, nextProfile);
-    updateBadge('online');
+    updateBadge('checking');
+    refreshConnections();
     hide();
     resolver(nextProfile);
     if (previousProfile && (previousProfile !== nextProfile || previousUrl !== target)) {
@@ -84,6 +112,8 @@ const ConnectionManager = (() => {
   }
 
   function bind() {
+    setInterval(refreshConnections, 60000);
+    document.addEventListener('visibilitychange', refreshConnections);
     const hadProfile = Boolean(profile());
     document.getElementById('connection-status-badge')?.addEventListener('click', () => show(true));
     document.getElementById('choose-rds')?.addEventListener('click', async () => {
@@ -105,6 +135,7 @@ const ConnectionManager = (() => {
 
     if (hadProfile) {
       updateBadge('checking');
+      refreshConnections();
       resolver(profile());
       return;
     }
@@ -122,11 +153,13 @@ const ConnectionManager = (() => {
   }
 
   queueMicrotask(bind);
-  function updateWorkerIndicator(online, detail = '') {
+  function updateWorkerIndicator(active, modelState) {
     const indicator = document.getElementById('worker-live-indicator');
     if (!indicator) return;
-    indicator.dataset.state = online ? 'online' : 'offline';
-    const label = online ? `Kaggle GPU active${detail ? ` (${detail})` : ''}` : 'Kaggle GPU offline';
+    indicator.dataset.state = active ? 'online' : 'idle';
+    const status = active ? 'Active' : modelState === 'unknown' ? 'Unknown' : 'Idle';
+    const label = `Kaggle · ${status}`;
+    indicator.textContent = label;
     indicator.title = label;
     indicator.setAttribute('aria-label', label);
   }
@@ -151,7 +184,6 @@ const Api = (() => {
         : mutationHeaders({'Content-Type': 'application/json', ...(opts.headers || {})});
       res = await fetch(`${ConnectionManager.apiBase()}${path}`, {...opts, headers});
     } catch (err) {
-      ConnectionManager.updateBadge('offline');
       throw err;
     }
     if (!res.ok) {
@@ -162,10 +194,8 @@ const Api = (() => {
       } else if (Array.isArray(err.detail)) {
         msg = err.detail.map(d => d.msg || JSON.stringify(d)).join('; ');
       }
-      ConnectionManager.updateBadge(res.status >= 500 ? 'offline' : 'online');
       throw new Error(msg);
     }
-    ConnectionManager.updateBadge('online');
     return res.json();
   }
 

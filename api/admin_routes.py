@@ -23,7 +23,7 @@ _billing_lock = threading.Lock()
 
 
 class WorkerPayload(BaseModel):
-    url: str = Field(..., min_length=8, max_length=500)
+    url: str | None = Field(None, min_length=8, max_length=500)
 
 
 def _authorize(x_admin_token: str | None = Header(None)) -> None:
@@ -191,7 +191,10 @@ def connect_worker(payload: WorkerPayload, x_admin_token: str | None = Header(No
     if not config.USE_NEURAL_MODELS:
         raise HTTPException(status_code=409, detail="Set NEWSREC_NEURAL=1 on this server before connecting a worker.")
     try:
-        result = model_registry.server_models.configure_remote(payload.url)
+        url = payload.url or config.REMOTE_MODEL_URL
+        if not url:
+            raise HTTPException(status_code=409, detail="Set a worker URL before reconnecting.")
+        result = model_registry.server_models.configure_remote(url)
         with SessionLocal() as db:
             set_runtime_setting(db, "remote_model_url", config.REMOTE_MODEL_URL)
         return result

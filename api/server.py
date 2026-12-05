@@ -479,6 +479,17 @@ def _result_json(result, method: str, active_rec=None) -> dict:
 
 # ─── API Routes ──────────────────────────────────────────────────────────────
 
+@app.get("/api/connection-health")
+def connection_health():
+    """Probe PostgreSQL without resolving a dataset or loading its corpus."""
+    try:
+        with SessionLocal() as db:
+            db.execute(text("SELECT 1"))
+        return {"connected": True}
+    except Exception:
+        raise HTTPException(status_code=503, detail="Database unavailable.")
+
+
 @app.get("/api/status")
 def status(pipeline: str = Query("384d"), dataset: str = Query("default")):
     """Engine health-check + metadata directly from PostgreSQL."""
