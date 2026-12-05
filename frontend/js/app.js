@@ -72,63 +72,43 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }, 1200);
 
-  // ─── 1. THEME TOGGLE (Warm Newspaper Light Default) ─────────────────────────
-  const themeToggle = document.getElementById('theme-toggle');
-  const themeIcon = document.getElementById('theme-icon');
+  // ─── 1. LIGHT WORKBENCH THEME ──────────────────────────────────────────────
+  document.documentElement.setAttribute('data-theme', 'light');
+  localStorage.setItem('newsrec_theme', 'light');
 
-  function applyTheme(theme) {
-    const resolved = theme === 'dark' ? 'dark' : 'light';
-    document.documentElement.setAttribute('data-theme', resolved);
-    if (themeIcon) {
-      themeIcon.textContent = resolved === 'dark' ? '☀' : '◐';
+  // ─── 2. RECOMMEND WORKSTATION SPLIT-PANE CONTROLS ─────────────────────────
+  const workstationEl = document.getElementById('recommend-workstation');
+  const toggleBrowserBtn = document.getElementById('wb-toggle-browser-btn');
+  const closeBrowserBtn = document.getElementById('wb-close-browser-btn');
+  const fullWidthBtn = document.getElementById('wb-fullwidth-preview-btn');
+
+  function updateBrowserButtons() {
+    if (!workstationEl) return;
+    const collapsed = workstationEl.classList.contains('browser-collapsed');
+    const fullWidth = workstationEl.classList.contains('wb-fullwidth-active');
+    if (toggleBrowserBtn) toggleBrowserBtn.textContent = collapsed ? 'Show Article Browser' : 'Hide Article Browser';
+    if (fullWidthBtn) {
+      fullWidthBtn.textContent = fullWidth ? 'Exit full-width preview' : 'Full-width preview';
+      fullWidthBtn.classList.toggle('btn-primary', fullWidth);
     }
-    localStorage.setItem('newsrec_theme', resolved);
   }
 
-  applyTheme(localStorage.getItem('newsrec_theme') || 'light');
-
-  if (themeToggle) {
-    themeToggle.addEventListener('click', () => {
-      const current = document.documentElement.getAttribute('data-theme') || 'light';
-      const next = current === 'dark' ? 'light' : 'dark';
-      applyTheme(next);
-      State.set({ theme: next });
-    });
-  }
-
-  // ─── 2. COLLAPSIBLE GLOBAL SIDEBAR ──────────────────────────────────────────
-  const globalSidebar = document.getElementById('global-sidebar');
-  const sidebarToggle = document.getElementById('sidebar-toggle');
-  const sidebarCollapseBtn = document.getElementById('global-sidebar-collapse');
-  const sidebarBackdrop = document.getElementById('sidebar-backdrop');
-
-  if (globalSidebar && localStorage.getItem('newsrec_sidebar_collapsed') === '1') {
-    globalSidebar.classList.add('collapsed');
-  }
-
-  function closeMobileSidebar() {
-    globalSidebar?.classList.remove('mobile-open');
-    sidebarBackdrop?.classList.remove('open');
-  }
-
-  if (sidebarToggle && globalSidebar) {
-    sidebarToggle.addEventListener('click', () => {
-      if (window.innerWidth <= 900) {
-        const opening = !globalSidebar.classList.contains('mobile-open');
-        globalSidebar.classList.toggle('mobile-open', opening);
-        sidebarBackdrop?.classList.toggle('open', opening);
-      } else {
-        const collapsed = globalSidebar.classList.toggle('collapsed');
-        localStorage.setItem('newsrec_sidebar_collapsed', collapsed ? '1' : '0');
-      }
-    });
-  }
-  sidebarCollapseBtn?.addEventListener('click', () => {
-    if (!globalSidebar) return;
-    const collapsed = globalSidebar.classList.toggle('collapsed');
-    localStorage.setItem('newsrec_sidebar_collapsed', collapsed ? '1' : '0');
+  toggleBrowserBtn?.addEventListener('click', () => {
+    workstationEl?.classList.toggle('browser-collapsed');
+    updateBrowserButtons();
   });
-  sidebarBackdrop?.addEventListener('click', closeMobileSidebar);
+  closeBrowserBtn?.addEventListener('click', () => {
+    workstationEl?.classList.add('browser-collapsed');
+    updateBrowserButtons();
+  });
+  fullWidthBtn?.addEventListener('click', () => {
+    if (!workstationEl) return;
+    const next = workstationEl.classList.toggle('wb-fullwidth-active');
+    if (next) workstationEl.classList.add('browser-collapsed');
+    else workstationEl.classList.remove('browser-collapsed');
+    updateBrowserButtons();
+  });
+  function closeMobileSidebar() {}
 
   // ─── 3. RECSYS CONTROLS & DATASET SYNC ──────────────────────────────────────
   const precompSelectSidebar = document.getElementById('reader-precomp-dataset-select');
@@ -166,37 +146,37 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (currentRole === 'overview') {
       const hasCached = Boolean(precompSelectTab?.value);
       return {
-        title: 'Overview',
-        label: hasCached ? 'Cached' : 'Live DB',
+        title: 'Home',
+        label: hasCached ? 'Saved DB' : 'Live DB',
         sourceSelect: hasCached ? precompSelectTab : liveSelectTab,
         showDataset: true,
       };
     }
+    if (currentRole === 'search' || (currentRole === 'reader' && tab === 'search')) {
+      return { title: 'Search', label: 'Search DB', sourceSelect: document.getElementById('search-dataset-select'), showDataset: true };
+    }
+    if (currentRole === 'compare' || (currentRole === 'reader' && tab === 'compare')) {
+      return { title: 'Compare', label: 'System A', sourceSelect: document.getElementById('compare-dataset-a'), showDataset: true };
+    }
     if (currentRole === 'reader') {
       if (tab === 'hybrid-lab') {
-        return { title: 'Discover · Live Recommendations', label: 'Live DB', sourceSelect: liveSelectTab, showDataset: true };
+        return { title: 'Recommend · Live', label: 'Live DB', sourceSelect: liveSelectTab, showDataset: true };
       }
-      if (tab === 'search') {
-        return { title: 'Discover · Semantic Search', label: 'Search DB', sourceSelect: document.getElementById('search-dataset-select'), showDataset: true };
-      }
-      return { title: 'Discover · Precomputed', label: 'Cached DB', sourceSelect: precompSelectTab, showDataset: true };
-    }
-    if (currentRole === 'compare') {
-      return { title: 'Algorithm Lab', label: 'System A', sourceSelect: document.getElementById('compare-dataset-a'), showDataset: true };
+      return { title: 'Recommend · Saved', label: 'Saved DB', sourceSelect: precompSelectTab, showDataset: true };
     }
     if (currentRole === 'editor') {
       const liveStudio = !document.getElementById('editor-panel-live')?.classList.contains('hidden');
       return {
-        title: liveStudio ? 'Data Studio · Live Pipeline' : 'Data Studio · Cached Pipeline',
-        label: liveStudio ? 'Live DB' : 'Cached DB',
+        title: liveStudio ? 'Data · Live Corpus' : 'Data · Saved Datasets',
+        label: liveStudio ? 'Live DB' : 'Saved DB',
         sourceSelect: document.getElementById(liveStudio ? 'live-active-dataset-select' : 'editor-active-dataset-select'),
         showDataset: true,
       };
     }
     if (currentRole === 'monitor') {
-      return { title: 'Performance', label: 'Dataset', sourceSelect: null, showDataset: false };
+      return { title: 'Monitor', label: 'Dataset', sourceSelect: null, showDataset: false };
     }
-    return { title: 'System Settings', label: 'Dataset', sourceSelect: null, showDataset: false };
+    return { title: 'System settings', label: 'Dataset', sourceSelect: null, showDataset: false };
   }
 
   function syncNewsroomHeader() {
@@ -313,29 +293,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     useDiversityToggle.addEventListener('change', (e) => { State.set({ diversify: e.target.checked }); triggerActiveTabReload(); });
   }
 
-  // ─── 4. RANDOMIZER BAR ──────────────────────────────────────────────────────
+  // ─── 4. EXPLORE RANDOM ARTICLES (IN SEARCH) ─────────────────────────────────
   const randomizerFeed = document.getElementById('randomizer-feed');
   const randomizerShuffleBtn = document.getElementById('randomizer-shuffle-btn');
   const randomizerCountEl = document.getElementById('randomizer-count');
-  const compactRandomizer = document.getElementById('compact-randomizer');
-  const randomPanel = document.getElementById('randomizer-panel');
-  const readerLayout = randomPanel?.parentElement;
-  const compactWidth = matchMedia('(max-width: 1240px)');
-  function placeRandomizer() {
-    if (!randomPanel || !compactRandomizer || !readerLayout) return;
-    (compactWidth.matches ? compactRandomizer : readerLayout).append(randomPanel);
-    compactRandomizer.open = false;
-  }
-  placeRandomizer();
-  compactWidth.addEventListener('change', placeRandomizer);
   const randomSearch = document.getElementById('randomizer-search');
   let randomRequest = 0, randomContext = '', randomTimer;
 
   function refreshRandomizerContext() {
     if (!randomizerFeed || !randomizerShuffleBtn || !randomSearch) return;
     const {activeTab, activeLiveDataset, activePrecompDataset} = State.get();
-    const live = activeTab === 'hybrid-lab';
-    const dataset = live ? activeLiveDataset : activePrecompDataset;
+    const searchDs = document.getElementById('search-dataset-select')?.value;
+    const live = activeTab === 'hybrid-lab' || (activeTab === 'search' && searchDs && searchDs === activeLiveDataset && !activePrecompDataset);
+    const dataset = activeTab === 'search'
+      ? (searchDs || activePrecompDataset || activeLiveDataset)
+      : (live ? activeLiveDataset : activePrecompDataset);
     const context = JSON.stringify([activeTab, dataset]);
     if (context !== randomContext) randomSearch.value = '';
     randomContext = context;
@@ -343,10 +315,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const token = ++randomRequest;
     randomizerFeed.replaceChildren();
     if (randomizerCountEl) randomizerCountEl.textContent = '';
-    if (!live && activeTab !== 'similar') return;
-    const name = (live ? liveSelectTab : precompSelectTab)?.selectedOptions?.[0]?.textContent || '';
     const ctxEl = document.getElementById('randomizer-context');
-    if (ctxEl) ctxEl.textContent = dataset ? name : 'Choose a database to find stories.';
+    if (ctxEl) ctxEl.textContent = dataset ? `Sampling stories from dataset: ${dataset}` : 'Choose a dataset to explore random stories.';
     randomizerShuffleBtn.disabled = randomSearch.disabled = !dataset;
     if (!dataset) return;
     randomizerFeed.textContent = 'Loading articles…';
@@ -370,9 +340,14 @@ document.addEventListener('DOMContentLoaded', async () => {
           widget.append(meta, heading);
           widget.addEventListener('click', () => {
             if (token !== randomRequest) return;
-            if (compactRandomizer) compactRandomizer.open = false;
-            if (live) HybridLab.selectArticle(article);
-            else Tabs.selectArticle(article);
+            const isLiveDs = dataset === activeLiveDataset && dataset !== activePrecompDataset;
+            window.setAppRole?.('reader');
+            if (isLiveDs) {
+              Tabs.switchTab('hybrid-lab');
+              HybridLab.selectArticle(article);
+            } else {
+              Tabs.selectArticle(article);
+            }
           });
           randomizerFeed.append(widget);
         }
@@ -389,39 +364,75 @@ document.addEventListener('DOMContentLoaded', async () => {
     Tabs.reloadCurrentTab();
   }
 
-  // ─── 5. OVERVIEW DASHBOARD ──────────────────────────────────────────────────
+  // ─── 5. HOME WORKSPACE LAUNCHER & RECENT STORIES ────────────────────────────
   async function refreshOverview() {
     try {
-      const [dsRes, recRes] = await Promise.all([
+      const activeDs = State.get().activePrecompDataset || State.get().activeLiveDataset || '';
+      const [dsRes, recRes, recentArtsRes] = await Promise.all([
         Api.listDatasets().catch(() => ({ datasets: [] })),
         Api.monitoringRecords({ page: 1, perPage: 5 }).catch(() => ({ records: [] })),
+        activeDs ? Api.articles({ dataset: activeDs, sort: 'newest', perPage: 6 }).catch(() => ({ articles: [] })) : Promise.resolve({ articles: [] }),
       ]);
       const datasets = dsRes.datasets || [];
       const cached = datasets.filter(d => d.pipeline_type === 'cached');
       const live = datasets.filter(d => d.pipeline_type === 'live');
       const totalArticles = datasets.reduce((sum, d) => sum + (Number(d.article_count) || 0), 0);
-      const activeDs = State.get().activePrecompDataset || State.get().activeLiveDataset || datasets[0]?.id || 'None';
+      const resolvedActive = activeDs || datasets[0]?.id || 'None';
 
       const setEl = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
       setEl('ov-cached-count', String(cached.length));
       setEl('ov-live-count', String(live.length));
       setEl('ov-total-articles', totalArticles.toLocaleString());
-      setEl('ov-active-dataset-name', `Active: ${activeDs}`);
+      setEl('ov-active-dataset-name', `Active: ${resolvedActive}`);
       setEl('ov-db-status', 'Online');
+      setEl('ov-status-pg', 'DB: Connected');
+
+      const recentBox = document.getElementById('home-recent-articles-list');
+      const arts = recentArtsRes.articles || [];
+      if (recentBox) {
+        if (!arts.length) {
+          recentBox.innerHTML = '<div class="home-recent-empty">No recent articles loaded yet.</div>';
+        } else {
+          recentBox.replaceChildren();
+          arts.forEach(art => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'home-recent-row';
+            const title = document.createElement('span');
+            title.className = 'home-recent-title';
+            title.textContent = art.title || 'Untitled article';
+            const meta = document.createElement('span');
+            meta.className = 'home-recent-meta';
+            meta.textContent = [art.section, formatEditorialDate(art.date)].filter(Boolean).join(' · ');
+            btn.append(title, meta);
+            btn.addEventListener('click', () => {
+              const isLiveTarget = resolvedActive && live.some(d => d.id === resolvedActive) && !cached.some(d => d.id === resolvedActive);
+              window.setAppRole?.('reader');
+              if (isLiveTarget) {
+                Tabs.switchTab('hybrid-lab');
+                HybridLab.selectArticle(art);
+              } else {
+                Tabs.selectArticle(art);
+              }
+            });
+            recentBox.append(btn);
+          });
+        }
+      }
 
       const tbody = document.getElementById('ov-recent-activity-body');
       const records = recRes.records || [];
       if (tbody) {
         if (!records.length) {
-          tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:var(--ink-muted);padding:14px;">No execution runs recorded yet.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:var(--ink-muted);padding:14px;">No recent processing jobs recorded.</td></tr>';
         } else {
           tbody.innerHTML = records.map(r => {
             const stClass = r.status === 'completed' ? 'status-completed' : (r.status === 'failed' ? 'status-failed' : 'status-running');
             return `<tr>
-              <td><strong>${escHtml(r.id)}</strong></td>
-              <td>${escHtml(r.job_type || '—')}</td>
-              <td>${escHtml(r.articles_total != null ? String(r.articles_total) : '—')}</td>
+              <td><strong style="font-family:var(--font-mono);font-size:0.78rem;">${escHtml(r.job_type || r.id)}</strong></td>
+              <td>${escHtml(r.dataset_id || '—')}</td>
               <td><span class="status-badge ${stClass}">${escHtml(r.status || 'unknown')}</span></td>
+              <td style="font-family:var(--font-mono);">${escHtml(r.articles_total != null ? String(r.articles_total) : '—')}</td>
             </tr>`;
           }).join('');
         }
@@ -519,25 +530,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     window.checkReaderDatabaseState = refreshReaderStatus;
 
     async function setAppRole(role) {
-      const normalized = ['overview', 'reader', 'editor', 'compare', 'monitor', 'admin'].includes(role)
+      const normalized = ['overview', 'reader', 'search', 'compare', 'editor', 'monitor', 'admin'].includes(role)
         ? role
         : 'overview';
       currentRole = normalized;
 
       const isOverview = normalized === 'overview';
       const isReader = normalized === 'reader';
+      const isSearch = normalized === 'search';
       const isCompare = normalized === 'compare';
       const isEditor = normalized === 'editor';
       const isMonitor = normalized === 'monitor';
       const isAdmin = normalized === 'admin';
 
-      document.querySelectorAll('.global-nav-item').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.nav === normalized);
+      document.querySelectorAll('.wb-nav-tab').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.wbSection === normalized);
       });
+      document.getElementById('role-btn-admin')?.classList.toggle('active', isAdmin);
 
       overviewView?.classList.toggle('hidden', !isOverview);
       editorView?.classList.toggle('hidden', !isEditor);
-      readerView?.classList.toggle('hidden', !(isReader || isCompare));
+      readerView?.classList.toggle('hidden', !(isReader || isSearch || isCompare));
       monitorView?.classList.toggle('hidden', !isMonitor);
       adminView?.classList.toggle('hidden', !isAdmin);
 
@@ -554,13 +567,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       if (isOverview) {
         refreshOverview();
-        Hero.init().catch(() => {});
       } else if (isEditor) {
         Editor.refreshDbHealth();
       } else if (isCompare) {
         Tabs.switchTab('compare');
+      } else if (isSearch) {
+        Tabs.switchTab('search');
       } else if (isReader) {
-        if (State.get().activeTab === 'compare') Tabs.switchTab('similar');
+        if (State.get().activeTab === 'compare' || State.get().activeTab === 'search') {
+          Tabs.switchTab('similar');
+        }
         refreshReaderStatus().catch(e => console.warn(e.message));
         refreshRandomizerContext();
         if (State.get().activeTab === 'similar') Tabs.populateArticlePicker();
@@ -581,12 +597,27 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     };
 
-    // Global Sidebar Navigation Clicks
-    document.querySelectorAll('.global-nav-item[data-nav]').forEach(btn => {
-      btn.addEventListener('click', () => setAppRole(btn.dataset.nav));
+    // Horizontal Chrome Navigation Clicks
+    document.querySelectorAll('.wb-nav-tab[data-wb-section]').forEach(btn => {
+      btn.addEventListener('click', () => setAppRole(btn.dataset.wbSection));
+    });
+    document.getElementById('role-btn-admin')?.addEventListener('click', () => setAppRole('admin'));
+    document.getElementById('wb-brand-link')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      setAppRole('overview');
     });
 
-    // Overview Quick Links
+    // Home Search Bar & Task Launcher Shortcuts
+    document.getElementById('home-search-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('home-search-input');
+      const q = (input?.value || '').trim();
+      const searchInput = document.getElementById('search-query-input');
+      if (searchInput && q) searchInput.value = q;
+      setAppRole('search');
+      if (q) Tabs.performSearch(q);
+    });
+
     document.getElementById('ov-btn-precomp')?.addEventListener('click', () => {
       Tabs.switchTab('similar');
       setAppRole('reader');
@@ -595,19 +626,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       setAppRole('reader');
       Tabs.switchTab('hybrid-lab');
     });
+    document.getElementById('ov-btn-compare')?.addEventListener('click', () => setAppRole('compare'));
+    document.getElementById('ov-btn-data')?.addEventListener('click', () => setAppRole('editor'));
     document.getElementById('ov-goto-discover')?.addEventListener('click', () => setAppRole('reader'));
     document.getElementById('ov-goto-perf')?.addEventListener('click', () => setAppRole('monitor'));
-    document.querySelectorAll('[data-ov-nav]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const target = btn.dataset.ovNav;
-        if (target === 'precomp') { Tabs.switchTab('similar'); setAppRole('reader'); }
-        else if (target === 'live') { setAppRole('reader'); Tabs.switchTab('hybrid-lab'); }
-        else if (target === 'search') { setAppRole('reader'); Tabs.switchTab('search'); }
-        else if (target === 'editor') setAppRole('editor');
-        else if (target === 'compare') setAppRole('compare');
-        else if (target === 'admin') setAppRole('admin');
-      });
-    });
 
     btnEmptyGotoEditor?.addEventListener('click', () => setAppRole('editor'));
 

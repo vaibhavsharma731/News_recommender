@@ -118,6 +118,33 @@ const AdminControl = (() => {
     el('admin-rds-start')?.addEventListener('click', () => rdsAction('start'));
     el('admin-rds-stop')?.addEventListener('click', () => rdsAction('stop'));
     el('admin-worker-connect')?.addEventListener('click', connectWorker);
+    el('init-db-btn')?.addEventListener('click', async () => {
+      const msg = el('admin-action-message');
+      if (msg) msg.textContent = 'Verifying PostgreSQL schema…';
+      try {
+        await Api.dbInit();
+        if (msg) msg.textContent = 'PostgreSQL schema verified and ready.';
+        showToast('PostgreSQL schema verified.', 'success');
+      } catch (err) {
+        if (msg) msg.textContent = err.message;
+        showToast(err.message, 'error');
+      }
+    });
+    el('clear-db-btn')?.addEventListener('click', async () => {
+      const ds = (typeof State !== 'undefined' && State.get().activeDataset) || 'default';
+      if (!window.confirm(`Clear all stored articles and recommendations in active dataset "${ds}"?`)) return;
+      const msg = el('admin-action-message');
+      if (msg) msg.textContent = `Clearing dataset ${ds}…`;
+      try {
+        await Api.dbClear(ds);
+        if (msg) msg.textContent = `Cleared active dataset: ${ds}`;
+        showToast(`Cleared dataset: ${ds}`, 'success');
+        window.Editor?.refreshDbHealth?.();
+      } catch (err) {
+        if (msg) msg.textContent = err.message;
+        showToast(err.message, 'error');
+      }
+    });
   }
 
   function activate() {

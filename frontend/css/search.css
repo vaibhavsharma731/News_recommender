@@ -1,10 +1,19 @@
-/* ─── Semantic Search Editorial Workspace ────────────────────────────────── */
+/* ─── Search Workstation ─────────────────────────────────────────────────── */
+.search-workspace-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
 .search-panel {
   background: var(--surface-paper);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
   padding: 16px;
-  margin-bottom: 20px;
+  margin-bottom: 18px;
 }
 
 .search-input-wrap {
@@ -14,45 +23,55 @@
   background: var(--surface-paper);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  padding: 6px 8px 6px 12px;
+  padding: 5px 8px 5px 12px;
   margin-bottom: 12px;
-  transition: border-color var(--transition-fast);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 .search-input-wrap:focus-within {
-  border-color: var(--ink-primary);
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 2px rgba(52, 89, 199, 0.14);
 }
 .search-input-wrap svg { color: var(--ink-muted); flex-shrink: 0; }
 .search-input-wrap input {
   flex: 1;
   background: none;
   border: none;
-  font-size: 0.96rem;
+  font-size: 0.94rem;
   color: var(--ink-primary);
   min-width: 0;
   padding: 4px 0;
 }
 .search-input-wrap input::placeholder { color: var(--ink-muted); }
 
-/* Quick Topic Pills */
-.quick-pills { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 12px; }
+.search-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.quick-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .pill {
   display: inline-flex; align-items: center; gap: 5px;
-  padding: 4px 11px; border-radius: var(--radius-sm);
-  background: var(--app-bg); border: 1px solid var(--border-color);
+  padding: 4px 10px; border-radius: var(--radius-sm);
+  background: var(--surface-muted); border: 1px solid var(--border-color);
   font-size: 0.78rem; font-weight: 500; color: var(--ink-secondary);
   cursor: pointer;
   transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 .pill:hover {
-  background: var(--surface-muted);
-  border-color: var(--border-strong);
-  color: var(--ink-primary);
+  background: var(--selected-surface);
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
 }
 
-/* Collapsible Advanced Search Options */
+/* Collapsible Search Filters */
 .search-advanced-details {
   border-top: 1px solid var(--border-color);
   padding-top: 10px;
+  margin-top: 6px;
 }
 .search-advanced-details summary {
   cursor: pointer;
@@ -73,7 +92,7 @@
 .search-context-row .select-input { width: 100%; min-width: 0; }
 .search-order-note { color: var(--ink-muted); font-size: 0.76rem; margin: 6px 0 0; }
 
-/* Editorial Search Results List */
+/* Structured Search Results List */
 .search-results-list {
   display: flex;
   flex-direction: column;

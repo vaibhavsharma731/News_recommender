@@ -1,4 +1,4 @@
-/* ─── Compact Featured / Trending Wire Strip (used in Overview) ──────────── */
+/* ─── Compact Featured / Wire Strip ──────────────────────────────────────── */
 .hero-section {
   position: relative;
   border: 1px solid var(--border-color);
@@ -6,10 +6,10 @@
   background: var(--surface-paper);
   overflow: hidden;
 }
-.hero-carousel { position: relative; min-height: 210px; }
+.hero-carousel { position: relative; min-height: 196px; }
 .hero-slide {
   display: none;
-  grid-template-columns: 1.15fr 1fr;
+  grid-template-columns: 1.2fr 1fr;
   gap: 18px;
   padding: 18px;
   align-items: center;
@@ -19,7 +19,7 @@
   width: 100%;
   aspect-ratio: 16 / 10;
   object-fit: cover;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-color);
   order: 2;
 }
@@ -30,21 +30,20 @@
   order: 1;
 }
 .hero-eyebrow {
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  font-size: 0.72rem;
+  font-weight: 600;
   color: var(--accent-primary);
 }
 .hero-title {
-  font-family: var(--font-serif);
-  font-size: 1.35rem;
+  font-family: var(--font-heading);
+  font-size: 1.25rem;
   font-weight: 700;
   color: var(--ink-primary);
-  line-height: 1.24;
+  line-height: 1.26;
+  letter-spacing: -0.01em;
 }
 .hero-snippet {
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   color: var(--ink-secondary);
   line-height: 1.5;
 }
@@ -53,7 +52,7 @@
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  font-size: 0.76rem;
+  font-size: 0.75rem;
   color: var(--ink-muted);
 }
 .hero-meta-item { display: inline-flex; align-items: center; gap: 5px; }
@@ -70,7 +69,11 @@
   font-weight: 600;
   font-size: 0.8rem;
 }
-.hero-read-btn:hover { background: var(--border-color); }
+.hero-read-btn:hover {
+  background: var(--selected-surface);
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+}
 
 .hero-nav {
   display: flex;
@@ -100,7 +103,7 @@
 .hero-dot.active {
   background: var(--accent-primary);
   width: 18px;
-  border-radius: 3px;
+  border-radius: 4px;
 }
 
 @media (max-width: 760px) {

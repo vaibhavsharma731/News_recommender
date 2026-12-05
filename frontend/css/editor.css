@@ -21,42 +21,113 @@
 }
 
 .editor-hero-title h1 {
-  font-family: var(--font-serif);
-  font-size: clamp(1.65rem, 2.2vw, 2rem);
+  font-family: var(--font-heading);
+  font-size: clamp(1.45rem, 2vw, 1.75rem);
   font-weight: 700;
   color: var(--ink-primary);
 }
 .editor-hero-title p {
-  font-size: 0.867rem;
+  font-size: 0.875rem;
   color: var(--ink-secondary);
   margin-top: 4px;
 }
 
-/* Pipeline Studio Sub-Navigation */
-.editor-subnav {
+/* Data Section Sub-Nav: Datasets | Import | Publish | Embeddings */
+.data-subnav-bar {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 6px 0;
   border-bottom: 1px solid var(--border-color);
-  margin-bottom: 4px;
+}
+.data-section-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+}
+.data-section-tab {
+  padding: 8px 14px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -7px;
+  white-space: nowrap;
+  transition: color var(--transition-fast), border-color var(--transition-fast);
+}
+.data-section-tab:hover { color: var(--ink-primary); }
+.data-section-tab.active {
+  color: var(--accent-primary);
+  border-bottom-color: var(--accent-primary);
+}
+
+/* Conditional visibility by selected Data sub-tab */
+#editor-view[data-data-section="datasets"] [data-data-panel]:not([data-data-panel~="datasets"]),
+#editor-view[data-data-section="import"] [data-data-panel]:not([data-data-panel~="import"]),
+#editor-view[data-data-section="publish"] [data-data-panel]:not([data-data-panel~="publish"]),
+#editor-view[data-data-section="embeddings"] [data-data-panel]:not([data-data-panel~="embeddings"]) {
+  display: none !important;
+}
+
+/* Pipeline Studio Sub-Navigation (Saved Precomputed vs Live Corpus) */
+.editor-subnav {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
   overflow-x: auto;
 }
 .editor-subnav-btn {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 10px 18px;
-  font-size: 0.88rem;
+  padding: 7px 14px;
+  font-size: 0.84rem;
   font-weight: 600;
   color: var(--ink-secondary);
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
+  border-radius: var(--radius-sm);
   white-space: nowrap;
-  transition: color var(--transition-fast), border-color var(--transition-fast);
+  transition: color var(--transition-fast), background var(--transition-fast), box-shadow var(--transition-fast);
 }
 .editor-subnav-btn:hover { color: var(--ink-primary); }
 .editor-subnav-btn.active {
+  background: var(--surface-paper);
   color: var(--accent-primary);
-  border-bottom-color: var(--accent-primary);
+  box-shadow: 0 1px 2px rgba(24, 28, 36, 0.08);
+}
+
+/* Dataset Table */
+.datasets-table-card {
+  background: var(--surface-paper);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 16px 18px;
+}
+.datasets-table-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.datasets-table-head h3 {
+  font-family: var(--font-heading);
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+.wb-dialog-card {
+  background: var(--app-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 16px 18px;
+  margin-top: 12px;
 }
 
 /* Studio Panels */
@@ -124,8 +195,8 @@
   color: var(--ink-secondary);
 }
 .editor-stat-card .stat-value {
-  font-family: var(--font-serif);
-  font-size: 1.5rem;
+  font-family: var(--font-mono);
+  font-size: 1.45rem;
   font-weight: 700;
   color: var(--ink-primary);
   margin-top: 4px;
@@ -173,8 +244,8 @@
   gap: 10px;
 }
 .upload-card-title {
-  font-family: var(--font-serif);
-  font-size: 1.12rem;
+  font-family: var(--font-heading);
+  font-size: 1.05rem;
   font-weight: 700;
   color: var(--ink-primary);
   display: flex;
@@ -214,20 +285,34 @@
 
 /* Paper-like Writing Surface for Manual Article Publishing */
 .cms-paper-form {
-  background: #FFFFFF;
+  background: var(--surface-paper);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
-  padding: 18px;
-  margin-top: 14px;
+  padding: 16px;
+  margin-top: 12px;
 }
 .cms-paper-form input[type="text"],
 .cms-paper-form textarea {
-  background: #FAF9F6;
+  background: var(--app-bg);
 }
 .cms-paper-form #manual-title,
 .cms-paper-form #manual-live-title {
-  font-family: var(--font-serif);
-  font-size: 1.15rem !important;
+  font-family: var(--font-heading);
+  font-size: 1.05rem !important;
+  font-weight: 600;
+}
+.cms-meta-details {
+  margin-top: 10px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--app-bg);
+  padding: 8px 12px;
+}
+.cms-meta-details summary {
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
 }
 
 /* Pipeline Visualizer */
@@ -360,7 +445,7 @@
 }
 .completion-info { display: flex; align-items: center; gap: 12px; }
 .completion-icon { font-size: 1.5rem; }
-.completion-info h3 { font-family: var(--font-serif); font-size: 1.05rem; font-weight: 700; color: var(--ink-primary); }
+.completion-info h3 { font-family: var(--font-heading); font-size: 1.02rem; font-weight: 700; color: var(--ink-primary); }
 .completion-info p { font-size: 0.82rem; color: var(--ink-secondary); }
 .btn-switch-reader {
   background: var(--accent-primary);
@@ -380,7 +465,7 @@
   text-align: center;
   margin: 20px 0;
 }
-.reader-empty-banner h2 { font-family: var(--font-serif); font-size: 1.35rem; margin-bottom: 8px; }
+.reader-empty-banner h2 { font-family: var(--font-heading); font-size: 1.25rem; margin-bottom: 8px; }
 .reader-empty-banner p { color: var(--ink-secondary); font-size: 0.88rem; max-width: 480px; margin: 0 auto 14px; }
 
 /* Tables */
@@ -407,7 +492,7 @@
   color: var(--ink-primary);
   vertical-align: middle;
 }
-.rec-table tr:hover td { background: #FAF9F6; }
+.rec-table tr:hover td { background: #F8FAFD; }
 
 .jobs-summary {
   display: grid;
@@ -425,8 +510,8 @@
   gap: 2px;
 }
 .jobs-summary-value {
-  font-family: var(--font-serif);
-  font-size: 1.35rem;
+  font-family: var(--font-mono);
+  font-size: 1.3rem;
   font-weight: 700;
   color: var(--ink-primary);
   font-variant-numeric: tabular-nums;

@@ -171,6 +171,11 @@ const Editor = (() => {
     if (dom.precompDsSelect) {
       dom.precompDsSelect.addEventListener('change', async (e) => {
         const dsId = e.target.value;
+        document.querySelectorAll('.wb-select-cached-ds').forEach(b => {
+          const active = b.dataset.dsId === dsId;
+          b.disabled = active;
+          b.textContent = active ? 'Active' : 'Select';
+        });
         showToast(`Switched active precompute run to: ${dsId}`, 'info');
         await refreshPrecompDbHealth();
         loadInspectorArticles();
@@ -182,24 +187,48 @@ const Editor = (() => {
     if (dom.liveDsSelect) {
       dom.liveDsSelect.addEventListener('change', async (e) => {
         const dsId = e.target.value;
+        document.querySelectorAll('.wb-select-live-ds').forEach(b => {
+          const active = b.dataset.dsId === dsId;
+          b.disabled = active;
+          b.textContent = active ? 'Active' : 'Select';
+        });
         showToast(`Switched active live dataset to: ${dsId}`, 'info');
         await refreshLiveDbHealth();
         loadRecentLiveJobs();
       });
     }
 
+    // 0. Data Sub-Nav Tabs (Datasets | Import | Publish | Embeddings)
+    const dataSectionNav = document.getElementById('data-section-nav');
+    const editorViewEl = document.getElementById('editor-view');
+    if (dataSectionNav && editorViewEl) {
+      dataSectionNav.addEventListener('click', (e) => {
+        const tab = e.target.closest('.data-section-tab');
+        if (!tab) return;
+        const sec = tab.dataset.dataTab || 'datasets';
+        editorViewEl.dataset.dataSection = sec;
+        dataSectionNav.querySelectorAll('.data-section-tab').forEach(b => {
+          b.classList.toggle('active', b === tab);
+        });
+      });
+    }
+
     // 4. Create Precompute Run Toggle & Submit
+    const toggleCard = (card, show) => {
+      if (!card) return;
+      card.classList.toggle('hidden', !show);
+      card.style.display = show ? 'block' : 'none';
+    };
+    const isCardHidden = (card) => !card || card.classList.contains('hidden') || card.style.display === 'none';
+
     if (dom.btnNewPrecompRun && dom.createPrecompCard) {
       dom.btnNewPrecompRun.addEventListener('click', () => {
-        const isHidden = dom.createPrecompCard.style.display === 'none';
-        dom.createPrecompCard.style.display = isHidden ? 'block' : 'none';
-        if (dom.cloneCorpusCard) dom.cloneCorpusCard.style.display = 'none';
+        toggleCard(dom.createPrecompCard, isCardHidden(dom.createPrecompCard));
+        toggleCard(dom.cloneCorpusCard, false);
       });
     }
     if (dom.btnCancelCreatePrecomp && dom.createPrecompCard) {
-      dom.btnCancelCreatePrecomp.addEventListener('click', () => {
-        dom.createPrecompCard.style.display = 'none';
-      });
+      dom.btnCancelCreatePrecomp.addEventListener('click', () => toggleCard(dom.createPrecompCard, false));
     }
     if (dom.createPrecompForm) {
       dom.createPrecompForm.addEventListener('submit', handleCreatePrecompDataset);
@@ -208,15 +237,12 @@ const Editor = (() => {
     // 5. Clone Corpus Toggle & Execute
     if (dom.btnCloneCorpus && dom.cloneCorpusCard) {
       dom.btnCloneCorpus.addEventListener('click', () => {
-        const isHidden = dom.cloneCorpusCard.style.display === 'none';
-        dom.cloneCorpusCard.style.display = isHidden ? 'block' : 'none';
-        if (dom.createPrecompCard) dom.createPrecompCard.style.display = 'none';
+        toggleCard(dom.cloneCorpusCard, isCardHidden(dom.cloneCorpusCard));
+        toggleCard(dom.createPrecompCard, false);
       });
     }
     if (dom.btnCancelClone && dom.cloneCorpusCard) {
-      dom.btnCancelClone.addEventListener('click', () => {
-        dom.cloneCorpusCard.style.display = 'none';
-      });
+      dom.btnCancelClone.addEventListener('click', () => toggleCard(dom.cloneCorpusCard, false));
     }
     if (dom.btnExecuteClone) {
       dom.btnExecuteClone.addEventListener('click', handleCloneCorpus);
@@ -239,14 +265,11 @@ const Editor = (() => {
     // 7. Create Live Dataset Toggle & Submit
     if (dom.btnNewLiveDs && dom.createLiveCard) {
       dom.btnNewLiveDs.addEventListener('click', () => {
-        const isHidden = dom.createLiveCard.style.display === 'none';
-        dom.createLiveCard.style.display = isHidden ? 'block' : 'none';
+        toggleCard(dom.createLiveCard, isCardHidden(dom.createLiveCard));
       });
     }
     if (dom.btnCancelCreateLive && dom.createLiveCard) {
-      dom.btnCancelCreateLive.addEventListener('click', () => {
-        dom.createLiveCard.style.display = 'none';
-      });
+      dom.btnCancelCreateLive.addEventListener('click', () => toggleCard(dom.createLiveCard, false));
     }
     if (dom.createLiveForm) {
       dom.createLiveForm.addEventListener('submit', handleCreateLiveDataset);
@@ -456,6 +479,28 @@ const Editor = (() => {
         `).join('');
       }
 
+      const cachedTable = document.getElementById('cached-datasets-table-body');
+      if (cachedTable) {
+        cachedTable.innerHTML = datasets.length ? datasets.map(d => {
+          const active = d.id === currentVal;
+          return `<tr>
+            <td><strong>${escHtml(d.name || d.id)}</strong><div class="job-id">${escHtml(d.id)}${d.is_protected ? ' · Protected' : ''}</div></td>
+            <td style="font-family:var(--font-mono);font-size:0.76rem;">${escHtml(d.schema_name)}</td>
+            <td style="font-family:var(--font-mono);">${Number(d.article_count || 0).toLocaleString()}</td>
+            <td style="font-family:var(--font-mono);">${Number(d.embedded_count ?? d.article_count ?? 0).toLocaleString()}</td>
+            <td style="font-family:var(--font-mono);">${Number(d.rec_count || 0).toLocaleString()}</td>
+            <td><button type="button" class="btn btn-sm wb-select-cached-ds" data-ds-id="${escHtml(d.id)}" ${active ? 'disabled' : ''}>${active ? 'Active' : 'Select'}</button></td>
+          </tr>`;
+        }).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--ink-muted);padding:14px;">No saved datasets created yet.</td></tr>';
+        cachedTable.querySelectorAll('.wb-select-cached-ds').forEach(btn => {
+          btn.addEventListener('click', () => {
+            if (!dom.precompDsSelect) return;
+            dom.precompDsSelect.value = btn.dataset.dsId;
+            dom.precompDsSelect.dispatchEvent(new Event('change'));
+          });
+        });
+      }
+
       window.setReaderDatasets('cached', datasets);
 
       if (window.Compare && typeof window.Compare.populateDatasets === 'function') {
@@ -482,6 +527,28 @@ const Editor = (() => {
             </option>
           `).join('');
         }
+      }
+
+      const liveTable = document.getElementById('live-datasets-table-body');
+      if (liveTable) {
+        liveTable.innerHTML = datasets.length ? datasets.map(d => {
+          const active = d.id === currentVal;
+          return `<tr>
+            <td><strong>${escHtml(d.name || d.id)}</strong><div class="job-id">${escHtml(d.id)}</div></td>
+            <td style="font-family:var(--font-mono);font-size:0.76rem;">${escHtml(d.schema_name)}</td>
+            <td style="font-family:var(--font-mono);">${Number(d.article_count || 0).toLocaleString()}</td>
+            <td style="font-family:var(--font-mono);">${Number(d.embedded_count ?? d.article_count ?? 0).toLocaleString()}</td>
+            <td style="font-family:var(--font-mono);">Runtime</td>
+            <td><button type="button" class="btn btn-sm wb-select-live-ds" data-ds-id="${escHtml(d.id)}" ${active ? 'disabled' : ''}>${active ? 'Active' : 'Select'}</button></td>
+          </tr>`;
+        }).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--ink-muted);padding:14px;">No live corpora created yet.</td></tr>';
+        liveTable.querySelectorAll('.wb-select-live-ds').forEach(btn => {
+          btn.addEventListener('click', () => {
+            if (!dom.liveDsSelect) return;
+            dom.liveDsSelect.value = btn.dataset.dsId;
+            dom.liveDsSelect.dispatchEvent(new Event('change'));
+          });
+        });
       }
 
       window.setReaderDatasets('live', datasets);

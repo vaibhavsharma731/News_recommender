@@ -173,13 +173,36 @@ function createArchivePicker(container, onSelect, onFilterChange = () => {}, opt
       for (const article of data.articles) {
         const row = document.createElement('button');
         row.type = 'button';
-        row.className = 'archive-article';
+        const imgUrl = (typeof isSafeHttpUrl === 'function' && isSafeHttpUrl(article.image_url || article.image))
+          ? (article.image_url || article.image)
+          : '';
+        row.className = `archive-article${imgUrl ? ' has-thumb' : ''}`;
         row.dataset.id = article.id;
+
+        if (imgUrl) {
+          const thumbWrap = document.createElement('div');
+          thumbWrap.className = 'archive-article-thumb';
+          const img = document.createElement('img');
+          img.src = imgUrl;
+          img.alt = '';
+          img.loading = 'lazy';
+          img.onerror = () => { thumbWrap.remove(); row.classList.remove('has-thumb'); };
+          thumbWrap.appendChild(img);
+          row.appendChild(thumbWrap);
+        }
+
+        const copy = document.createElement('div');
+        copy.className = 'archive-article-copy';
         const title = document.createElement('strong');
         title.textContent = article.title || 'Untitled article';
         const meta = document.createElement('small');
-        meta.textContent = [article.date, article.section, article.subsection].filter(Boolean).join(' · ');
-        row.append(title, meta);
+        const dateStr = (typeof formatEditorialDate === 'function' && article.date)
+          ? formatEditorialDate(article.date)
+          : article.date;
+        meta.textContent = [dateStr, article.section, article.subsection].filter(Boolean).join(' · ');
+        copy.append(title, meta);
+        row.appendChild(copy);
+
         row.addEventListener('click', () => { highlight(article.id); onSelect(article); });
         list.append(row);
       }

@@ -1,234 +1,239 @@
-/* ─── Global Newsroom Application Shell & Layout ─────────────────────────── */
+/* ─── Workbench Global Main Layout & Home Task Launcher ──────────────────── */
 #app {
   display: flex;
   flex-direction: column;
   min-height: 100vh;
 }
 
-.app-shell-body {
-  display: flex;
+.workbench-main {
   flex: 1;
-  min-height: calc(100vh - var(--navbar-h));
-  margin-top: var(--navbar-h);
-}
-
-.app-workspace {
-  flex: 1;
-  min-width: 0;
-  padding: 20px 26px 56px;
-}
-
-/* Reader/Discover inner layout */
-.body-wrap {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--rpanel-w);
-  gap: 22px;
-  align-items: start;
-}
-
-.main-content {
+  width: 100%;
+  max-width: 1420px;
+  margin: 0 auto;
+  padding: 20px 24px 56px;
   min-width: 0;
 }
 
-/* Hide redundant reader left sidebar column on desktop; controls are surfaced cleanly inline */
-#reader-view .body-wrap.reader-no-right-panel {
-  grid-template-columns: minmax(0, 1fr);
+.role-view { animation: fadeIn 0.16s ease; }
+.role-view.hidden { display: none !important; }
+
+/* ─── Home Task Launcher ─────────────────────────────────────────────────── */
+.home-shell {
+  max-width: 1180px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
 }
 
-/* ─── Page & Panel Headers ───────────────────────────────────────────────── */
-.newsroom-page-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-  padding-bottom: 14px;
-  margin-bottom: 20px;
-  border-bottom: 1px solid var(--border-color);
+.home-launcher-card {
+  background: var(--surface-paper);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: 22px 24px;
 }
-.newsroom-page-kicker {
-  font-size: 0.72rem;
+
+.home-launcher-head h1 {
+  font-family: var(--font-heading);
+  font-size: clamp(1.5rem, 2.2vw, 1.85rem); /* 24–28px */
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: var(--accent-primary);
+  color: var(--ink-primary);
   margin-bottom: 4px;
 }
-.newsroom-page-head h1 {
-  font-family: var(--font-serif);
-  font-size: clamp(1.65rem, 2.2vw, 2rem); /* 26-32px */
-  font-weight: 700;
-  letter-spacing: -0.015em;
-  color: var(--ink-primary);
-}
-.newsroom-page-head p {
-  font-size: 0.867rem;
+.home-launcher-head p {
+  font-size: 0.875rem;
   color: var(--ink-secondary);
-  margin-top: 4px;
-}
-
-.panel-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 14px;
-  flex-wrap: wrap;
   margin-bottom: 16px;
 }
-.panel-title {
-  font-family: var(--font-serif);
-  font-size: 1.4rem;
-  font-weight: 700;
-  color: var(--ink-primary);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.panel-sub {
-  font-size: 0.867rem;
-  color: var(--ink-secondary);
-  margin-top: 3px;
-}
-.panel-title-sm {
-  font-size: 1rem;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 
-/* ─── Overview Operations Dashboard ──────────────────────────────────────── */
-.overview-shell {
-  max-width: 1220px;
-  margin: 0 auto;
+.home-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 6px 5px 12px;
+  background: var(--surface-paper);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  margin-bottom: 16px;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
-.overview-kpi-grid {
+.home-search-bar:focus-within {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 2px rgba(52, 89, 199, 0.14);
+}
+.home-search-bar svg { color: var(--ink-muted); flex-shrink: 0; }
+.home-search-bar input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  font-size: 0.94rem;
+  color: var(--ink-primary);
+  padding: 5px 0;
+}
+.home-search-bar input::placeholder { color: var(--ink-muted); }
+
+/* 4 Task Shortcuts */
+.home-shortcuts-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
-  margin-bottom: 20px;
+  gap: 10px;
 }
-.overview-kpi-card {
-  background: var(--surface-paper);
+.home-shortcut-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  text-align: left;
+  background: var(--app-bg);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
-  padding: 14px 16px;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
 }
-.overview-kpi-label {
-  font-size: 0.72rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--ink-secondary);
+.home-shortcut-btn:hover {
+  background: var(--selected-surface);
+  border-color: var(--accent-primary);
 }
-.overview-kpi-val {
-  font-family: var(--font-serif);
-  font-size: 1.65rem;
+.home-shortcut-title {
+  font-family: var(--font-heading);
+  font-size: 0.92rem;
   font-weight: 700;
   color: var(--ink-primary);
-  margin-top: 4px;
-  font-variant-numeric: tabular-nums;
 }
-.overview-kpi-sub {
+.home-shortcut-btn:hover .home-shortcut-title { color: var(--accent-primary); }
+.home-shortcut-sub {
   font-size: 0.78rem;
-  color: var(--ink-muted);
-  margin-top: 3px;
+  color: var(--ink-secondary);
+  line-height: 1.4;
 }
 
-.overview-main-grid {
+/* Single Horizontal Stats Strip */
+.home-stats-strip {
   display: grid;
-  grid-template-columns: 1.45fr 1fr;
-  gap: 18px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--border-color);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.home-stat-cell {
+  background: var(--surface-paper);
+  padding: 13px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.home-stat-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+.home-stat-value {
+  font-family: var(--font-mono);
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+.home-stat-sub {
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+}
+
+/* Recent Articles + Processing Activity Grid */
+.home-activity-grid {
+  display: grid;
+  grid-template-columns: 1.05fr 1fr;
+  gap: 16px;
   align-items: start;
 }
-.overview-card {
+.home-panel {
   background: var(--surface-paper);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
-  padding: 18px;
-  margin-bottom: 18px;
+  padding: 16px 18px;
 }
-.overview-card-head {
+.home-panel-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   padding-bottom: 10px;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
   border-bottom: 1px solid var(--border-color);
 }
-.overview-card-head h2 {
-  font-family: var(--font-serif);
-  font-size: 1.15rem;
+.home-panel-head h2 {
+  font-family: var(--font-heading);
+  font-size: 1rem;
   font-weight: 700;
   color: var(--ink-primary);
 }
-.overview-links-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-.overview-quick-link {
+
+.home-recent-list {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 12px 14px;
+}
+.home-recent-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 9px 6px;
   text-align: left;
-  background: var(--app-bg);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  transition: border-color var(--transition-fast), background var(--transition-fast);
+  border-bottom: 1px solid var(--border-color);
+  background: transparent;
+  transition: background var(--transition-fast);
 }
-.overview-quick-link:hover {
-  background: var(--surface-muted);
-  border-color: var(--border-strong);
-}
-.overview-quick-link strong {
-  font-size: 0.9rem;
+.home-recent-row:last-child { border-bottom: none; }
+.home-recent-row:hover { background: var(--selected-surface); }
+.home-recent-title {
+  font-family: var(--font-sans);
+  font-size: 0.88rem;
+  font-weight: 600;
   color: var(--ink-primary);
+  line-height: 1.35;
 }
-.overview-quick-link span {
-  font-size: 0.78rem;
+.home-recent-meta {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+.home-recent-empty {
+  padding: 18px 8px;
+  font-size: 0.84rem;
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+/* Collapsible Architecture Details */
+.home-arch-details {
+  background: var(--surface-paper);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 11px 16px;
+}
+.home-arch-details summary {
+  cursor: pointer;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+.home-arch-details summary:hover { color: var(--ink-primary); }
+.home-arch-body {
+  padding-top: 10px;
+  display: grid;
+  gap: 8px;
+  font-size: 0.84rem;
   color: var(--ink-secondary);
 }
 
-.overview-status-list {
-  display: grid;
-  gap: 8px;
-}
-.overview-status-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border-color);
-  font-size: 0.85rem;
-}
-.overview-status-row:last-child { border-bottom: 0; }
-.overview-status-row span { color: var(--ink-secondary); }
-.overview-status-row strong { color: var(--ink-primary); font-weight: 600; }
-
-/* ─── Cards Grid (fallback / general) ─────────────────────────────────────── */
-.cards-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 16px;
-  margin-bottom: 20px;
-}
-
-/* ─── Responsive ─────────────────────────────────────────────────────────── */
-@media (max-width: 1240px) {
-  .body-wrap { grid-template-columns: minmax(0, 1fr); }
-  .right-panel { display: none; }
-}
 @media (max-width: 1024px) {
-  .overview-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .overview-main-grid { grid-template-columns: 1fr; }
+  .home-shortcuts-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-stats-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-activity-grid { grid-template-columns: 1fr; }
 }
-@media (max-width: 860px) {
-  .app-workspace { padding: 16px 14px 48px; }
-  .overview-links-grid { grid-template-columns: 1fr; }
-}
-@media (max-width: 560px) {
-  .overview-kpi-grid { grid-template-columns: 1fr; }
+@media (max-width: 640px) {
+  .workbench-main { padding: 14px 14px 40px; }
+  .home-shortcuts-grid,
+  .home-stats-strip { grid-template-columns: 1fr; }
 }

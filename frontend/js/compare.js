@@ -26,6 +26,7 @@ const Compare = (() => {
     dom.sourceBox     = document.getElementById('compare-source-box');
     dom.sourceTitle   = document.getElementById('compare-source-title');
     dom.sourceMeta    = document.getElementById('compare-source-meta');
+    dom.tableWrap     = document.getElementById('compare-table-wrap');
     dom.columns       = document.getElementById('compare-columns');
     dom.resultsA      = document.getElementById('compare-results-a');
     dom.resultsB      = document.getElementById('compare-results-b');
@@ -183,9 +184,16 @@ const Compare = (() => {
 
     if (dom.resultsA) dom.resultsA.innerHTML = renderLoading();
     if (dom.resultsB) dom.resultsB.innerHTML = renderLoading();
+    if (dom.tableWrap) dom.tableWrap.classList.add('hidden');
 
-    if (dom.columns) dom.columns.style.display = 'grid';
-    if (dom.emptyState) dom.emptyState.style.display = 'none';
+    if (dom.columns) {
+      dom.columns.classList.remove('hidden');
+      dom.columns.style.display = 'grid';
+    }
+    if (dom.emptyState) {
+      dom.emptyState.classList.add('hidden');
+      dom.emptyState.style.display = 'none';
+    }
 
     const artId = String(activeArticle.id);
 
@@ -200,6 +208,8 @@ const Compare = (() => {
       const rankMapA = new Map((resA.recs || []).map(r => [String(r.id), r.rank]));
       const rankMapB = new Map((resB.recs || []).map(r => [String(r.id), r.rank]));
 
+      renderComparisonTable(resA.recs || [], resB.recs || [], methodA, methodB, dsA, dsB);
+
       if (dom.resultsA) renderPane(dom.resultsA, resA.recs || [], rankMapB, methodA === 'hybrid+rerank' ? 'precomputed' : 'live', dsA);
       if (dom.resultsB) renderPane(dom.resultsB, resB.recs || [], rankMapA, methodB === 'hybrid+rerank' ? 'precomputed' : 'live', dsB);
 
@@ -207,6 +217,7 @@ const Compare = (() => {
       if (dom.latencyB) dom.latencyB.textContent = `${resB.ms} ms`;
 
       if (dom.latencyBadge) {
+        dom.latencyBadge.classList.remove('hidden');
         dom.latencyBadge.style.display = 'inline-flex';
         const faster = resA.ms < resB.ms
           ? `System A faster by ${resB.ms - resA.ms} ms`
@@ -221,9 +232,108 @@ const Compare = (() => {
       isRunning = false;
       if (dom.runBtn) {
         dom.runBtn.disabled = false;
-        dom.runBtn.textContent = 'Run Side-by-Side Comparison';
+        dom.runBtn.textContent = 'Run Comparison';
       }
     }
+  }
+
+  function renderComparisonTable(recsA, recsB, methodA, methodB, dsA, dsB) {
+    if (!dom.tableWrap) return;
+    const byId = new Map();
+    recsA.forEach((r, idx) => {
+      byId.set(String(r.id), { item: r, rankA: r.rank, scoreA: r.score, idxA: idx, rankB: null, scoreB: null, idxB: -1 });
+    });
+    recsB.forEach((r, idx) => {
+      const id = String(r.id);
+      if (byId.has(id)) {
+        const entry = byId.get(id);
+        entry.rankB = r.rank;
+        entry.scoreB = r.score;
+        entry.idxB = idx;
+      } else {
+        byId.set(id, { item: r, rankA: null, scoreA: null, idxA: -1, rankB: r.rank, scoreB: r.score, idxB: idx });
+      }
+    });
+
+    const rows = [...byId.values()];
+    if (!rows.length) {
+      dom.tableWrap.classList.add('hidden');
+      return;
+    }
+
+    const table = document.createElement('table');
+    table.className = 'compare-table';
+    table.innerHTML = `
+      <thead>
+        <tr>
+          <th>Article</th>
+          <th>Rank A</th>
+          <th>Rank B</th>
+          <th>Diff</th>
+          <th>Score A / B</th>
+          <th>Evidence</th>
+        </tr>
+      </thead>
+      <tbody></tbody>`;
+    const tbody = table.querySelector('tbody');
+
+    const rawListA = recsA.map(r => r.raw);
+    const rawListB = recsB.map(r => r.raw);
+
+    rows.forEach((entry) => {
+      const r = entry.item;
+      const tr = document.createElement('tr');
+      let diffLabel = 'Only A';
+      let diffClass = 'compare-badge-unique';
+      if (entry.rankA != null && entry.rankB != null) {
+        const delta = entry.rankB - entry.rankA;
+        diffLabel = delta === 0 ? 'Matched (0)' : (delta > 0 ? `+${delta} in A` : `${delta} in A`);
+        diffClass = 'compare-badge-shared';
+      } else if (entry.rankA == null) {
+        diffLabel = 'Only B';
+      }
+
+      const thumbHtml = r.image && isSafeHttpUrl(r.image)
+        ? `<div class="compare-table-thumb"><img src="${escapeHtml(r.image)}" alt="" loading="lazy" onerror="this.parentElement.remove()" /></div>`
+        : '';
+      const hlHtml = isSafeHttpUrl(r.url)
+        ? `<a class="compare-table-hl" href="${escapeHtml(r.url)}" target="_blank" rel="noopener">${escapeHtml(r.title || 'Untitled')}</a>`
+        : `<span class="compare-table-hl">${escapeHtml(r.title || 'Untitled')}</span>`;
+      const dateStr = formatEditorialDate(r.date);
+      const scoreAStr = typeof entry.scoreA === 'number' ? entry.scoreA.toFixed(3) : '—';
+      const scoreBStr = typeof entry.scoreB === 'number' ? entry.scoreB.toFixed(3) : '—';
+
+      tr.innerHTML = `
+        <td>
+          <div class="compare-table-article">
+            ${thumbHtml}
+            <div style="min-width:0;">
+              ${hlHtml}
+              <div class="compare-table-meta">${[r.section, dateStr].filter(Boolean).map(escapeHtml).join(' · ')}</div>
+            </div>
+          </div>
+        </td>
+        <td class="compare-mono-cell">${entry.rankA != null ? `#${entry.rankA}` : '—'}</td>
+        <td class="compare-mono-cell">${entry.rankB != null ? `#${entry.rankB}` : '—'}</td>
+        <td><span class="${diffClass}">${escapeHtml(diffLabel)}</span></td>
+        <td class="compare-mono-cell">${scoreAStr} / ${scoreBStr}</td>
+        <td><button type="button" class="btn btn-sm compare-row-ev-btn">View</button></td>`;
+
+      tr.querySelector('.compare-row-ev-btn')?.addEventListener('click', () => {
+        const useA = entry.idxA >= 0;
+        EvidenceDrawer.open({
+          items: useA ? rawListA : rawListB,
+          activeIndex: useA ? entry.idxA : entry.idxB,
+          sourceArticle: activeArticle,
+          mode: (useA ? methodA : methodB) === 'hybrid+rerank' ? 'precomputed' : 'live',
+          dataset: useA ? dsA : dsB,
+        });
+      });
+      tbody.appendChild(tr);
+    });
+
+    dom.tableWrap.replaceChildren(table);
+    dom.tableWrap.classList.remove('hidden');
   }
 
   async function fetchRecs(articleId, method, dataset = 'default') {
