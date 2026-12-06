@@ -223,12 +223,14 @@ def check_db_health() -> Dict[str, Any]:
     Check if PostgreSQL is reachable and whether the pgvector extension is installed.
     """
     engine = active_engine()
+    url = engine.url if engine is not None else None
     health = {
         "connected": False,
-        "database": DB_NAME,
-        "host": DB_HOST,
-        "port": DB_PORT,
-        "user": DB_USER,
+        "database": url.database if url is not None else DB_NAME,
+        "host": url.host if url is not None else DB_HOST,
+        "port": (url.port or 5432) if url is not None else DB_PORT,
+        "user": url.username if url is not None else DB_USER,
+        "store": "supabase" if engine is cached_engine and cached_engine is not None else "primary",
         "pgvector_ready": False,
         "tables_ready": False,
         "error": None,
@@ -271,7 +273,7 @@ def check_db_health() -> Dict[str, Any]:
             health["tables_ready"] = bool(check_table)
 
     except OperationalError as op_err:
-        health["error"] = f"Cannot connect to PostgreSQL at {DB_HOST}:{DB_PORT}. Is PostgreSQL running? Error: {op_err.orig if hasattr(op_err, 'orig') else str(op_err)}"
+        health["error"] = f"Cannot connect to PostgreSQL at {health['host']}:{health['port']}. Is PostgreSQL running? Error: {op_err.orig if hasattr(op_err, 'orig') else str(op_err)}"
     except Exception as err:
         health["error"] = str(err)
 

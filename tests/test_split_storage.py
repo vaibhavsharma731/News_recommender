@@ -1,10 +1,12 @@
 """Run against two disposable PostgreSQL databases with NEWSREC_CACHED_DATABASE_URL set."""
 import uuid
 from concurrent.futures import Future
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 
 from api.server import app
@@ -39,6 +41,25 @@ def test_default_reader_status_is_empty_until_supabase_dataset_exists(monkeypatc
     assert status["database_empty"] is True
     assert status["total_articles"] == 0
     assert facets["sections"] == []
+
+
+def test_health_reports_the_active_database_host(monkeypatch):
+    pool = SimpleNamespace(url=make_url(
+        "postgresql+psycopg2://app:secret@aws-0-ap-south-1.pooler.supabase.com:5432/postgres"
+    ))
+
+    def unavailable():
+        raise OperationalError("connect", {}, Exception("offline"))
+
+    pool.connect = unavailable
+    monkeypatch.setattr(connection, "active_engine", lambda: pool)
+    monkeypatch.setattr(connection, "cached_engine", pool)
+    health = connection.check_db_health()
+    assert health["store"] == "supabase"
+    assert health["host"] == "aws-0-ap-south-1.pooler.supabase.com"
+    assert health["database"] == "postgres"
+    assert health["user"] == "app"
+    assert "secret" not in str(health)
 
 
 @pytest.mark.skipif(connection.cached_engine is None, reason="requires two PostgreSQL databases")

@@ -601,7 +601,9 @@ const Editor = (() => {
 
       if (pgBadge) {
         pgBadge.className = data.connected ? 'stat-badge ready' : 'stat-badge error';
-        pgBadge.textContent = data.connected ? 'Connected' : 'Disconnected';
+        pgBadge.textContent = data.connected
+          ? data.store === 'supabase' ? 'Supabase connected' : 'PostgreSQL connected'
+          : 'Disconnected';
         pgBadge.title = data.schema || 'public';
       }
       if (vecBadge) {
@@ -635,7 +637,9 @@ const Editor = (() => {
 
       if (pgBadge) {
         pgBadge.className = data.connected ? 'stat-badge ready' : 'stat-badge error';
-        pgBadge.innerHTML = data.connected ? `🟢 Connected (${data.schema})` : '🔴 Disconnected';
+        pgBadge.textContent = data.connected
+          ? `${ConnectionManager.profile() === 'local' ? 'Local PostgreSQL' : 'AWS RDS'} connected`
+          : 'Disconnected';
       }
       if (totalArts) totalArts.textContent = (data.total_articles || 0).toLocaleString();
       if (totalVecs) totalVecs.textContent = (data.embedded_articles || 0).toLocaleString();
