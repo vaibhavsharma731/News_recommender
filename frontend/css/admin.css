@@ -138,6 +138,7 @@
   padding: 18px 20px;
   border-radius: var(--radius-md);
 }
+.admin-panel-wide { grid-column: 1 / -1; }
 
 .admin-panel-title {
   display: flex;

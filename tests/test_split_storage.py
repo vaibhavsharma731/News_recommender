@@ -8,10 +8,37 @@ from sqlalchemy import event, text
 from sqlalchemy.exc import OperationalError
 
 from api.server import app
-from api import editor_routes
+from api import editor_routes, server
+from api.store_routing import dataset_store, refresh_default_store
 from api.model_routes import require_models
 from db import connection
 from db.models import Article
+
+
+def test_default_dataset_routes_to_cached_storage():
+    assert dataset_store("default") == "cached"
+    assert dataset_store(" default ") == "cached"
+    assert refresh_default_store() == "cached"
+    assert dataset_store("sb:edition") == "cached"
+    assert dataset_store("live_edition") == "live"
+
+
+def test_default_reader_status_is_empty_until_supabase_dataset_exists(monkeypatch):
+    class EmptySession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    monkeypatch.setattr(server, "SessionLocal", EmptySession)
+    monkeypatch.setattr(server.DatasetRepository, "get_dataset_identity", lambda *_args: None)
+    monkeypatch.setattr(server, "_get_dataset_identity", lambda *_args: None)
+    status = server.status(pipeline="384d", dataset="default")
+    facets = server.sections(pipeline="384d", dataset="default")
+    assert status["database_empty"] is True
+    assert status["total_articles"] == 0
+    assert facets["sections"] == []
 
 
 @pytest.mark.skipif(connection.cached_engine is None, reason="requires two PostgreSQL databases")
@@ -36,8 +63,9 @@ def test_physical_routing_and_independent_cached_reader(monkeypatch, tmp_path):
             db.add(Article(id="anchor", title="Cached anchor"))
             db.commit()
         clone = client.post(f"/api/datasets/{live['id']}/clone", json={"source_dataset_id": cached["id"]})
-        assert clone.status_code == 200, clone.text
-        assert clone.json()["copied_articles"] == 1
+        assert clone.status_code == 400, clone.text
+        assert "disabled" in clone.json()["detail"]
+        assert client.get("/api/datasets/default").json()["id"] == cached["id"]
 
         def offline(*args):
             raise OperationalError("simulated primary outage", {}, None)
@@ -46,7 +74,7 @@ def test_physical_routing_and_independent_cached_reader(monkeypatch, tmp_path):
         try:
             listing = client.get("/api/datasets", params={"pipeline_type": "cached"}).json()
             assert cached["id"] in {d["id"] for d in listing["datasets"]}
-            assert listing["unavailable_stores"] == ["live"]
+            assert listing["unavailable_stores"] == []
             response = client.post("/api/recommend", json={"article_id": "anchor", "dataset": cached["id"]})
             assert response.status_code == 200, response.text
             assert response.json()["source_article"]["title"] == "Cached anchor"

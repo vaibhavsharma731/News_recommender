@@ -29,37 +29,37 @@ const ConnectionManager = (() => {
   function updateBadge(state = 'checking') {
     const badge = document.getElementById('connection-status-badge');
     if (!badge) return;
-    const selected = profile() === 'local' ? 'Local' : 'Cloud';
     badge.dataset.state = state;
     const label = document.getElementById('connection-status-text');
-    if (label) label.textContent = `${selected} · ${state === 'online' ? 'Online' : state === 'offline' ? 'Offline' : 'Checking'}`;
-    badge.title = profile() === 'local'
-      ? 'Selected backend: local computer. Open connection settings.'
-      : 'Cloud backend: AWS RDS live datasets and Supabase precomputed datasets. Open connection settings.';
+    if (label) label.textContent = `RDS · ${state === 'online' ? 'Online' : state === 'offline' ? 'Offline' : 'Checking'}`;
+    badge.title = 'AWS RDS live database status. Click to select cloud or local backend.';
   }
 
   async function refreshConnections() {
-    const selected = profile();
-    if (!selected || document.hidden) return;
+    if (!profile() || document.hidden) return;
     const other = document.getElementById('alternate-backend');
-    const isLocal = selected === 'local';
-    const otherUrl = isLocal ? sameOrigin() : localStorage.getItem(LOCAL_URL_KEY);
-    const otherName = isLocal ? 'AWS' : 'Local';
-    async function health(url) {
-      if (!url) return 'Unset';
-      try {
-        const data = await probe(url, '/api/connection-health');
-        return data.connected ? 'Online' : 'Unknown';
-      } catch { return 'Unreachable'; }
-    }
+    const supabase = document.getElementById('supabase-status-badge');
+    const supabaseText = document.getElementById('supabase-status-text');
     await Promise.all([
-      health(baseUrl()).then(status => {
-        if (profile() === selected) updateBadge(status === 'Online' ? 'online' : 'offline');
+      probe(sameOrigin(), '/api/admin/control/storage').then(data => {
+        updateBadge(data.stores?.primary?.state === 'online' ? 'online' : 'offline');
+        const state = data.stores?.supabase?.state || 'unconfigured';
+        if (supabase) supabase.dataset.state = state === 'online' ? 'online' : 'offline';
+        if (supabaseText) supabaseText.textContent = `Supabase · ${state === 'online' ? 'Online' : state === 'unconfigured' ? 'Not set' : 'Offline'}`;
+      }).catch(() => {
+        updateBadge('offline');
+        if (supabase) supabase.dataset.state = 'offline';
+        if (supabaseText) supabaseText.textContent = 'Supabase · Unknown';
       }),
-      health(otherUrl).then(status => {
-        if (!other || profile() !== selected) return;
-        other.textContent = `${otherName} · ${status}`;
-        other.title = `${otherName} backend: ${status.toLowerCase()}`;
+      (async () => {
+        const localUrl = localStorage.getItem(LOCAL_URL_KEY);
+        if (!localUrl) return 'Unset';
+        try { return (await probe(localUrl, '/api/connection-health')).connected ? 'Online' : 'Unknown'; }
+        catch { return 'Unreachable'; }
+      })().then(status => {
+        if (!other) return;
+        other.textContent = `Local · ${status}`;
+        other.title = `Local backend: ${status.toLowerCase()}`;
       }),
     ]);
   }

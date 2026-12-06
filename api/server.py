@@ -523,11 +523,16 @@ def connection_health():
 def status(pipeline: str = Query("384d"), dataset: str = Query("default")):
     """Engine health-check + metadata directly from PostgreSQL."""
     with SessionLocal() as db:
-        schema = resolve_schema(db, dataset)
-        set_search_path(db, schema)
-        total = ArticleRepository.count_articles(db)
-        secs = ArticleRepository.get_sections(db)
-        ds_info = DatasetRepository.get_dataset(db, dataset)
+        identity = DatasetRepository.get_dataset_identity(db, dataset)
+        if not identity and dataset != "default":
+            raise HTTPException(status_code=404, detail="Dataset not found.")
+        if identity:
+            set_search_path(db, identity["schema_name"])
+            total = ArticleRepository.count_articles(db)
+            secs = ArticleRepository.get_sections(db)
+            ds_info = DatasetRepository.get_dataset(db, dataset)
+        else:
+            total, secs, ds_info = 0, [], None
     ds_key = (dataset or "default").strip()
     active_rec = _recommenders.get(ds_key) or rec
     return {
@@ -1346,6 +1351,9 @@ def sections(pipeline: str = Query("384d"), dataset: str = Query("default")):
     m_ver = pipeline.lower()
     identity = _get_dataset_identity(dataset)
     if not identity:
+        if dataset == "default":
+            return {"sections": [], "subsections": [], "section_subsections": {},
+                    "pipeline": m_ver, "dataset": dataset}
         raise HTTPException(status_code=404, detail="Dataset not found.")
     try:
         with SessionLocal() as db:

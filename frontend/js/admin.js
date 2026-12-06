@@ -41,16 +41,9 @@ const AdminControl = (() => {
         ? `${mb(cached.used_bytes)} MB used · ${mb(limit)} MB Free allowance`
         : cached.state === 'unconfigured' ? 'Not configured' : 'Unreachable';
       el('admin-live-storage').textContent = stores.primary.state === 'online' ? `${mb(stores.primary.used_bytes)} MB used` : 'Unreachable';
-      if (cachedStoreId) {
-        const registry = await Api.listDatasets('cached');
-        const legacy = (registry.datasets || []).filter(d => d.database_store === 'primary');
-        const legacyArticles = legacy.reduce((sum, d) => sum + Number(d.article_count || 0), 0);
-        el('admin-storage-routing').textContent = legacy.length
-          ? `${legacy.length} existing precomputed dataset${legacy.length === 1 ? '' : 's'} (${legacyArticles.toLocaleString()} articles) remain on AWS RDS. New precomputed datasets go to Supabase.`
-          : 'All precomputed datasets use Supabase.';
-      } else {
-        el('admin-storage-routing').textContent = 'Both pipelines currently use the primary database.';
-      }
+      el('admin-storage-routing').textContent = cachedStoreId
+        ? 'Precomputed datasets use Supabase only. AWS RDS serves live datasets only.'
+        : 'Both pipelines currently use the primary database.';
     } catch {
       cachedStoreId = null;
       meter.hidden = true;
@@ -59,9 +52,72 @@ const AdminControl = (() => {
     }
   }
 
+  async function refreshDatasets() {
+    const body = el('admin-datasets-body');
+    if (!body) return;
+    try {
+      const response = await Api.listDatasets();
+      body.replaceChildren();
+      const datasets = response.datasets || [];
+      if (!datasets.length) {
+        const row = body.insertRow();
+        const cell = row.insertCell();
+        cell.colSpan = 4;
+        cell.textContent = 'No datasets created yet.';
+      }
+      for (const dataset of datasets) {
+        const row = body.insertRow();
+        const name = row.insertCell();
+        const title = document.createElement('strong');
+        title.textContent = dataset.name || dataset.id;
+        const id = document.createElement('div');
+        id.className = 'job-id';
+        id.textContent = dataset.id;
+        name.append(title, id);
+        const store = dataset.database_store === 'supabase' ? 'Supabase · precomputed'
+          : ConnectionManager.profile() === 'local' ? 'Local PostgreSQL · live' : 'AWS RDS · live';
+        row.insertCell().textContent = store;
+        row.insertCell().textContent = Number(dataset.article_count || 0).toLocaleString();
+        const action = row.insertCell();
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-sm admin-danger';
+        button.textContent = dataset.is_protected ? 'Protected' : 'Delete';
+        button.disabled = Boolean(dataset.is_protected);
+        if (!button.disabled) button.addEventListener('click', async () => {
+          if (!window.confirm(`Permanently delete "${dataset.name || dataset.id}" from ${store}? This removes all of its articles and recommendations.`)) return;
+          button.disabled = true;
+          try {
+            await Api.deleteDataset(dataset.id);
+            el('admin-action-message').textContent = `Deleted ${dataset.name || dataset.id} from ${store}.`;
+            await refreshDatasets();
+            await Promise.all([window.Editor?.loadPrecomputedDatasets?.(), window.Editor?.loadLiveDatasets?.()]);
+          } catch (err) {
+            button.disabled = false;
+            el('admin-action-message').textContent = err.message;
+          }
+        });
+        action.append(button);
+      }
+      if (response.unavailable_stores?.length) {
+        const row = body.insertRow();
+        const cell = row.insertCell();
+        cell.colSpan = 4;
+        cell.textContent = `Unavailable database: ${response.unavailable_stores.join(', ')}.`;
+      }
+    } catch (err) {
+      body.replaceChildren();
+      const row = body.insertRow();
+      const cell = row.insertCell();
+      cell.colSpan = 4;
+      cell.textContent = `Could not load datasets: ${err.message}`;
+    }
+  }
+
   async function refresh(refreshBilling = false) {
     if (!unlocked()) return false;
     await refreshStorage();
+    await refreshDatasets();
     try {
       const data = await Api.adminStatus(token(), refreshBilling);
       el('admin-auth-error').textContent = '';

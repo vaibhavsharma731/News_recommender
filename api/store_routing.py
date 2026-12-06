@@ -1,34 +1,21 @@
 """Select the physical database before opening a session, including on worker threads."""
 from fastapi import Request
 from fastapi.responses import JSONResponse
-from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from db import connection
-from db.runtime_settings import get_runtime_setting, set_runtime_setting
-
-
-def _default_key():
-    return "default_dataset_store_" + connection.store_id(connection.engine)
 
 
 def refresh_default_store():
-    with connection.use_store("live"), connection.SessionLocal() as db:
-        legacy = db.scalar(text("SELECT 1 FROM public.datasets WHERE pipeline_type='cached' LIMIT 1"))
-    store = "live" if legacy else "cached"
-    with connection.use_store("cached"), connection.SessionLocal() as db:
-        set_runtime_setting(db, _default_key(), store)
-    return store
+    """The compatibility alias always belongs to the cached database in split mode."""
+    return "cached"
 
 
 def dataset_store(dataset):
-    if dataset and dataset != "default":
-        return "cached" if dataset.strip().startswith(("sb:", "ds_sb_")) else "live"
-    # Existing RDS cached datasets predate the split. Preserve the oldest cached alias.
-    with connection.use_store("cached"), connection.SessionLocal() as db:
-        saved = get_runtime_setting(db, _default_key())
-    return saved if saved in ("live", "cached") else refresh_default_store()
+    key = (dataset or "default").strip()
+    if key == "default":
+        return "cached"
+    return "cached" if key.startswith(("sb:", "ds_sb_")) else "live"
 
 
 async def bind_database(request: Request, call_next):
@@ -70,7 +57,7 @@ async def bind_database(request: Request, call_next):
             if dataset and dataset.strip() != "default":
                 store = dataset_store(dataset)
             else:
-                store = await run_in_threadpool(dataset_store, "default")
+                store = dataset_store("default")
         elif path.startswith("/api/monitoring/"):
             store = "cached" if query.get("store") == "cached" else "live"
         with connection.use_store(store):

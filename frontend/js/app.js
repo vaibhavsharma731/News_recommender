@@ -387,6 +387,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       setEl('ov-cached-count', String(cached.length));
       setEl('ov-live-count', String(live.length));
       setEl('ov-total-articles', totalArticles.toLocaleString());
+      setEl('total-articles', `${totalArticles.toLocaleString()} stories`);
       setEl('ov-active-dataset-name', `Active: ${resolvedActive}`);
       setEl('ov-db-status', 'Online');
       setEl('ov-status-pg', 'DB: Connected');

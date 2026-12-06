@@ -41,13 +41,19 @@ class CloneDatasetPayload(BaseModel):
 def list_datasets(pipeline_type: Optional[str] = None):
     """List each registry independently so a stopped RDS cannot hide Supabase."""
     split = connection.cached_engine is not None
-    stores = ["live"] if not split or pipeline_type == "live" else ["cached", "live"]
+    if not split:
+        stores = ["live"]
+    elif pipeline_type in {"cached", "live"}:
+        stores = [pipeline_type]
+    else:
+        stores = ["cached", "live"]
     datasets, unavailable = [], []
     for store in stores:
         try:
             with connection.use_store(store), connection.SessionLocal() as db:
                 connection.set_search_path(db, "public")
-                rows = DatasetRepository.list_datasets(db, pipeline_type=pipeline_type)
+                requested_type = ("cached" if store == "cached" else "live") if split else pipeline_type
+                rows = DatasetRepository.list_datasets(db, pipeline_type=requested_type)
                 for row in rows:
                     row["database_store"] = "supabase" if store == "cached" else "primary"
                 datasets.extend(rows)
@@ -109,9 +115,6 @@ def delete_dataset(dataset_id: str, db: Session = Depends(get_db)):
         ds_info = DatasetRepository.get_dataset(db, dataset_id)
         DatasetRepository.delete_dataset(db, dataset_id)
         _invalidate(dataset_id)
-        if connection.cached_engine is not None and db.get_bind() is connection.engine and ds_info and ds_info["pipeline_type"] == "cached":
-            from api.store_routing import refresh_default_store
-            refresh_default_store()
         if ds_info and ds_info.get("schema_name") != dataset_id:
             _invalidate(ds_info["schema_name"])
         return {
@@ -136,16 +139,10 @@ def clone_articles(
     """
     try:
         from api.store_routing import dataset_store
-        source_store = dataset_store(payload.source_dataset_id) if connection.cached_engine is not None else "live"
-        with connection.use_store(source_store):
-            cross_store = connection.active_engine() is not db.get_bind()
-            if cross_store:
-                with connection.SessionLocal() as source:
-                    copied = DatasetRepository.clone_between_stores(
-                        source, db, payload.source_dataset_id, dataset_id, payload.with_embeddings)
-        if not cross_store:
-            copied = DatasetRepository.clone_articles(
-                db, payload.source_dataset_id, dataset_id, payload.with_embeddings)
+        if connection.cached_engine is not None and dataset_store(payload.source_dataset_id) != dataset_store(dataset_id):
+            raise ValueError("Cloning between live RDS and precomputed Supabase datasets is disabled.")
+        copied = DatasetRepository.clone_articles(
+            db, payload.source_dataset_id, dataset_id, payload.with_embeddings)
         _invalidate(dataset_id)
         return {
             "status": "success",

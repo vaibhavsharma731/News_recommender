@@ -56,10 +56,13 @@
 
         <div class="navbar-right">
           <button id="connection-status-badge" class="status-pill status-pill-button" type="button"
-            title="Select database connection (AWS RDS or Local PostgreSQL)">
+            title="AWS RDS live database status. Click to select cloud or local backend.">
             <span class="status-dot"></span>
-            <span id="connection-status-text">Checking DB</span>
+            <span id="connection-status-text">RDS · Checking</span>
           </button>
+          <span id="supabase-status-badge" class="status-pill" data-state="checking" title="Supabase precomputed database status">
+            <span class="status-dot"></span><span id="supabase-status-text">Supabase · Checking</span>
+          </span>
 
           <span id="worker-live-indicator" class="status-pill" aria-live="polite">Kaggle · Checking</span>
           <span id="alternate-backend" class="status-pill"></span>
@@ -1676,6 +1679,17 @@
                   <progress id="admin-storage-meter" aria-label="Supabase Free database usage" max="100" hidden></progress>
                   <p id="admin-storage-routing" class="admin-note" role="status"></p>
                   <p class="admin-note">The Supabase database stays online independently of the AWS RDS power control.</p>
+                </section>
+
+                <section class="admin-panel admin-panel-wide" aria-labelledby="admin-datasets-heading">
+                  <h2 id="admin-datasets-heading">Manage datasets</h2>
+                  <p>Delete a dataset from its own database. This removes its schema, articles, and saved recommendations.</p>
+                  <div class="rec-table-wrap">
+                    <table class="rec-table">
+                      <thead><tr><th>Dataset</th><th>Database</th><th>Articles</th><th>Action</th></tr></thead>
+                      <tbody id="admin-datasets-body"><tr><td colspan="4">Loading datasets…</td></tr></tbody>
+                    </table>
+                  </div>
                 </section>
                 <!-- AWS Infrastructure -->
                 <section class="admin-panel">

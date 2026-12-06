@@ -18,8 +18,7 @@ from __future__ import annotations
 import re
 import uuid
 from typing import Any, Dict, List, Optional
-from sqlalchemy import MetaData, select, text
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 import config
@@ -279,24 +278,6 @@ class DatasetRepository:
         db.delete(ds)
         db.commit()
         return True
-
-    @staticmethod
-    def clone_between_stores(source, target, source_id, target_id, with_embeddings):
-        """Stream articles between registered stores and commit the target only once."""
-        src = DatasetRepository.get_dataset_identity(source, source_id)
-        dst = DatasetRepository.get_dataset_identity(target, target_id)
-        if not src or not dst:
-            raise ValueError("Source or target dataset was not found.")
-        src_table = Article.__table__.to_metadata(MetaData(), schema=src["schema_name"])
-        dst_table = Article.__table__.to_metadata(MetaData(), schema=dst["schema_name"])
-        columns = [c for c in src_table.c if with_embeddings or c.name != "embedding"]
-        rows = source.execute(select(*columns).execution_options(yield_per=100)).mappings()
-        copied = 0
-        for batch in rows.partitions(100):
-            stmt = insert(dst_table).values([dict(row) for row in batch])
-            copied += target.execute(stmt.on_conflict_do_nothing(index_elements=["id"])).rowcount
-        target.commit()
-        return copied
 
     @staticmethod
     def clone_articles(
