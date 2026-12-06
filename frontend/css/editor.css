@@ -173,6 +173,16 @@
   color: var(--ink-primary);
   border-color: var(--border-strong);
 }
+.dataset-badge-supabase {
+  background: rgba(65, 101, 77, 0.1);
+  color: var(--status-success);
+  border-color: rgba(65, 101, 77, 0.3);
+}
+.dataset-badge-legacy {
+  color: var(--status-warning);
+  border-color: rgba(152, 98, 26, 0.35);
+  background: rgba(152, 98, 26, 0.06);
+}
 
 /* Stats Grid */
 .editor-stats-grid {

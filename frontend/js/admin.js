@@ -41,9 +41,16 @@ const AdminControl = (() => {
         ? `${mb(cached.used_bytes)} MB used · ${mb(limit)} MB Free allowance`
         : cached.state === 'unconfigured' ? 'Not configured' : 'Unreachable';
       el('admin-live-storage').textContent = stores.primary.state === 'online' ? `${mb(stores.primary.used_bytes)} MB used` : 'Unreachable';
-      el('admin-storage-routing').textContent = cachedStoreId
-        ? 'New precomputed datasets use Supabase. Existing datasets stay in their original database.'
-        : 'Both pipelines currently use the primary database.';
+      if (cachedStoreId) {
+        const registry = await Api.listDatasets('cached');
+        const legacy = (registry.datasets || []).filter(d => d.database_store === 'primary');
+        const legacyArticles = legacy.reduce((sum, d) => sum + Number(d.article_count || 0), 0);
+        el('admin-storage-routing').textContent = legacy.length
+          ? `${legacy.length} existing precomputed dataset${legacy.length === 1 ? '' : 's'} (${legacyArticles.toLocaleString()} articles) remain on AWS RDS. New precomputed datasets go to Supabase.`
+          : 'All precomputed datasets use Supabase.';
+      } else {
+        el('admin-storage-routing').textContent = 'Both pipelines currently use the primary database.';
+      }
     } catch {
       cachedStoreId = null;
       meter.hidden = true;
@@ -54,14 +61,14 @@ const AdminControl = (() => {
 
   async function refresh(refreshBilling = false) {
     if (!unlocked()) return false;
-    refreshStorage();
+    await refreshStorage();
     try {
       const data = await Api.adminStatus(token(), refreshBilling);
       el('admin-auth-error').textContent = '';
 
       const local = ConnectionManager.profile() === 'local';
-      state(el('admin-backend-state'), local ? 'Local · Online' : 'AWS · Online', true);
-      el('admin-active-connection').textContent = local ? 'Laptop backend → Local PostgreSQL' : 'Render backend → AWS RDS';
+      state(el('admin-backend-state'), local ? 'Laptop · Online' : 'Render · Online', true);
+      el('admin-active-connection').textContent = local ? 'Local PostgreSQL' : cachedStoreId ? 'Live: RDS · Saved: Supabase' : 'AWS RDS';
 
       const rds = data.rds || {};
       const [label, labelOnline] = rdsLabel(rds.status);

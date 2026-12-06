@@ -175,6 +175,10 @@
   flex-wrap: wrap;
   margin: 12px 0;
 }
+.admin-panel .wb-dialog-card { margin-top: 14px; }
+.admin-panel .wb-dialog-card h3 { font-family: var(--font-heading); font-size: 0.98rem; margin-bottom: 12px; }
+.admin-check { display: flex; align-items: center; gap: 8px; font-size: 0.84rem; margin: 10px 0; }
+.admin-check input { width: auto; }
 
 .admin-danger {
   color: var(--status-error);

@@ -14,9 +14,23 @@ const Editor = (() => {
   const liveRuns = {};                 // jobId -> activity/stuck tracking
   const precompLogged = new Set();
   let currentStudio = 'cached';
+  let cachedDatasets = [];
 
   const escHtml = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const storeLabel = d => ConnectionManager.profile() === 'local'
+    ? 'Local PostgreSQL'
+    : d.database_store === 'supabase' ? 'Supabase' : d.pipeline_type === 'cached' ? 'AWS RDS · legacy' : 'AWS RDS';
+
+  function syncCloneSources(targetId) {
+    if (!dom.cloneSourceSelect) return;
+    const target = cachedDatasets.find(d => d.id === targetId);
+    const sources = cachedDatasets.filter(d => d.id !== targetId && d.database_store === target?.database_store);
+    dom.cloneSourceSelect.innerHTML = sources.map(d =>
+      `<option value="${escHtml(d.id)}">${escHtml(d.name)} · ${escHtml(storeLabel(d))}</option>`
+    ).join('') || '<option value="">No other dataset in this database</option>';
+    if (dom.btnExecuteClone) dom.btnExecuteClone.disabled = !sources.length;
+  }
 
   // DOM elements cache
   const dom = {};
@@ -177,6 +191,7 @@ const Editor = (() => {
           b.textContent = active ? 'Active' : 'Select';
         });
         showToast(`Switched active precompute run to: ${dsId}`, 'info');
+        syncCloneSources(dsId);
         await refreshPrecompDbHealth();
         loadInspectorArticles();
         loadRecentPrecompJobs();
@@ -451,12 +466,14 @@ const Editor = (() => {
     try {
       const response = await Api.listDatasets('cached');
       const datasets = response.datasets || [];
-      const currentVal = dom.precompDsSelect?.value || datasets[0]?.id || '';
+      cachedDatasets = datasets;
+      const selectedId = dom.precompDsSelect?.value;
+      const currentVal = datasets.some(d => d.id === selectedId) ? selectedId : datasets[0]?.id || '';
 
       if (dom.precompDsSelect) {
         dom.precompDsSelect.innerHTML = datasets.map(d => `
           <option value="${escHtml(d.id)}" ${d.id === currentVal ? 'selected' : ''}>
-            ${escHtml(d.name)} (${escHtml(d.schema_name)})${d.is_protected ? ' [Protected]' : ''}
+            ${escHtml(d.name)} · ${escHtml(storeLabel(d))}${d.is_protected ? ' [Protected]' : ''}
           </option>
         `).join('') || '<option value="">Create a dataset for this pipeline</option>';
       }
@@ -464,7 +481,7 @@ const Editor = (() => {
       if (!hasDataset) {
         if (dom.precompSchemaBadge) dom.precompSchemaBadge.textContent = 'No dataset selected';
         if (dom.precompStatsInline) dom.precompStatsInline.textContent = '';
-        if (dom.recentJobsBody) dom.recentJobsBody.innerHTML = '<tr><td colspan="7">Create a dataset for this pipeline to begin.</td></tr>';
+        if (dom.recentJobsBody) dom.recentJobsBody.innerHTML = '<tr><td colspan="7">Create a dataset in System settings to begin.</td></tr>';
         for (const id of ['db-total-articles', 'db-total-vectors', 'db-total-recs', 'summary-uploads', 'summary-articles', 'summary-refreshed', 'summary-failed']) {
           const el = document.getElementById(id); if (el) el.textContent = '0';
         }
@@ -473,11 +490,7 @@ const Editor = (() => {
       if (dom.manualSubmitBtn) dom.manualSubmitBtn.disabled = !hasDataset;
       if (dom.precompUploadBtn) dom.precompUploadBtn.disabled = !hasDataset || !selectedPrecompFile;
 
-      if (dom.cloneSourceSelect) {
-        dom.cloneSourceSelect.innerHTML = datasets.map(d => `
-          <option value="${escHtml(d.id)}">${escHtml(d.name)} (${escHtml(d.schema_name)})</option>
-        `).join('');
-      }
+      syncCloneSources(currentVal);
 
       const cachedTable = document.getElementById('cached-datasets-table-body');
       if (cachedTable) {
@@ -485,13 +498,14 @@ const Editor = (() => {
           const active = d.id === currentVal;
           return `<tr>
             <td><strong>${escHtml(d.name || d.id)}</strong><div class="job-id">${escHtml(d.id)}${d.is_protected ? ' · Protected' : ''}</div></td>
+            <td><span class="dataset-badge ${d.database_store === 'supabase' ? 'dataset-badge-supabase' : 'dataset-badge-legacy'}">${escHtml(storeLabel(d))}</span></td>
             <td style="font-family:var(--font-mono);font-size:0.76rem;">${escHtml(d.schema_name)}</td>
             <td style="font-family:var(--font-mono);">${Number(d.article_count || 0).toLocaleString()}</td>
             <td style="font-family:var(--font-mono);">${Number(d.embedded_count ?? d.article_count ?? 0).toLocaleString()}</td>
               <td style="font-family:var(--font-mono);">${Number(d.recommendation_count || 0).toLocaleString()}</td>
             <td><button type="button" class="btn btn-sm wb-select-cached-ds" data-ds-id="${escHtml(d.id)}" ${active ? 'disabled' : ''}>${active ? 'Active' : 'Select'}</button></td>
           </tr>`;
-        }).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--ink-muted);padding:14px;">No saved datasets created yet.</td></tr>';
+        }).join('') : '<tr><td colspan="7" style="text-align:center;color:var(--ink-muted);padding:14px;">No saved datasets yet. Create one in System settings.</td></tr>';
         cachedTable.querySelectorAll('.wb-select-cached-ds').forEach(btn => {
           btn.addEventListener('click', () => {
             if (!dom.precompDsSelect) return;
@@ -515,7 +529,8 @@ const Editor = (() => {
     try {
       const res = await Api.listDatasets('live');
       const datasets = res.datasets || [];
-      const currentVal = dom.liveDsSelect?.value || (datasets[0] ? datasets[0].id : '');
+      const selectedId = dom.liveDsSelect?.value;
+      const currentVal = datasets.some(d => d.id === selectedId) ? selectedId : datasets[0]?.id || '';
 
       if (dom.liveDsSelect) {
         if (!datasets.length) {
@@ -523,7 +538,7 @@ const Editor = (() => {
         } else {
           dom.liveDsSelect.innerHTML = datasets.map(d => `
             <option value="${escHtml(d.id)}" ${d.id === currentVal ? 'selected' : ''}>
-              ${escHtml(d.name)} (${escHtml(d.schema_name)})
+              ${escHtml(d.name)} · ${escHtml(storeLabel(d))}
             </option>
           `).join('');
         }
@@ -535,13 +550,14 @@ const Editor = (() => {
           const active = d.id === currentVal;
           return `<tr>
             <td><strong>${escHtml(d.name || d.id)}</strong><div class="job-id">${escHtml(d.id)}</div></td>
+            <td><span class="dataset-badge">${escHtml(storeLabel(d))}</span></td>
             <td style="font-family:var(--font-mono);font-size:0.76rem;">${escHtml(d.schema_name)}</td>
             <td style="font-family:var(--font-mono);">${Number(d.article_count || 0).toLocaleString()}</td>
             <td style="font-family:var(--font-mono);">${Number(d.embedded_count ?? d.article_count ?? 0).toLocaleString()}</td>
             <td style="font-family:var(--font-mono);">Runtime</td>
             <td><button type="button" class="btn btn-sm wb-select-live-ds" data-ds-id="${escHtml(d.id)}" ${active ? 'disabled' : ''}>${active ? 'Active' : 'Select'}</button></td>
           </tr>`;
-        }).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--ink-muted);padding:14px;">No live corpora created yet.</td></tr>';
+        }).join('') : '<tr><td colspan="7" style="text-align:center;color:var(--ink-muted);padding:14px;">No live corpora created yet.</td></tr>';
         liveTable.querySelectorAll('.wb-select-live-ds').forEach(btn => {
           btn.addEventListener('click', () => {
             if (!dom.liveDsSelect) return;

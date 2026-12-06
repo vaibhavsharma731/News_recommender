@@ -746,8 +746,8 @@
                     style="font-family:var(--font-mono);font-size:0.76rem;color:var(--ink-secondary);"></span>
                 </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button id="btn-show-clone-dataset" class="btn btn-sm" type="button">Clone into selected dataset</button>
 
-                  <button id="btn-show-clone-dataset" class="btn btn-sm" type="button">Clone dataset</button>
                   <button id="btn-delete-precomp-dataset" class="btn btn-sm" type="button"
                     style="color:var(--status-error);">Delete</button>
                   <button id="btn-refresh-datasets" class="btn btn-sm" type="button">Refresh</button>
@@ -758,13 +758,14 @@
               <div class="datasets-table-card" style="margin-bottom:14px;">
                 <div class="datasets-table-head">
                   <h3>Saved Datasets Registry</h3>
-                  <span style="font-size:0.78rem;color:var(--ink-secondary);">Precomputed recommendation schemas</span>
+                  <span style="font-size:0.78rem;color:var(--ink-secondary);">Existing saved datasets may still be on RDS. New datasets use Supabase.</span>
                 </div>
                 <div class="rec-table-wrap">
                   <table class="rec-table">
                     <thead>
                       <tr>
                         <th>Dataset</th>
+                        <th>Stored on</th>
                         <th>Schema</th>
                         <th>Articles</th>
                         <th>Vectors</th>
@@ -774,7 +775,7 @@
                     </thead>
                     <tbody id="cached-datasets-table-body">
                       <tr>
-                        <td colspan="6" style="text-align:center;color:var(--ink-muted);padding:14px;">Loading datasets…
+                        <td colspan="7" style="text-align:center;color:var(--ink-muted);padding:14px;">Loading datasets…
                         </td>
                       </tr>
                     </tbody>
@@ -782,16 +783,11 @@
                 </div>
               </div>
 
-              <!-- Collapsible Create / Clone Dialogs -->
-
-                <label style="display:flex;align-items:center;gap:8px;font-size:0.84rem;margin-bottom:10px;">
-                  <input type="checkbox" id="clone-with-embeddings" checked /> Copy stored embeddings
-                </label>
-                <div style="display:flex;gap:8px;">
-                  <button type="button" id="btn-execute-clone" class="btn btn-primary btn-sm">Clone into New
-                    Dataset</button>
-                  <button type="button" id="btn-cancel-clone" class="btn btn-sm">Cancel</button>
-                </div>
+              <div id="clone-dataset-form-card" class="wb-dialog-card hidden">
+                <h3>Clone saved dataset</h3>
+                <div class="form-group"><label for="clone-source-dataset-select">Source dataset</label><select id="clone-source-dataset-select" class="select-input"></select></div>
+                <label class="admin-check"><input type="checkbox" id="clone-with-embeddings" checked /> Copy stored embeddings</label>
+                <div class="admin-actions"><button type="button" id="btn-execute-clone" class="btn btn-primary btn-sm">Clone into selected dataset</button><button type="button" id="btn-cancel-clone" class="btn btn-sm">Cancel</button></div>
               </div>
 
               <div class="editor-stats-grid">
@@ -1087,6 +1083,7 @@
                     <thead>
                       <tr>
                         <th>Dataset</th>
+                        <th>Stored on</th>
                         <th>Schema</th>
                         <th>Articles</th>
                         <th>Vectors</th>
@@ -1096,15 +1093,19 @@
                     </thead>
                     <tbody id="live-datasets-table-body">
                       <tr>
-                        <td colspan="6" style="text-align:center;color:var(--ink-muted);padding:14px;">Loading live
+                        <td colspan="7" style="text-align:center;color:var(--ink-muted);padding:14px;">Loading live
                           datasets…</td>
                       </tr>
                     </tbody>
                   </table>
                 </div>
               </div>
-
-
+              <div class="editor-stats-grid">
+                <div class="editor-stat-card">
+                  <div class="stat-label">Corpus Articles</div>
+                  <div class="stat-value" id="live-db-total-articles">—</div>
+                  <span id="live-pg-status-badge" class="stat-badge ready">PostgreSQL</span>
+                </div>
                 <div class="editor-stat-card">
                   <div class="stat-label">HNSW Vectors</div>
                   <div class="stat-value" id="live-db-total-vectors">—</div>
@@ -1604,7 +1605,7 @@
             <div>
               <div class="admin-status-strip">
                 <div>
-                  <span>Active database</span>
+                  <span>Data stores</span>
                   <strong id="admin-active-connection">—</strong>
                 </div>
                 <div>
@@ -1622,75 +1623,47 @@
               </div>
 
               <div class="admin-control-grid">
-                <section class="admin-panel"><h2>Database mode</h2><p>Cloud uses RDS for live and Supabase for precomputed articles. Local uses your laptop backend for both.</p><div class="admin-actions"><button id="admin-mode-cloud" class="btn btn-sm" type="button">Use cloud</button><button id="admin-mode-local" class="btn btn-sm" type="button">Use local</button></div><p id="admin-mode-status" role="status"></p></section>
-                <section class="admin-panel"><h2>Create datasets</h2><div class="admin-actions"><button id="admin-create-cached" class="btn btn-sm" type="button">Create precomputed</button><button id="admin-create-live" class="btn btn-sm" type="button">Create live</button></div></section>
-              <div id="create-dataset-form-card" class="wb-dialog-card hidden">
-                <h3 style="font-family:var(--font-heading);font-size:1rem;font-weight:700;margin-bottom:10px;">Create
-                  Saved Dataset</h3>
-                <form id="create-dataset-form" class="manual-form">
-                  <div class="form-row">
-                    <div class="form-group">
-                      <label for="new-ds-id">Dataset ID (slug)</label>
-                      <input id="new-ds-id" class="select-input" type="text" required
-                        placeholder="e.g. edition_march_2026" />
-                    </div>
-                    <div class="form-group">
-                      <label for="new-ds-name">Display Name</label>
-                      <input id="new-ds-name" class="select-input" type="text" required
-                        placeholder="e.g. Edition March 2026" />
-                    </div>
+                <section class="admin-panel">
+                  <h2>Database routing</h2>
+                  <p>Cloud reads live datasets from AWS RDS and new precomputed datasets from Supabase. Local connects to your laptop backend.</p>
+                  <div class="admin-actions">
+                    <button id="admin-mode-cloud" class="btn btn-sm" type="button">Use cloud</button>
+                    <button id="admin-mode-local" class="btn btn-sm" type="button">Use local</button>
+                    <button id="admin-change-connection" class="btn btn-sm" type="button">Local address…</button>
                   </div>
-                  <div class="form-group">
-                    <label for="new-ds-desc">Description</label>
-                    <input id="new-ds-desc" class="select-input" type="text" placeholder="Optional notes" />
-                  </div>
-                  <div style="display:flex;gap:8px;margin-top:8px;">
-                    <button type="submit" class="btn btn-primary btn-sm">Create</button>
-                    <button type="button" id="btn-cancel-create-ds" class="btn btn-sm">Cancel</button>
-                  </div>
-                </form>
-              </div>
+                  <p id="admin-mode-status" role="status"></p>
+                </section>
 
-              <div id="clone-dataset-form-card" class="wb-dialog-card hidden">
-                <h3 style="font-family:var(--font-heading);font-size:1rem;font-weight:700;margin-bottom:10px;">Clone
-                  Saved Dataset</h3>
-                <div class="form-group" style="margin-bottom:8px;">
-                  <label for="clone-source-dataset-select">Source dataset to clone</label>
-                  <select id="clone-source-dataset-select" class="select-input"></select>
-                </div>
-              <div id="create-live-dataset-form-card" class="wb-dialog-card hidden">
-                <h3 style="font-family:var(--font-heading);font-size:1rem;font-weight:700;margin-bottom:10px;">Create
-                  Live Corpus Dataset</h3>
-                <form id="create-live-dataset-form" class="manual-form">
-                  <div class="form-row">
-                    <div class="form-group">
-                      <label for="new-live-ds-id">Dataset ID (slug)</label>
-                      <input id="new-live-ds-id" class="select-input" type="text" required
-                        placeholder="e.g. live_archive_2026" />
-                    </div>
-                    <div class="form-group">
-                      <label for="new-live-ds-name">Display Name</label>
-                      <input id="new-live-ds-name" class="select-input" type="text" required
-                        placeholder="e.g. Live Archive 2026" />
-                    </div>
+                <section class="admin-panel">
+                  <h2>Create a dataset</h2>
+                  <p>Choose the pipeline. New precomputed datasets are stored on Supabase; new live datasets are stored on AWS RDS.</p>
+                  <div class="admin-actions">
+                    <button id="admin-create-cached" class="btn btn-sm" type="button">Precomputed · Supabase</button>
+                    <button id="admin-create-live" class="btn btn-sm" type="button">Live · AWS RDS</button>
                   </div>
-                  <div class="form-group">
-                    <label for="new-live-ds-desc">Description</label>
-                    <input id="new-live-ds-desc" class="select-input" type="text" placeholder="Optional description" />
+                  <div id="create-dataset-form-card" class="wb-dialog-card hidden">
+                    <h3>Create precomputed dataset on Supabase</h3>
+                    <form id="create-dataset-form" class="manual-form">
+                      <div class="form-row">
+                        <div class="form-group"><label for="new-ds-id">Dataset ID</label><input id="new-ds-id" class="select-input" type="text" required placeholder="e.g. edition_march_2026" /></div>
+                        <div class="form-group"><label for="new-ds-name">Display name</label><input id="new-ds-name" class="select-input" type="text" required placeholder="e.g. Edition March 2026" /></div>
+                      </div>
+                      <div class="form-group"><label for="new-ds-desc">Description</label><input id="new-ds-desc" class="select-input" type="text" placeholder="Optional notes" /></div>
+                      <div class="admin-actions"><button type="submit" class="btn btn-primary btn-sm">Create on Supabase</button><button type="button" id="btn-cancel-create-ds" class="btn btn-sm">Cancel</button></div>
+                    </form>
                   </div>
-                  <div style="display:flex;gap:8px;margin-top:8px;">
-                    <button type="submit" class="btn btn-primary btn-sm">Create</button>
-                    <button type="button" id="btn-cancel-create-live-ds" class="btn btn-sm">Cancel</button>
+                  <div id="create-live-dataset-form-card" class="wb-dialog-card hidden">
+                    <h3>Create live dataset on AWS RDS</h3>
+                    <form id="create-live-dataset-form" class="manual-form">
+                      <div class="form-row">
+                        <div class="form-group"><label for="new-live-ds-id">Dataset ID</label><input id="new-live-ds-id" class="select-input" type="text" required placeholder="e.g. live_archive_2026" /></div>
+                        <div class="form-group"><label for="new-live-ds-name">Display name</label><input id="new-live-ds-name" class="select-input" type="text" required placeholder="e.g. Live Archive 2026" /></div>
+                      </div>
+                      <div class="form-group"><label for="new-live-ds-desc">Description</label><input id="new-live-ds-desc" class="select-input" type="text" placeholder="Optional description" /></div>
+                      <div class="admin-actions"><button type="submit" class="btn btn-primary btn-sm">Create on AWS RDS</button><button type="button" id="btn-cancel-create-live-ds" class="btn btn-sm">Cancel</button></div>
+                    </form>
                   </div>
-                </form>
-              </div>
-
-              <div class="editor-stats-grid">
-                <div class="editor-stat-card">
-                  <div class="stat-label">Corpus Articles</div>
-                  <div class="stat-value" id="live-db-total-articles">—</div>
-                  <span id="live-pg-status-badge" class="stat-badge ready">PostgreSQL</span>
-                </div>
+                </section>
 
                 <section class="admin-panel" aria-labelledby="storage-heading">
                   <h2 id="storage-heading">Database storage</h2>
@@ -1698,33 +1671,12 @@
                     <div><dt>Precomputed · Supabase</dt><dd id="admin-cached-storage">Checking…</dd></div>
                     <div><dt id="admin-live-storage-label">Live · AWS RDS</dt><dd id="admin-live-storage">Checking…</dd></div>
                   </dl>
-                  <a class="btn btn-sm" href="https://supabase.com/dashboard/projects" target="_blank" rel="noopener">Supabase dashboard</a>
+                  <a class="btn btn-sm" href="https://supabase.com/dashboard/project/hwtpudyddiripvdfdqor" target="_blank" rel="noopener">Open Supabase project</a>
                   <button id="admin-verify-cached" class="btn btn-sm" type="button" hidden>Verify Supabase schema</button>
                   <progress id="admin-storage-meter" aria-label="Supabase Free database usage" max="100" hidden></progress>
                   <p id="admin-storage-routing" class="admin-note" role="status"></p>
-                  <details><summary>Set up separate databases</summary>
-                    <ol>
-                      <li>Create a dedicated Supabase Free project. Disable its Data API and enable the vector extension.</li>
-                      <li>In Supabase, open Connect and copy the PostgreSQL session pooler URI. Use the database password and SSL.</li>
-                      <li>In Render’s Environment tab, save the URI as <code>NEWSREC_CACHED_DATABASE_URL</code> and deploy. Keep <code>DATABASE_URL</code> pointing to RDS.</li>
-                      <li>For local live mode, configure the same cached URI on your laptop, restart NewsRec, and save the laptop backend under Change connection.</li>
-                    </ol>
-                  </details>
+                  <p class="admin-note">The Supabase database stays online independently of the AWS RDS power control.</p>
                 </section>
-                <!-- Database Connection -->
-                <section class="admin-panel">
-                  <div class="admin-panel-title">
-                    <div>
-                      <h2>Database connection</h2>
-                      <p>Switch active API backend between AWS RDS and local PostgreSQL.</p>
-                    </div>
-                  </div>
-                  <p id="admin-rds-detail" class="admin-note" style="margin-top:0;">—</p>
-                  <div class="admin-actions">
-                    <button id="admin-change-connection" class="btn btn-sm" type="button">Change connection…</button>
-                  </div>
-                </section>
-
                 <!-- AWS Infrastructure -->
                 <section class="admin-panel">
                   <div class="admin-panel-title">
@@ -1733,6 +1685,7 @@
                       <p>Monitor RDS instance power state and billing credits.</p>
                     </div>
                   </div>
+                  <p id="admin-rds-detail" class="admin-note">—</p>
                   <dl class="admin-metrics">
                     <div>
                       <dt>Monthly RDS estimate</dt>
@@ -1839,8 +1792,7 @@
   </div>
 
   <!-- Database Connection Chooser Dialog -->
-  <div id="connection-chooser" class="modal-backdrop hidden" role="dialog" aria-modal="true" <div
-    id="connection-chooser" class="modal-backdrop" hidden role="dialog" aria-modal="true"
+  <div id="connection-chooser" class="modal-backdrop hidden" role="dialog" aria-modal="true"
     aria-labelledby="connection-chooser-title">
     <div class="connection-modal">
       <button id="connection-chooser-close" class="connection-close" type="button" aria-label="Close">×</button>
@@ -1852,7 +1804,7 @@
       <div class="connection-options">
         <button id="choose-rds" class="connection-option" type="button">
           <strong>AWS RDS PostgreSQL</strong>
-          <span>Managed cloud database with shared saved &amp; live datasets.</span>
+          <span>Cloud backend: AWS RDS for live datasets and Supabase for new saved datasets.</span>
         </button>
 
         <div class="connection-option">
