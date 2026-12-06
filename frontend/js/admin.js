@@ -2,6 +2,11 @@ const AdminControl = (() => {
   const TOKEN_KEY = 'newsrec_admin_token';
   let timer = null;
   let cachedStoreId = null;
+  const unlocked = () => Boolean(token());
+  function access() {
+    el('admin-dashboard').classList.toggle('hidden', !unlocked());
+    el('admin-login').open = !unlocked();
+  }
 
   const el = id => document.getElementById(id);
   const token = () => sessionStorage.getItem(TOKEN_KEY) || '';
@@ -48,6 +53,7 @@ const AdminControl = (() => {
   }
 
   async function refresh(refreshBilling = false) {
+    if (!unlocked()) return false;
     refreshStorage();
     try {
       const data = await Api.adminStatus(token(), refreshBilling);
@@ -85,6 +91,7 @@ const AdminControl = (() => {
       el('admin-credit-remaining').textContent = credits.available ? money(credits.remaining) : 'Unavailable';
       el('admin-credit-expiry').textContent = credits.expires_at ? new Date(credits.expires_at).toLocaleDateString() : 'Unavailable';
       const costs = data.costs || {};
+      el('admin-rds-credit-used').textContent = costs.available ? money(costs.rds_credit_used) : 'Unavailable';
       el('admin-rds-cost').textContent = costs.available ? money(costs.rds_total_to_date) : 'Unavailable';
       const checkedAt = costs.checked_at || credits.checked_at || data.checked_at;
       el('admin-billing-freshness').textContent = checkedAt
@@ -139,6 +146,11 @@ const AdminControl = (() => {
   }
 
   function init() {
+    access();
+    el('admin-mode-cloud')?.addEventListener('click', () => ConnectionManager.select('rds'));
+    el('admin-mode-local')?.addEventListener('click', () => ConnectionManager.select('local', localStorage.getItem('newsrec_local_backend_url') || 'http://localhost:5000').catch(err => { el('admin-mode-status').textContent = err.message; }));
+    el('admin-create-cached')?.addEventListener('click', () => { const card = el('create-dataset-form-card'); card.classList.remove('hidden'); card.style.display = 'block'; });
+    el('admin-create-live')?.addEventListener('click', () => { const card = el('create-live-dataset-form-card'); card.classList.remove('hidden'); card.style.display = 'block'; });
     el('admin-verify-cached')?.addEventListener('click', async () => {
       try {
         await Api.dbInit('cached');
@@ -152,9 +164,10 @@ const AdminControl = (() => {
         await Api.adminAuthorize(supplied);
         sessionStorage.setItem(TOKEN_KEY, supplied);
         el('admin-token').value = '';
-        el('admin-login').open = false;
+        access();
       } catch (err) {
         sessionStorage.removeItem(TOKEN_KEY);
+        access();
         el('admin-auth-error').textContent = err.message;
         return;
       }

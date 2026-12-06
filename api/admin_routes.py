@@ -101,7 +101,16 @@ def _billing_status(ce, free, created, force: bool = False) -> dict:
         )
         rows = result["ResultsByTime"]
         total = sum(_money(row.get("Total", {}).get("UnblendedCost", {}).get("Amount")) for row in rows)
-        payload["costs"] = {
+        credits = ce.get_cost_and_usage(
+            TimePeriod={"Start": start, "End": (date.today() + timedelta(days=1)).isoformat()},
+            Granularity="MONTHLY", Metrics=["UnblendedCost"],
+            Filter={"And": [
+                {"Dimensions": {"Key": "SERVICE", "Values": ["Amazon Relational Database Service"]}},
+                {"Dimensions": {"Key": "RECORD_TYPE", "Values": ["Credit"]}},
+            ]},
+        )
+        credit_used = -sum(_money(row.get("Total", {}).get("UnblendedCost", {}).get("Amount")) for row in credits["ResultsByTime"])
+        payload["costs"] = {"rds_credit_used": round(credit_used, 4),
             "available": True,
             "rds_total_to_date": round(total, 4),
             "unit": "USD",

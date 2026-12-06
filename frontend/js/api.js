@@ -173,7 +173,7 @@ const ConnectionManager = (() => {
     await select('local', localUrl);
     return true;
   }
-  return {ready: () => readyPromise, apiBase, profile, show, updateBadge, updateWorkerIndicator, useLocalLive};
+  return {ready: () => readyPromise, apiBase, profile, show, select, updateBadge, updateWorkerIndicator, useLocalLive};
 })();
 
 const Api = (() => {
