@@ -32,6 +32,12 @@ const Editor = (() => {
     if (dom.btnExecuteClone) dom.btnExecuteClone.disabled = !sources.length;
   }
 
+  function syncCachedActions(targetId) {
+    const selected = cachedDatasets.find(d => d.id === targetId);
+    if (dom.btnCloneCorpus) dom.btnCloneCorpus.disabled = !selected;
+    if (dom.btnDeletePrecompRun) dom.btnDeletePrecompRun.disabled = !selected || Boolean(selected.is_protected);
+  }
+
   // DOM elements cache
   const dom = {};
 
@@ -192,6 +198,7 @@ const Editor = (() => {
         });
         showToast(`Switched active precompute run to: ${dsId}`, 'info');
         syncCloneSources(dsId);
+        syncCachedActions(dsId);
         await refreshPrecompDbHealth();
         loadInspectorArticles();
         loadRecentPrecompJobs();
@@ -489,8 +496,11 @@ const Editor = (() => {
       if (dom.precompDemoBtn) dom.precompDemoBtn.disabled = !hasDataset;
       if (dom.manualSubmitBtn) dom.manualSubmitBtn.disabled = !hasDataset;
       if (dom.precompUploadBtn) dom.precompUploadBtn.disabled = !hasDataset || !selectedPrecompFile;
+      const storageStatus = document.getElementById('db-storage-status');
+      if (storageStatus) storageStatus.textContent = hasDataset ? 'Active' : 'No dataset';
 
       syncCloneSources(currentVal);
+      syncCachedActions(currentVal);
 
       const cachedTable = document.getElementById('cached-datasets-table-body');
       if (cachedTable) {

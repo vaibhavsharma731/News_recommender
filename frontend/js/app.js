@@ -387,7 +387,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       setEl('ov-cached-count', String(cached.length));
       setEl('ov-live-count', String(live.length));
       setEl('ov-total-articles', totalArticles.toLocaleString());
-      setEl('total-articles', `${totalArticles.toLocaleString()} stories`);
       setEl('ov-active-dataset-name', `Active: ${resolvedActive}`);
       setEl('ov-db-status', 'Online');
       setEl('ov-status-pg', 'DB: Connected');
@@ -472,7 +471,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const engineNameEl = document.getElementById('engine-name');
     const totalArticlesEl = document.getElementById('total-articles');
     if (engineNameEl) engineNameEl.textContent = statusData.engine || 'PostgreSQL';
-    if (totalArticlesEl) totalArticlesEl.textContent = `${(statusData.total_articles || 0).toLocaleString()} stories`;
+    if (totalArticlesEl) totalArticlesEl.textContent = (statusData.total_articles || 0).toLocaleString();
 
     const sections = (sectionsData && sectionsData.sections) || [];
     State.set({ allSections: sections });
@@ -523,7 +522,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (State.get().activePrecompDataset !== id) return;
       State.set({engineInfo: data, allSections: data.sections});
       if (engineNameEl) engineNameEl.textContent = data.engine;
-      if (totalArticlesEl) totalArticlesEl.textContent = `${data.total_articles.toLocaleString()} stories`;
+      if (totalArticlesEl) totalArticlesEl.textContent = data.total_articles.toLocaleString();
       readerEmptyBanner?.classList.toggle('hidden', !data.database_empty);
       if (sectionFilter) {
         sectionFilter.replaceChildren(new Option('All', ''), ...data.sections.map(sec => new Option(titleCase(sec), sec)));
