@@ -29,11 +29,13 @@ const ConnectionManager = (() => {
   function updateBadge(state = 'checking') {
     const badge = document.getElementById('connection-status-badge');
     if (!badge) return;
-    const selected = profile() === 'local' ? 'Local' : 'AWS RDS';
+    const selected = profile() === 'local' ? 'Local' : 'Cloud';
     badge.dataset.state = state;
     const label = document.getElementById('connection-status-text');
     if (label) label.textContent = `${selected} · ${state === 'online' ? 'Online' : state === 'offline' ? 'Offline' : 'Checking'}`;
-    badge.title = `Selected backend: ${selected}. Open connection settings.`;
+    badge.title = profile() === 'local'
+      ? 'Selected backend: local computer. Open connection settings.'
+      : 'Cloud backend: AWS RDS live datasets and Supabase precomputed datasets. Open connection settings.';
   }
 
   async function refreshConnections() {
