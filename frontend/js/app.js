@@ -462,8 +462,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       statusData = statusRes;
       sectionsData = sectionsRes;
     } catch (e) {
-      statusData = await Api.status();
-      sectionsData = await Api.sections().catch(() => ({ sections: [] }));
+      statusData = {engine: "PostgreSQL", total_articles: 0};
+      sectionsData = {sections: []};
     }
 
     State.set({ engineInfo: statusData });

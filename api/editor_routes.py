@@ -9,6 +9,7 @@ import os
 import json
 import uuid
 import threading
+from contextvars import copy_context
 from pathlib import Path
 from typing import Optional, List, Any, Union
 import pandas as pd
@@ -20,7 +21,7 @@ from sqlalchemy import text
 import config
 from api.model_routes import require_models
 import time
-from db.connection import get_db, check_db_health, init_db, resolve_schema, set_search_path
+from db.connection import active_engine, cached_engine, get_db, check_db_health, init_db, resolve_schema, set_search_path
 from db.models import Article, IngestionJob
 from db import job_cancel
 from db.repository import ArticleRepository
@@ -134,7 +135,7 @@ class _LiveProgress:
     def start(self):
         self.flush()
         self._thread = threading.Thread(
-            target=self._beat, daemon=True, name=f"progress-{self.job_id}"
+            target=copy_context().run, args=(self._beat,), daemon=True, name=f"progress-{self.job_id}"
         )
         self._thread.start()
 
@@ -216,8 +217,8 @@ def _launch(db: Session, job_id: str, filename: str, csv_source: Path, dataset_i
         reverse_strategy="cached",
     )
     threading.Thread(
-        target=run_ingestion_pipeline,
-        args=(csv_source, job_id),
+        target=copy_context().run,
+        args=(run_ingestion_pipeline, csv_source, job_id),
         kwargs={**kwargs, "dataset_id": dataset_id},
         daemon=True,
     ).start()
@@ -290,7 +291,8 @@ async def upload_csv(
     if not safe_filename.lower().endswith(".csv"):
         raise HTTPException(status_code=400, detail="Only .csv files are supported.")
 
-    job_id = f"job_{uuid.uuid4().hex[:8]}"
+    prefix = "sb_job" if cached_engine is not None and active_engine() is cached_engine else "job"
+    job_id = f"{prefix}_{uuid.uuid4().hex[:8]}"
     saved_path = UPLOAD_DIR / f"{job_id}_{safe_filename}"
 
     # Safe chunked write with max size enforcement
@@ -456,8 +458,8 @@ def preprocess_live(payload: LivePreprocessPayload, db: Session = Depends(get_db
     set_search_path(db, schema)
     ArticleRepository.create_job(db, job_id=job_id, filename=f"live_preprocess_{target_ds}", pipeline_type="live")
     threading.Thread(
-        target=_run_live_preprocessing_worker,
-        args=(target_ds, job_id, payload.batch_size, payload.recompute_all),
+        target=copy_context().run,
+        args=(_run_live_preprocessing_worker, target_ds, job_id, payload.batch_size, payload.recompute_all),
         daemon=True,
     ).start()
     return {
@@ -677,8 +679,8 @@ async def upload_live_csv(
     ArticleRepository.create_job(db, job_id=job_id, filename=safe_filename, pipeline_type="live")
     _clear_cancel(job_id)  # fresh job id; drop any stale cancel marker
     threading.Thread(
-        target=_run_live_csv_worker,
-        args=(target_ds, job_id, saved_path, batch_size or 64),
+        target=copy_context().run,
+        args=(_run_live_csv_worker, target_ds, job_id, saved_path, batch_size or 64),
         daemon=True,
     ).start()
 
@@ -710,7 +712,8 @@ def ingest_default_dataset(
     if not default_csv.exists():
         raise HTTPException(status_code=404, detail="Default dataset file not found on server.")
 
-    job_id = f"job_demo_{uuid.uuid4().hex[:6]}"
+    prefix = "sb_job_demo" if cached_engine is not None and active_engine() is cached_engine else "job_demo"
+    job_id = f"{prefix}_{uuid.uuid4().hex[:6]}"
     _launch(db, job_id, "articles_clean_train_80.csv", default_csv, limit=limit,
             dataset_id=target_ds)
 

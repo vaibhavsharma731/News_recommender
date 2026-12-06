@@ -1412,6 +1412,9 @@
               <label style="font-size:0.82rem;display:flex;align-items:center;gap:6px;cursor:pointer;">
                 <input type="checkbox" id="mon-auto-refresh-toggle" /> Auto-refresh (5s)
               </label>
+              <label id="mon-store-field" hidden>Database
+                <select id="mon-store" class="select-input"><option value="live">Primary database</option><option value="cached">Supabase precomputed</option></select>
+              </label>
               <button id="mon-refresh-btn" class="btn btn-sm" type="button">Refresh Now</button>
             </div>
           </div>
@@ -1686,6 +1689,24 @@
               </div>
 
               <div class="admin-control-grid">
+                <section class="admin-panel" aria-labelledby="storage-heading">
+                  <h2 id="storage-heading">Database storage</h2>
+                  <dl class="admin-metrics">
+                    <div><dt>Precomputed · Supabase</dt><dd id="admin-cached-storage">Checking…</dd></div>
+                    <div><dt id="admin-live-storage-label">Live · AWS RDS</dt><dd id="admin-live-storage">Checking…</dd></div>
+                  </dl>
+                  <button id="admin-verify-cached" class="btn btn-sm" type="button" hidden>Verify Supabase schema</button>
+                  <progress id="admin-storage-meter" aria-label="Supabase Free database usage" max="100" hidden></progress>
+                  <p id="admin-storage-routing" class="admin-note" role="status"></p>
+                  <details><summary>Set up separate databases</summary>
+                    <ol>
+                      <li>Create a dedicated Supabase Free project. Disable its Data API and enable the vector extension.</li>
+                      <li>In Supabase, open Connect and copy the PostgreSQL session pooler URI. Use the database password and SSL.</li>
+                      <li>In Render’s Environment tab, save the URI as <code>NEWSREC_CACHED_DATABASE_URL</code> and deploy. Keep <code>DATABASE_URL</code> pointing to RDS.</li>
+                      <li>For local live mode, configure the same cached URI on your laptop, restart NewsRec, and save the laptop backend under Change connection.</li>
+                    </ol>
+                  </details>
+                </section>
                 <!-- Database Connection -->
                 <section class="admin-panel">
                   <div class="admin-panel-title">

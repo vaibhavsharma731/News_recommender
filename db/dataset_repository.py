@@ -18,12 +18,13 @@ from __future__ import annotations
 import re
 import uuid
 from typing import Any, Dict, List, Optional
-from sqlalchemy import text
+from sqlalchemy import MetaData, select, text
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 import config
 from .connection import ensure_live_story_search, ensure_precompute_candidate_cache, resolve_schema, set_search_path
-from .models import Dataset
+from .models import Article, Dataset
 
 
 def _slugify(text_val: str) -> str:
@@ -175,6 +176,20 @@ class DatasetRepository:
         schema_name = f"ds_{clean_type[:4]}_{slug}_{hex_suffix}"[:63]
         ds_id = dataset_id.strip() if dataset_id else f"{clean_type}_{slug}_{hex_suffix}"[:64]
 
+        from . import connection
+        if connection.cached_engine is not None:
+            secondary = db.get_bind() is connection.cached_engine
+            if secondary != (clean_type == "cached"):
+                raise ValueError("Pipeline type does not match this database.")
+            if secondary:
+                # Keep provider identity across API requests, workers and server restarts.
+                schema_name = f"ds_sb_{slug}_{hex_suffix}"[:63]
+                ds_id = "sb:" + ds_id.removeprefix("sb:")
+                if len(ds_id) > 64:
+                    raise ValueError("Cached dataset ID exceeds 64 characters including sb: prefix.")
+            elif ds_id.startswith(("sb:", "ds_sb_")):
+                raise ValueError("This dataset ID prefix belongs to cached storage.")
+
         if db.query(Dataset).filter(Dataset.id == ds_id).first():
             raise ValueError(f"Dataset ID '{ds_id}' already exists.")
 
@@ -264,6 +279,24 @@ class DatasetRepository:
         db.delete(ds)
         db.commit()
         return True
+
+    @staticmethod
+    def clone_between_stores(source, target, source_id, target_id, with_embeddings):
+        """Stream articles between registered stores and commit the target only once."""
+        src = DatasetRepository.get_dataset_identity(source, source_id)
+        dst = DatasetRepository.get_dataset_identity(target, target_id)
+        if not src or not dst:
+            raise ValueError("Source or target dataset was not found.")
+        src_table = Article.__table__.to_metadata(MetaData(), schema=src["schema_name"])
+        dst_table = Article.__table__.to_metadata(MetaData(), schema=dst["schema_name"])
+        columns = [c for c in src_table.c if with_embeddings or c.name != "embedding"]
+        rows = source.execute(select(*columns).execution_options(yield_per=100)).mappings()
+        copied = 0
+        for batch in rows.partitions(100):
+            stmt = insert(dst_table).values([dict(row) for row in batch])
+            copied += target.execute(stmt.on_conflict_do_nothing(index_elements=["id"])).rowcount
+        target.commit()
+        return copied
 
     @staticmethod
     def clone_articles(

@@ -687,6 +687,14 @@ const Monitoring = (() => {
   }
 
   async function init() {
+    document.getElementById('mon-store')?.addEventListener('change', () => {
+      currentPage = 1;
+      selectedRecordIds.clear();
+      refreshAll();
+    });
+    Api.databaseConfig().then(data => {
+      document.getElementById('mon-store-field').hidden = !data.split;
+    }).catch(() => {});
     cacheDom();
     bindEvents();
   }

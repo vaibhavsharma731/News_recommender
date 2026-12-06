@@ -7,6 +7,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from db import connection
+from sqlalchemy.exc import SQLAlchemyError
 from db.connection import get_db
 from db.dataset_repository import DatasetRepository
 from src import model_registry
@@ -36,10 +38,26 @@ class CloneDatasetPayload(BaseModel):
 
 
 @router.get("")
-def list_datasets(pipeline_type: Optional[str] = None, db: Session = Depends(get_db)):
-    """List all available datasets with live article, embedding, and recommendation counts."""
-    datasets = DatasetRepository.list_datasets(db, pipeline_type=pipeline_type)
-    return {"datasets": datasets, "total": len(datasets)}
+def list_datasets(pipeline_type: Optional[str] = None):
+    """List each registry independently so a stopped RDS cannot hide Supabase."""
+    split = connection.cached_engine is not None
+    stores = ["live"] if not split or pipeline_type == "live" else ["cached", "live"]
+    datasets, unavailable = [], []
+    for store in stores:
+        try:
+            with connection.use_store(store), connection.SessionLocal() as db:
+                connection.set_search_path(db, "public")
+                rows = DatasetRepository.list_datasets(db, pipeline_type=pipeline_type)
+                for row in rows:
+                    row["database_store"] = "supabase" if store == "cached" else "primary"
+                datasets.extend(rows)
+        except SQLAlchemyError:
+            unavailable.append(store)
+        finally:
+            connection.reset_search_path()
+    if len(unavailable) == len(stores):
+        raise HTTPException(503, detail="Selected database is unavailable.")
+    return {"datasets": datasets, "total": len(datasets), "unavailable_stores": unavailable}
 
 
 @router.post("")
@@ -59,6 +77,7 @@ def create_dataset(payload: CreateDatasetPayload, db: Session = Depends(get_db))
             dataset_id=payload.dataset_id,
             pipeline_type=pipeline_type,
         )
+        _invalidate(ds["id"])
         return {
             "status": "success",
             "message": f"Isolated dataset '{ds['name']}' created successfully.",
@@ -90,6 +109,9 @@ def delete_dataset(dataset_id: str, db: Session = Depends(get_db)):
         ds_info = DatasetRepository.get_dataset(db, dataset_id)
         DatasetRepository.delete_dataset(db, dataset_id)
         _invalidate(dataset_id)
+        if connection.cached_engine is not None and db.get_bind() is connection.engine and ds_info and ds_info["pipeline_type"] == "cached":
+            from api.store_routing import refresh_default_store
+            refresh_default_store()
         if ds_info and ds_info.get("schema_name") != dataset_id:
             _invalidate(ds_info["schema_name"])
         return {
@@ -113,12 +135,17 @@ def clone_articles(
     Enables testing new recommendation logic on an identical article corpus.
     """
     try:
-        copied = DatasetRepository.clone_articles(
-            db,
-            source_id=payload.source_dataset_id,
-            target_id=dataset_id,
-            with_embeddings=payload.with_embeddings,
-        )
+        from api.store_routing import dataset_store
+        source_store = dataset_store(payload.source_dataset_id) if connection.cached_engine is not None else "live"
+        with connection.use_store(source_store):
+            cross_store = connection.active_engine() is not db.get_bind()
+            if cross_store:
+                with connection.SessionLocal() as source:
+                    copied = DatasetRepository.clone_between_stores(
+                        source, db, payload.source_dataset_id, dataset_id, payload.with_embeddings)
+        if not cross_store:
+            copied = DatasetRepository.clone_articles(
+                db, payload.source_dataset_id, dataset_id, payload.with_embeddings)
         _invalidate(dataset_id)
         return {
             "status": "success",

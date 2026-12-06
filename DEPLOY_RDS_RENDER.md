@@ -158,3 +158,34 @@ The RDS login is also read-only, providing a second safety layer.
 3. Restore it to a new empty RDS database or during a planned maintenance window.
 4. Re-run `deploy/rds/create_reader.sql` after restoring new dataset schemas.
 5. Never upload `.env`, database dumps, CSV datasets, or model caches to GitHub.
+# Optional split storage for precomputed and live datasets
+
+Keep `DATABASE_URL` on the live PostgreSQL database. Set
+`NEWSREC_CACHED_DATABASE_URL` to a dedicated Supabase Free project to route new
+precomputed datasets there. Leave it unset for the existing single-database setup.
+
+1. Create a Supabase Free project, disable the Data API for this backend-only
+   project, and enable the `vector` extension. NewsRec creates its own dataset
+   schemas and shared registry tables.
+2. Open **Connect → Session pooler**. Use port 5432, the database password
+   (URL-encoded if needed), and `sslmode=require`. Save the URI as a secret in
+   the Render service’s Environment settings. Deploy and open **System settings
+   → Database storage** to verify the connection and used bytes. The Supabase
+   meter compares the entire database with the Free plan allowance.
+3. Create a precomputed dataset in the editor. The returned dataset ID begins
+   with `sb:` and polling, ingestion, and reader requests use that ID.
+   Live datasets continue to use the primary connection. Existing RDS datasets
+   keep their IDs and data. A cross-store clone copies articles and optional
+   vectors. Run precomputation on the destination to generate its results.
+4. To use your laptop for live datasets during an RDS stop, configure its
+   primary database locally and set the same Supabase session-pooler URI on the
+   laptop. Start the updated backend, select it once under **Change connection**,
+   and return to the cloud profile. **Stop RDS** then checks the saved laptop
+   backend and switches this browser if its cached store matches. The laptop
+   serves its own live articles. Switch back to the cloud profile to control RDS.
+
+AWS can restart a stopped instance after seven days and continues billing for
+retained storage. Supabase Free can pause after a week of inactivity.
+See [RDS stop behavior](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_StopInstance.html),
+[Supabase pricing](https://supabase.com/pricing), and
+[Supabase connection modes](https://supabase.com/docs/guides/database/connecting-to-postgres).

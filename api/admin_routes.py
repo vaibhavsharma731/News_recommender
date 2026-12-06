@@ -12,7 +12,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 import config
-from db.connection import SessionLocal
+from db.connection import SessionLocal, store_storage, cached_store_id, use_store
 from db.runtime_settings import set_runtime_setting
 from src import model_registry
 
@@ -119,6 +119,12 @@ def _billing_status(ce, free, created, force: bool = False) -> dict:
     return {**payload, "from_cache": False}
 
 
+@router.get("/storage")
+def storage_status():
+    return {"stores": store_storage(), "cached_store_id": cached_store_id(),
+            "free_plan_limit_bytes": 500_000_000}
+
+
 @router.get("/status")
 def control_status(
     refresh_billing: bool = Query(False),
@@ -195,7 +201,7 @@ def connect_worker(payload: WorkerPayload, x_admin_token: str | None = Header(No
         if not url:
             raise HTTPException(status_code=409, detail="Set a worker URL before reconnecting.")
         result = model_registry.server_models.configure_remote(url)
-        with SessionLocal() as db:
+        with use_store("cached"), SessionLocal() as db:
             set_runtime_setting(db, "remote_model_url", config.REMOTE_MODEL_URL)
         return result
     except (ValueError, ConnectionError) as exc:

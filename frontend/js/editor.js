@@ -488,7 +488,7 @@ const Editor = (() => {
             <td style="font-family:var(--font-mono);font-size:0.76rem;">${escHtml(d.schema_name)}</td>
             <td style="font-family:var(--font-mono);">${Number(d.article_count || 0).toLocaleString()}</td>
             <td style="font-family:var(--font-mono);">${Number(d.embedded_count ?? d.article_count ?? 0).toLocaleString()}</td>
-            <td style="font-family:var(--font-mono);">${Number(d.rec_count || 0).toLocaleString()}</td>
+              <td style="font-family:var(--font-mono);">${Number(d.recommendation_count || 0).toLocaleString()}</td>
             <td><button type="button" class="btn btn-sm wb-select-cached-ds" data-ds-id="${escHtml(d.id)}" ${active ? 'disabled' : ''}>${active ? 'Active' : 'Select'}</button></td>
           </tr>`;
         }).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--ink-muted);padding:14px;">No saved datasets created yet.</td></tr>';

@@ -98,9 +98,10 @@ const ConnectionManager = (() => {
       if (!loopback && !/^https:\/\//i.test(target)) {
         throw new Error('Choose localhost or enter the HTTPS address of your laptop backend.');
       }
-      await probe(target);
+      await probe(target, '/api/connection-health');
       localStorage.setItem(LOCAL_URL_KEY, target);
     }
+    if (previousUrl !== target) sessionStorage.removeItem('newsrec_admin_token');
     localStorage.setItem(PROFILE_KEY, nextProfile);
     updateBadge('checking');
     refreshConnections();
@@ -164,7 +165,15 @@ const ConnectionManager = (() => {
     indicator.setAttribute('aria-label', label);
   }
 
-  return {ready: () => readyPromise, apiBase, profile, show, updateBadge, updateWorkerIndicator};
+  async function useLocalLive(cachedStoreId) {
+    const localUrl = localStorage.getItem(LOCAL_URL_KEY);
+    if (!localUrl || !cachedStoreId || profile() === 'local') return false;
+    const status = await probe(localUrl, '/api/connection-health');
+    if (!status.connected || status.cached_store_id !== cachedStoreId) return false;
+    await select('local', localUrl);
+    return true;
+  }
+  return {ready: () => readyPromise, apiBase, profile, show, updateBadge, updateWorkerIndicator, useLocalLive};
 })();
 
 const Api = (() => {
@@ -178,6 +187,9 @@ const Api = (() => {
   async function _fetch(path, opts = {}) {
     let res;
     try {
+      if (path.startsWith('/monitoring/') && document.getElementById('mon-store')?.value === 'cached') {
+        path += (path.includes('?') ? '&' : '?') + 'store=cached';
+      }
       const method = String(opts.method || 'GET').toUpperCase();
       const headers = method === 'GET' || method === 'HEAD'
         ? {'Content-Type': 'application/json', ...(opts.headers || {})}
@@ -295,8 +307,8 @@ const Api = (() => {
     return _fetch(`/db/health?dataset=${encodeURIComponent(ds)}`);
   }
 
-  async function dbInit() {
-    return _fetch('/db/init', { method: 'POST' });
+  async function dbInit(store = 'live') {
+    return _fetch(`/db/init?store=${encodeURIComponent(store)}`, { method: 'POST' });
   }
 
   async function dbClear(dataset = 'default') {
@@ -556,6 +568,8 @@ const Api = (() => {
     adminRdsAction,
     adminAuthorize,
     adminConnectWorker,
+    databaseConfig: () => _fetch('/database-config'),
+    storageStatus: () => _fetch('/admin/control/storage', {cache: 'no-store'}),
   };
 })();
 

@@ -94,17 +94,36 @@ _reload_lock = threading.Lock()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    from db.connection import cached_engine, use_store, init_db
+    if cached_engine is not None:
+        with use_store("cached"):
+            try:
+                init_db()
+            except Exception:
+                print("[Startup] Cached database unavailable; live database remains independent.")
     try:
         ensure_schema()  # idempotent: adds new columns to existing tables if needed
     except Exception as e:
         print(f"[Startup] Schema check skipped: {e}")
+    if cached_engine is not None:
+        from api.store_routing import refresh_default_store
+        try:
+            refresh_default_store()
+        except Exception:
+            print("[Startup] Using the last recorded default dataset location.")
 
     # Remember the Admin-selected Kaggle worker across Render restarts without
     # loading either neural model during startup.
     try:
         from db.runtime_settings import get_runtime_setting
-        with SessionLocal() as db:
+        with use_store("cached"), SessionLocal() as db:
             saved_worker = get_runtime_setting(db, "remote_model_url")
+            if not saved_worker and cached_engine is not None:
+                with use_store("live"), SessionLocal() as legacy:
+                    saved_worker = get_runtime_setting(legacy, "remote_model_url")
+                if saved_worker:
+                    from db.runtime_settings import set_runtime_setting
+                    set_runtime_setting(db, "remote_model_url", saved_worker)
             if saved_worker:
                 config.REMOTE_MODEL_URL = saved_worker.rstrip("/")
     except Exception as e:
@@ -155,6 +174,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+from api.store_routing import bind_database
+app.middleware("http")(bind_database)
 
 # Include Database, Editor, Monitoring, and Dataset Routers
 app.include_router(editor_router)
@@ -479,13 +501,20 @@ def _result_json(result, method: str, active_rec=None) -> dict:
 
 # ─── API Routes ──────────────────────────────────────────────────────────────
 
+@app.get("/api/database-config")
+def database_config():
+    from db.connection import cached_engine
+    return {"split": cached_engine is not None}
+
+
 @app.get("/api/connection-health")
 def connection_health():
     """Probe PostgreSQL without resolving a dataset or loading its corpus."""
     try:
         with SessionLocal() as db:
             db.execute(text("SELECT 1"))
-        return {"connected": True}
+        from db.connection import cached_store_id
+        return {"connected": True, "cached_store_id": cached_store_id()}
     except Exception:
         raise HTTPException(status_code=503, detail="Database unavailable.")
 

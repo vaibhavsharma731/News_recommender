@@ -4,6 +4,10 @@ Database connection, session management, and extension initialization.
 import re
 import os
 import threading
+import hashlib
+from contextvars import ContextVar
+from contextlib import contextmanager
+from sqlalchemy.engine import make_url
 from typing import Dict, Any, Generator, Optional, Union
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker, declarative_base
@@ -31,20 +35,20 @@ Base = declarative_base()
 try:
     engine = create_engine(
         DATABASE_URL,
+        connect_args={"connect_timeout": 4},
         pool_size=10,
         max_overflow=20,
         pool_pre_ping=True,  # checks liveness before giving connections
     )
-    SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 except Exception as e:
+    if os.getenv("NEWSREC_CACHED_DATABASE_URL"):
+        raise RuntimeError("Invalid primary database configuration for split mode.") from e
     # Try fallback to standard postgresql://
     try:
         alt_url = f"postgresql://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
         engine = create_engine(alt_url, pool_pre_ping=True)
-        SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     except Exception as e2:
         engine = None
-        SessionLocal = None
         print(f"[DB Warning] Could not initialize engine: {e2}")
 
 
@@ -63,15 +67,91 @@ def _schema_for_thread() -> str:
     return getattr(_schema_ctx, "schema", "public")
 
 
-if engine is not None:
-    @event.listens_for(engine, "checkout")
+# A request (and each worker it spawns) owns one physical database binding.
+# Without a second DSN, existing installations retain their single database.
+_cached_url = os.getenv("NEWSREC_CACHED_DATABASE_URL")
+cached_engine = None
+if _cached_url:
+    cached_url = make_url(_cached_url)
+    if cached_url.host and cached_url.host.endswith(".supabase.com"):
+        if cached_url.port == 6543:
+            raise RuntimeError("Use the Supabase session pooler on port 5432.")
+        if cached_url.query.get("sslmode") not in ("require", "verify-ca", "verify-full"):
+            cached_url = cached_url.update_query_dict({"sslmode": "require"})
+    primary_url = engine.url
+    if (cached_url.host, cached_url.port or 5432, cached_url.database) == (
+        primary_url.host, primary_url.port or 5432, primary_url.database
+    ):
+        raise RuntimeError("Cached and live stores must use distinct databases.")
+    cached_engine = create_engine(cached_url, pool_pre_ping=True, pool_size=3, max_overflow=2,
+                                  connect_args={"connect_timeout": 4})
+_store = ContextVar("newsrec_database", default="live")
+_primary_session = sessionmaker(bind=engine) if engine is not None else None
+_cached_session = sessionmaker(bind=cached_engine) if cached_engine is not None else None
+
+
+def active_engine():
+    return cached_engine if _store.get() == "cached" and cached_engine is not None else engine
+
+
+def store_id(pool):
+    if pool is None:
+        return None
+    url = pool.url
+    address = repr((url.host, url.port, url.database, url.username))
+    return hashlib.sha256(address.encode()).hexdigest()[:24]
+
+
+def cached_store_id():
+    return store_id(cached_engine)
+
+
+def store_storage():
+    """Report whole-database bytes, including catalog, indexes and TOAST data."""
+    stores = {}
+    for name, pool in (("primary", engine), ("supabase", cached_engine)):
+        if pool is None:
+            stores[name] = {"state": "unconfigured"}
+            continue
+        try:
+            with pool.connect() as conn:
+                used = conn.scalar(text("SELECT pg_database_size(current_database())"))
+            stores[name] = {"state": "online", "used_bytes": int(used)}
+        except Exception:
+            stores[name] = {"state": "unreachable"}
+    return stores
+
+
+@contextmanager
+def use_store(store):
+    token = _store.set(store)
+    try:
+        yield
+    finally:
+        _store.reset(token)
+
+
+def _routed_session(**kwargs):
+    factory = _cached_session if _store.get() == "cached" else _primary_session
+    return factory(**kwargs)
+
+
+SessionLocal = _routed_session if cached_engine is not None else _primary_session
+
+
+def _install_search_path(pool, secondary):
+    @event.listens_for(pool, "checkout")
     def _apply_search_path_on_checkout(dbapi_conn, connection_record, connection_proxy=None):
         schema = _schema_for_thread()
-        cur = dbapi_conn.cursor()
-        try:
-            cur.execute(f'SET search_path TO "{schema}", public')
-        finally:
-            cur.close()
+        with dbapi_conn.cursor() as cur:
+            extensions = ", extensions" if secondary else ""
+            cur.execute(f'SET search_path TO "{schema}", public{extensions}')
+
+
+if engine is not None:
+    _install_search_path(engine, False)
+if cached_engine is not None:
+    _install_search_path(cached_engine, True)
 
 
 def set_search_path(session_or_conn, schema: str = "public") -> str:
@@ -83,7 +163,8 @@ def set_search_path(session_or_conn, schema: str = "public") -> str:
     """
     safe_schema = re.sub(r"[^a-zA-Z0-9_]", "", str(schema or "public").strip()) or "public"
     _schema_ctx.schema = safe_schema
-    session_or_conn.execute(text(f'SET search_path TO {safe_schema}, public'))
+    extensions = ", extensions" if cached_engine is not None and active_engine() is cached_engine else ""
+    session_or_conn.execute(text(f'SET search_path TO {safe_schema}, public{extensions}'))
     return safe_schema
 
 
@@ -116,6 +197,8 @@ def resolve_schema(session_or_conn, dataset_id_or_schema: Optional[str] = None) 
             return str(row[0])
     except Exception:
         pass
+    if cached_engine is not None:
+        raise ValueError("Dataset is unavailable or unregistered in the selected database.")
     if target == "default":
         return "public"
     # Sanitize and fallback to clean identifier
@@ -124,7 +207,7 @@ def resolve_schema(session_or_conn, dataset_id_or_schema: Optional[str] = None) 
 
 def get_db() -> Generator:
     """FastAPI dependency for obtaining a database session."""
-    if SessionLocal is None:
+    if active_engine() is None:
         raise RuntimeError("Database engine is not configured.")
     db = SessionLocal()
     try:
@@ -139,6 +222,7 @@ def check_db_health() -> Dict[str, Any]:
     """
     Check if PostgreSQL is reachable and whether the pgvector extension is installed.
     """
+    engine = active_engine()
     health = {
         "connected": False,
         "database": DB_NAME,
@@ -294,12 +378,13 @@ def ensure_precompute_candidate_cache(session_or_conn, schema: str) -> None:
 
 def ensure_schema() -> bool:
     """Idempotent, lightweight migrations (safe on every startup and ingestion)."""
+    engine = active_engine()
     if not engine:
         return False
     try:
         from . import models  # noqa: register models with Base
         with engine.begin() as conn:
-            conn.execute(text('SET LOCAL search_path TO public'))
+            conn.execute(text('SET LOCAL search_path TO public, extensions'))
             Base.metadata.create_all(bind=conn)
     except Exception as e:
         print(f"[DB Schema] Table verification notice: {e}")
@@ -400,6 +485,7 @@ def ensure_live_story_search(db, schema: str) -> None:
 
 def ensure_dataset_schemas() -> int:
     """Migrate every registered isolated schema without creating shared tables there."""
+    engine = active_engine()
     if not engine:
         return 0
     migrated = 0
@@ -470,6 +556,7 @@ def init_db():
     """
     Ensures the pgvector extension is created and all declared tables exist.
     """
+    engine = active_engine()
     health = check_db_health()
     if not health["connected"]:
         print(f"[DB Init Error] Database connection failed: {health['error']}")
@@ -486,7 +573,8 @@ def init_db():
     # Import models so Base has them registered before create_all
     from . import models  # noqa
     Base.metadata.create_all(bind=engine)
-    ensure_schema()
+    if not ensure_schema():
+        return False
     print("[DB Init] All database tables created successfully.")
     return True
 

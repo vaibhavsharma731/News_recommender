@@ -1,6 +1,7 @@
 const AdminControl = (() => {
   const TOKEN_KEY = 'newsrec_admin_token';
   let timer = null;
+  let cachedStoreId = null;
 
   const el = id => document.getElementById(id);
   const token = () => sessionStorage.getItem(TOKEN_KEY) || '';
@@ -19,7 +20,35 @@ const AdminControl = (() => {
     backing_up: ['Online · Backing up', true],
   })[String(status || '').replace('-', '_')] || [status || 'Unknown', false];
 
+  async function refreshStorage() {
+    const local = ConnectionManager.profile() === 'local';
+    el('admin-live-storage-label').textContent = local ? 'Live · Local PostgreSQL' : 'Live · AWS RDS';
+    const meter = el('admin-storage-meter');
+    const mb = bytes => (bytes / 1e6).toLocaleString(undefined, {maximumFractionDigits: 1});
+    try {
+      const {stores, cached_store_id, free_plan_limit_bytes: limit} = await Api.storageStatus();
+      cachedStoreId = cached_store_id;
+      el('admin-verify-cached').hidden = !cachedStoreId;
+      const cached = stores.supabase;
+      meter.hidden = cached.state !== 'online';
+      if (!meter.hidden) meter.value = 100 * cached.used_bytes / limit;
+      el('admin-cached-storage').textContent = cached.state === 'online'
+        ? `${mb(cached.used_bytes)} MB used · ${mb(limit)} MB Free allowance`
+        : cached.state === 'unconfigured' ? 'Not configured' : 'Unreachable';
+      el('admin-live-storage').textContent = stores.primary.state === 'online' ? `${mb(stores.primary.used_bytes)} MB used` : 'Unreachable';
+      el('admin-storage-routing').textContent = cachedStoreId
+        ? 'New precomputed datasets use Supabase. Existing datasets stay in their original database.'
+        : 'Both pipelines currently use the primary database.';
+    } catch {
+      cachedStoreId = null;
+      meter.hidden = true;
+      el('admin-cached-storage').textContent = el('admin-live-storage').textContent = 'Unavailable';
+      el('admin-storage-routing').textContent = 'Unable to check database configuration.';
+    }
+  }
+
   async function refresh(refreshBilling = false) {
+    refreshStorage();
     try {
       const data = await Api.adminStatus(token(), refreshBilling);
       el('admin-auth-error').textContent = '';
@@ -75,12 +104,21 @@ const AdminControl = (() => {
       el('admin-action-message').textContent = 'Enter the admin token above to control RDS.';
       return;
     }
-    if (action === 'stop' && !window.confirm('Stop AWS RDS now? Reader features using RDS will be offline until it starts again.')) return;
+    if (action === 'stop') {
+      const detail = cachedStoreId
+        ? 'Supabase stays available. This browser will switch to local live datasets if your saved laptop backend uses the same Supabase project.'
+        : 'Datasets on RDS will be offline until it starts again.';
+      if (!window.confirm(`Stop AWS RDS now? ${detail}`)) return;
+    }
     const message = el('admin-action-message');
     message.textContent = `${action === 'start' ? 'Starting' : 'Stopping'} RDS…`;
     try {
       const result = await Api.adminRdsAction(token(), action);
       message.textContent = `RDS is ${result.status}. Status will refresh automatically.`;
+      if (action === 'stop' && cachedStoreId) {
+        const switched = await ConnectionManager.useLocalLive(cachedStoreId).catch(() => false);
+        if (!switched) message.textContent += ' Supabase remains available. To use local live datasets, connect a laptop backend configured with the same Supabase project.';
+      }
       await refresh(false);
     } catch (err) { message.textContent = err.message; }
   }
@@ -101,6 +139,13 @@ const AdminControl = (() => {
   }
 
   function init() {
+    el('admin-verify-cached')?.addEventListener('click', async () => {
+      try {
+        await Api.dbInit('cached');
+        el('admin-action-message').textContent = 'Supabase schema verified.';
+        await refreshStorage();
+      } catch (err) { el('admin-action-message').textContent = err.message; }
+    });
     el('admin-unlock')?.addEventListener('click', async () => {
       const supplied = el('admin-token').value;
       try {
