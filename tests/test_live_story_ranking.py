@@ -438,3 +438,71 @@ def test_compact_lexical_scores_match_postgres(live_dataset, terms):
         rows = ArticleRepository.retrieve_live_story_candidates(
             db, story_terms=terms, source_id="source", section="india", branch_limit=4)
         assert [(r["id"], r["lexical_score"]) for r in rows] == list(expected)
+
+
+def test_signal_extraction_handles_acronyms_idf_and_clean_phrases():
+    from src.story_signals import STORY_SIGNAL_VERSION, extract_story_signals, focused_story_query
+
+    signals = extract_story_signals(
+        "RBI and SEBI tighten AI norms in Vikrant Massey's new EV venture. In Mumbai",
+        "New rules apply to EV startups and AI lending.",
+        idf_lookup={"rbi": 5.2, "sebi": 5.0, "startups": 2.1, "rules": 1.1},
+        corpus_n=1000,
+    )
+    assert signals["signal_version"] == STORY_SIGNAL_VERSION
+    assert "rbi" in signals["terms"]
+    assert "sebi" in signals["terms"]
+    assert "ai" in signals["terms"]
+    assert "ev" in signals["terms"]
+    assert all("'" not in p and "." not in p for p in signals["terms"])
+    assert "vikrant massey" in signals["terms"]
+
+    lex_q, _ = focused_story_query(
+        ["vikrant massey's", "new smartphone essentials. the", "battery", "smartphone"],
+        include_phrase_words=True,
+    )
+    assert "'s'" not in lex_q
+    assert "vikrant" in lex_q and "massey" in lex_q
+    assert "battery" in lex_q
+
+
+def test_lexical_only_mode_and_diagnostics_return_relevant_stories(live_dataset):
+    resp = client.post("/api/recommend", json={
+        "article_id": "source",
+        "dataset": live_dataset,
+        "candidate_strategy": "lexical_only",
+        "top_k": 5,
+        "fresh_live_run": True,
+        "as_of": "2026-11-22T00:00:00Z",
+    })
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    ids = [r["article"]["id"] for r in data["recommendations"]]
+    assert "same_2026" in ids
+    assert "same_2015" in ids
+    assert "politics" not in ids
+    diag = data["retrieval_diagnostics"]
+    assert diag["gin_hit_count"] >= 2
+    assert diag["lexical_only_candidate_count"] >= 2
+    assert isinstance(diag["eligibility_rejections"], dict)
+    for rec in data["recommendations"]:
+        sb = rec["evidence"]["score_breakdown"]
+        assert sb["lexical_normalized"] > 0.0
+        assert sb["lexical_contribution"] > 0.0
+
+
+def test_versioned_backfill_updates_stale_rows_without_touching_embeddings(live_dataset):
+    from src.story_signals import STORY_SIGNAL_VERSION
+
+    with SessionLocal() as db:
+        ds = DatasetRepository.get_dataset(db, live_dataset)
+        set_search_path(db, ds["schema_name"])
+        before_emb = db.scalar(text("SELECT embedding::text FROM articles WHERE id='source'"))
+        db.execute(text("UPDATE articles SET story_signal_version = 'v1_old' WHERE id='source'"))
+        db.commit()
+        updated = ArticleRepository.backfill_story_metadata(db, batch_size=10)
+        assert updated == 1
+        assert ArticleRepository.backfill_story_metadata(db, batch_size=10) == 0
+        row = db.execute(text("SELECT story_signal_version, embedding::text FROM articles WHERE id='source'")).one()
+        assert row[0] == STORY_SIGNAL_VERSION
+        assert row[1] == before_emb

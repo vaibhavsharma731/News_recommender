@@ -75,11 +75,38 @@ def ensure_live_bm25(db, schema):
 
 def rank_candidates(db, ids, terms):
     """Return raw BM25 over the supplied IDs using corpus-wide statistics."""
+    clean_terms = [t for t in dict.fromkeys(str(x).lower() for x in (terms or [])) if 2 <= len(t) <= 100]
+    if not ids or not clean_terms:
+        return {}
     return dict(db.execute(text("""
         SELECT d.id, sum(ln(1+(c.n-f.df+0.5)/(f.df+0.5)) *
             (d.tf->>f.term)::float * (1+:k1) /
             ((d.tf->>f.term)::float + :k1*(1-:b+:b*d.dl*c.n::float/greatest(c.tokens,1))))
         FROM bm25_doc d CROSS JOIN bm25_corpus c JOIN bm25_df f ON f.term=ANY(:terms)
         WHERE d.id=ANY(:ids) AND d.tf ? f.term GROUP BY d.id
-    """), {"ids": ids, "terms": terms, "k1": config.LIVE_BM25_K1,
+    """), {"ids": ids, "terms": clean_terms, "k1": config.LIVE_BM25_K1,
            "b": config.LIVE_BM25_B}).all())
+
+
+def load_idf_lookup(db, terms=None):
+    """Return (idf_dict, corpus_n) from bm25_df/bm25_corpus when available, else (None, None)."""
+    has_df = db.scalar(text("SELECT to_regclass(format('%I.bm25_df', current_schema())) IS NOT NULL"))
+    if not has_df:
+        return None, None
+    corpus_n = int(db.scalar(text("SELECT coalesce(n, 0) FROM bm25_corpus LIMIT 1")) or 0)
+    if corpus_n <= 0:
+        return None, None
+    if terms is not None:
+        clean_terms = [t for t in dict.fromkeys(str(x).lower() for x in terms) if 2 <= len(t) <= 100]
+        if not clean_terms:
+            return {}, corpus_n
+        rows = db.execute(text("""
+            SELECT term, ln(1.0 + (:n - df + 0.5) / (df + 0.5)) AS idf
+            FROM bm25_df WHERE term = ANY(:terms)
+        """), {"n": corpus_n, "terms": clean_terms}).all()
+    else:
+        rows = db.execute(text("""
+            SELECT term, ln(1.0 + (:n - df + 0.5) / (df + 0.5)) AS idf
+            FROM bm25_df
+        """), {"n": corpus_n}).all()
+    return {r[0]: float(r[1]) for r in rows}, corpus_n

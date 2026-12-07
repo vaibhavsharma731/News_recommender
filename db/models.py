@@ -47,6 +47,7 @@ class Article(Base):
     story_terms_text = Column(Text, nullable=True)
     story_events = Column(ARRAY(Text), nullable=True, default=list)
     story_election_years = Column(ARRAY(Text), nullable=True, default=list)
+    story_signal_version = Column(String(32), nullable=True)
     text_embed = Column(Text, nullable=True)    # Preprocessed text passed to embedding model
     text_bm25 = Column(Text, nullable=True)     # Weighted text for BM25 keyword matching
     text_rerank = Column(Text, nullable=True)   # Truncated lead text for Cross-Encoder reranker

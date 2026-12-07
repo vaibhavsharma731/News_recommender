@@ -660,6 +660,7 @@ def clean_dataframe(raw_df: pd.DataFrame, with_rerank: bool = True, progress_cal
     clean_df["story_terms_text"] = [s["terms_text"] for s in signals]
     clean_df["story_events"] = [s["events"] for s in signals]
     clean_df["story_election_years"] = [s["election_years"] for s in signals]
+    clean_df["story_signal_version"] = [s.get("signal_version", "v2_idf_acronym") for s in signals]
 
     # Summary statistics logging: no silent truncation, clear visibility
     trunc_count = sum(is_truncated_list)

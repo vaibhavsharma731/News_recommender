@@ -26,20 +26,30 @@ def publication_year_bounds(year, zone):
 _LIVE_FILTERS = "AND (:exclude IS NULL OR id <> :exclude) AND (:section IS NULL OR section = :section)"
 
 
-def live_lexical_query(db, query, *, year_filter="", rank_arms=None):
+def live_lexical_query(db, query, *, year_filter="", rank_arms=None, use_weighted=False):
     """Build the lexical branch used by serving and EXPLAIN. Bind exclude, section and limit at execution."""
     params = {"q": query}
     compact = db.execute(text(
         "SELECT to_regclass(format('%I.article_story_search', current_schema())) IS NOT NULL"
     )).scalar()
+    has_weighted = bool(
+        use_weighted
+        and compact
+        and db.execute(text("""
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = current_schema()
+              AND table_name = 'article_story_search'
+              AND column_name = 'weighted_document'
+        """)).scalar()
+    )
     if compact:
         source = "article_story_search"
-        document = "document"
+        document = "weighted_document" if has_weighted else "document"
     else:
         source = "articles"
         document = "to_tsvector('simple', coalesce(story_terms_text, ''))"
 
-    if compact and rank_arms:
+    if compact and rank_arms and not has_weighted:
         params["arms"] = rank_arms
         params["vocab"] = sorted(set(re.findall("[a-z0-9]+", query)))
         # Rank every GIN match. For ranking, an arm containing an
@@ -398,6 +408,7 @@ class ArticleRepository:
                     "story_identifiers": signals["identifiers"], "story_terms": signals["terms"],
                     "story_terms_text": signals["terms_text"], "story_events": signals["events"],
                     "story_election_years": signals["election_years"],
+                    "story_signal_version": signals["signal_version"],
                 })
         update_cols = [column for column in rows[0].keys() if column != "id"]
         for i in range(0, len(rows), chunk):
@@ -429,19 +440,23 @@ class ArticleRepository:
         focus_lexical: bool = False, year: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         """Independent bounded HNSW, lexical, identifier and editorial-link branches."""
-        from src.story_signals import lexical_tsquery, focused_story_query
+        from src.story_signals import lexical_tsquery, focused_story_query, relaxed_story_tsquery
 
         vec = None
         if embedding is not None:
             raw = embedding.tolist() if hasattr(embedding, "tolist") else list(embedding)
             vec = "[" + ",".join(str(float(x)) for x in raw) + "]"
         if focus_lexical:
-            lex_q, rank_arms = focused_story_query(story_terms or [])
+            lex_q, rank_arms = focused_story_query(story_terms or [], include_phrase_words=True)
+            relaxed_q = relaxed_story_tsquery(story_terms or [], limit=6)
         else:
             lex_q, rank_arms = lexical_tsquery(story_terms or []), []
+            relaxed_q = ""
         identifiers = [str(x) for x in (story_identifiers or []) if str(x)]
         merged: Dict[str, Dict[str, Any]] = {}
         bm25_scores = None
+        self_bm25 = None
+        relaxed_fallback_used = False
 
         def add(rows, branch, score_key):
             for rank, row in enumerate(rows, start=1):
@@ -522,14 +537,45 @@ class ArticleRepository:
             if mark_stage:
                 mark_stage("dense")
         if lex_q:
-            sql, lex_params = live_lexical_query(db, lex_q, year_filter=year_filter, rank_arms=rank_arms)
-            rows = db.execute(text(sql), {**params, **lex_params}).fetchall()
+            has_weighted = bool(
+                focus_lexical
+                and db.execute(text("""
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = current_schema()
+                      AND table_name = 'article_story_search'
+                      AND column_name = 'weighted_document'
+                """)).scalar()
+            )
+            sql, lex_params = live_lexical_query(
+                db, lex_q, year_filter=year_filter, rank_arms=rank_arms, use_weighted=has_weighted
+            )
+            rows = list(db.execute(text(sql), {**params, **lex_params}).fetchall())
+            if focus_lexical and len(rows) < min(10, branch_limit) and relaxed_q and relaxed_q != lex_q:
+                rem_limit = max(1, branch_limit - len(rows))
+                rel_sql, rel_params = live_lexical_query(
+                    db, relaxed_q, year_filter=year_filter, rank_arms=None, use_weighted=has_weighted
+                )
+                rel_rows = db.execute(text(rel_sql), {**params, **rel_params, "limit": branch_limit}).fetchall()
+                seen_ids = {str(r.id) for r in rows}
+                from types import SimpleNamespace
+                for rr in rel_rows:
+                    if str(rr.id) not in seen_ids:
+                        rows.append(SimpleNamespace(id=rr.id, score=float(rr.score or 0.0) * 0.6))
+                        seen_ids.add(str(rr.id))
+                        relaxed_fallback_used = True
+                        if len(rows) >= branch_limit:
+                            break
             if rows and config.BUILD_LIVE_BM25 and db.scalar(text(
                 "SELECT to_regclass(format('%I.bm25_doc',current_schema())) IS NOT NULL"
             )):
                 from db.live_bm25 import rank_candidates
-                words = sorted(set(re.findall(r"[a-z0-9]+", lex_q)))
-                bm25_scores = rank_candidates(db, [r.id for r in rows], words)
+                raw_terms_str = " ".join(str(t) for t in (story_terms or [])) or lex_q
+                words = [w for w in dict.fromkeys(re.findall(r"[a-z0-9]+", raw_terms_str.lower())) if len(w) >= 2]
+                if not words:
+                    words = [w for w in dict.fromkeys(re.findall(r"[a-z0-9]+", lex_q.lower())) if len(w) >= 2]
+                bm25_ids = ([source_id] if source_id else []) + [r.id for r in rows]
+                bm25_scores = rank_candidates(db, bm25_ids, words)
+                self_bm25 = bm25_scores.get(source_id) if source_id else None
                 rows.sort(key=lambda r: -bm25_scores.get(r.id, 0.0))
             add(rows, "distinctive_lexical", "lexical_score")
             if mark_stage:
@@ -560,27 +606,44 @@ class ArticleRepository:
         if source_id and mark_stage:
             mark_stage("editorial_links")
 
-        # High-precision branches cannot be crowded out by dense topical neighbours.
-        ordered = sorted(merged.values(), key=lambda x: (
-            not (x["linked"] or x["identifier_score"] > 0), -x["rrf_score"], x["id"]
-        ))[:final_limit]
+        # High-precision branches and a bounded lexical reserve cannot be crowded out by dense neighbours.
+        priority_items = [
+            x for x in merged.values() if (x["linked"] or x["identifier_score"] > 0)
+        ]
+        priority_items.sort(key=lambda x: (-x["rrf_score"], x["id"]))
+        priority_ids = {x["id"] for x in priority_items}
+
+        lex_reserve_cap = min(15, max(5, final_limit // 5))
+        lex_items = [
+            x for x in merged.values()
+            if "distinctive_lexical" in x["branches"] and x["id"] not in priority_ids
+        ]
+        lex_items.sort(key=lambda x: (-x["rrf_score"], x["id"]))
+        lex_reserve = lex_items[:lex_reserve_cap]
+        reserved_ids = priority_ids | {x["id"] for x in lex_reserve}
+
+        rest = [x for x in merged.values() if x["id"] not in reserved_ids]
+        rest.sort(key=lambda x: (-x["rrf_score"], x["id"]))
+        ordered = (priority_items + lex_reserve + rest)[:final_limit]
         if not ordered:
             return []
         ids = [x["id"] for x in ordered]
-        # Score the same PostgreSQL query for every shortlisted article. This
-        # does not grant a lexical branch vote to an HNSW-only candidate.
+        # Score PostgreSQL lexical overlap for dense-only candidates too, without
+        # granting them a retrieval-branch vote.
         lexical_ids = [x["id"] for x in ordered if "distinctive_lexical" in x["branches"]]
+        eval_q = (relaxed_q or lex_q) if focus_lexical else lex_q
+        eval_mult = 0.6 if (focus_lexical and relaxed_q and relaxed_q != lex_q) else 1.0
         doc_sql = "to_tsvector('simple', coalesce(story_terms_text, ''))"
         query_sql = "to_tsquery('simple', :lex_q)"
         lexical_projection = (f"CASE WHEN id <> ALL(:lexical_ids) AND {doc_sql} @@ {query_sql} "
-                              f"THEN ts_rank_cd({doc_sql}, {query_sql}) ELSE 0 END"
-                              if lex_q and focus_lexical else "0")
+                              f"THEN ts_rank_cd({doc_sql}, {query_sql}) * :eval_mult ELSE 0 END"
+                              if eval_q and focus_lexical else "0")
         rows = db.execute(text(f"""
             SELECT id,title,description,section,subsection,date,url,image,page_views,unique_users,
                    linked_ids,is_live,vector_send(embedding) AS embedding,story_identifiers,story_terms,story_election_years,
                    {lexical_projection} AS exact_lexical
             FROM articles WHERE id = ANY(:ids)
-        """), {"ids": ids, "lex_q": lex_q, "lexical_ids": lexical_ids}).fetchall()
+        """), {"ids": ids, "lex_q": eval_q, "lexical_ids": lexical_ids, "eval_mult": eval_mult}).fetchall()
         article_map = {str(r.id): r for r in rows}
         source_vector = None if embedding is None else np.asarray(embedding, dtype=np.float32)
         source_norm = np.linalg.norm(source_vector) if source_vector is not None else 0
@@ -591,6 +654,8 @@ class ArticleRepository:
                 continue
             item["lexical_method"] = "candidate_bm25" if bm25_scores is not None else "ts_rank_cd"
             item["focused_query_run"] = bool(lex_q and focus_lexical)
+            item["relaxed_fallback_used"] = relaxed_fallback_used
+            item["self_bm25"] = self_bm25
             item["bm25_raw"] = (bm25_scores.get(item["id"], 0.0) if bm25_scores is not None
                                 and "distinctive_lexical" in item["branches"] else None)
             item["lexical_score"] = max(item["lexical_score"], float(r.exact_lexical))
@@ -627,21 +692,42 @@ class ArticleRepository:
         db.commit()
 
     @staticmethod
-    def backfill_story_metadata(db: Session, batch_size: int = 500) -> int:
-        """Idempotent/resumable live metadata backfill; embeddings are untouched."""
-        from src.story_signals import extract_story_signals
-        rows = (db.query(Article).filter(Article.story_terms_text.is_(None))
-                .order_by(Article.id).limit(batch_size)
-                .with_for_update(skip_locked=True).all())
+    def backfill_story_metadata(
+        db: Session,
+        batch_size: int = 500,
+        target_version: Optional[str] = None,
+        force: bool = False,
+    ) -> int:
+        """Versioned, resumable live metadata backfill; embeddings and HNSW are untouched."""
+        from src.story_signals import STORY_SIGNAL_VERSION, extract_story_signals
+        from db.live_bm25 import load_idf_lookup
+
+        version = target_version or STORY_SIGNAL_VERSION
+        query = db.query(Article)
+        if not force:
+            query = query.filter(
+                Article.story_terms_text.is_(None)
+                | Article.story_signal_version.is_(None)
+                | (Article.story_signal_version != version)
+            )
+        rows = query.order_by(Article.id).limit(batch_size).with_for_update(skip_locked=True).all()
         if not rows:
             return 0
+        idf_lookup, corpus_n = load_idf_lookup(db)
         payload = []
         for article in rows:
-            signals = extract_story_signals(article.title, article.description or "", article.body or "")
+            signals = extract_story_signals(
+                article.title,
+                article.description or "",
+                article.body or "",
+                idf_lookup=idf_lookup,
+                corpus_n=corpus_n,
+            )
             payload.append({
                 "id": article.id, "story_identifiers": signals["identifiers"],
                 "story_terms": signals["terms"], "story_terms_text": signals["terms_text"],
                 "story_events": signals["events"], "story_election_years": signals["election_years"],
+                "story_signal_version": version,
             })
         db.bulk_update_mappings(Article, payload)
         db.commit()

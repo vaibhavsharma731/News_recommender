@@ -736,6 +736,7 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
 
     eligible = []
     broader = []
+    eligibility_rejections: Dict[str, int] = {}
     source_terms = set(source["story_terms_list"])
     for cand in candidates:
         if str(cand["id"]) == str(source_art.id):
@@ -744,23 +745,29 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
         if cand_date and cand_date.tzinfo is None:
             cand_date = cand_date.replace(tzinfo=timezone.utc)
         if cand_date and cand_date > as_of:
+            eligibility_rejections["published after as_of"] = eligibility_rejections.get("published after as_of", 0) + 1
             continue
         match = classify_story_match(
             source, cand, float(cand.get("dense_score") or 0.0),
             float(cand.get("lexical_score") or 0.0), bool(cand.get("linked")),
+            lexical_only=lexical_only,
         )
         if not match["eligible"]:
             # Keep exact case/election matching strict. For ordinary reporting,
             # independent semantic and subject evidence can support further reading.
             overlap = source_terms.intersection(cand.get("story_terms_list") or [])
             dense = float(cand.get("dense_score") or 0)
+            lexical = float(cand.get("lexical_score") or 0)
             if (not source["story_identifiers"] and not source["story_election_years"]
-                    and dense >= 0.72 and overlap):
+                    and overlap and ((dense >= 0.72) or (lexical_only and lexical > 0))):
                 cand["qualification"] = {
-                    "class": "broader_topic", "strength": dense,
+                    "class": "broader_topic", "strength": dense if not lexical_only else min(1.0, lexical / (lexical + 0.15)),
                     "reason": "Similar coverage sharing story terms: " + ", ".join(sorted(overlap)[:5]),
                 }
                 broader.append(cand)
+            else:
+                reason_key = match.get("reason", "insufficient")
+                eligibility_rejections[reason_key] = eligibility_rejections.get(reason_key, 0) + 1
             continue
         cand["qualification"] = match
         eligible.append(cand)
@@ -777,11 +784,30 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
         direct = match["class"] == "direct_development"
         dense = max(0.0, float(cand.get("dense_score") or 0.0))
         lexical = max(0.0, float(cand.get("lexical_score") or 0.0))
-        base = (0.70 if direct else 0.40) + 0.16 * match["strength"] + 0.07 * dense + 0.04 * min(lexical, 1.0)
-        if match["class"] == "related_feature":
-            base = 0.30 + 0.65 * dense + 0.05 * min(lexical, 1.0)
-        if match["class"] == "broader_topic":
-            base = 0.20 + 0.25 * dense
+        bm25_raw = cand.get("bm25_raw")
+        self_bm25 = cand.get("self_bm25")
+        if bm25_raw is not None:
+            lex_norm = min(1.0, float(bm25_raw) / max(float(self_bm25), 1e-6)) if self_bm25 else (float(bm25_raw) / (float(bm25_raw) + 4.0))
+        else:
+            lex_norm = lexical / (lexical + 0.10) if lexical > 0.0 else 0.0
+        cand["lexical_norm"] = lex_norm
+        if direct:
+            lex_contrib = 0.04 * lex_norm
+            base = 0.70 + 0.16 * match["strength"] + 0.07 * dense + lex_contrib
+        elif match["class"] == "related_feature":
+            if lexical_only:
+                lex_contrib = 0.60 * lex_norm
+                base = 0.30 + lex_contrib
+            else:
+                lex_contrib = 0.05 * lex_norm
+                base = 0.30 + 0.65 * dense + lex_contrib
+        elif match["class"] == "broader_topic":
+            lex_contrib = 0.05 * lex_norm
+            base = 0.20 + 0.25 * dense + lex_contrib
+        else:
+            lex_contrib = 0.04 * lex_norm
+            base = 0.40 + 0.16 * match["strength"] + 0.07 * dense + lex_contrib
+        cand["lexical_contribution"] = lex_contrib
         cand["relevance"] = min(0.99, base)
         cand["final_score"] = base
         cand["freshness"] = 1.0
@@ -858,6 +884,8 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
             "score_breakdown": {
                 "dense_absolute": round(float(cand.get("dense_score") or 0.0), 4),
                 "lexical_absolute": round(float(cand.get("lexical_score") or 0.0), 4),
+                "lexical_normalized": round(float(cand.get("lexical_norm") or 0.0), 4),
+                "lexical_contribution": round(float(cand.get("lexical_contribution") or 0.0), 4),
                 "identifier_overlap": round(float(cand.get("identifier_score") or 0.0), 4),
                 "story_relevance": round(cand["relevance"], 4),
                 "freshness": round(cand["freshness"], 4),
@@ -914,6 +942,12 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
         "retrieval_diagnostics": {
             "candidate_ids": [c["id"] for c in candidates],
             "eligible_ids": [c["id"] for c in eligible],
+            "gin_hit_count": sum(1 for c in candidates if "distinctive_lexical" in c.get("branches", [])),
+            "relaxed_lexical_fallback_used": any(bool(c.get("relaxed_fallback_used")) for c in candidates),
+            "lexical_only_candidate_count": sum(1 for c in candidates if c.get("branches") == ["distinctive_lexical"]),
+            "lexical_only_eligible_count": sum(1 for c in eligible if c.get("branches") == ["distinctive_lexical"]),
+            "bm25_enabled": any(c.get("bm25_raw") is not None for c in candidates),
+            "eligibility_rejections": eligibility_rejections,
             "vector_strategy": vector_strategies[0] if len(vector_strategies) == 1 else vector_strategies,
             "database_cache": getattr(app.state, "live_search_cache", {"state": "not_checked"}),
         },

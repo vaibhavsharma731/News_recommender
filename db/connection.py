@@ -317,6 +317,8 @@ _ADDED_COLUMNS = [
      "coarse event stages used for eligibility and duplicate control"),
     ("articles", "story_election_years", "TEXT[] DEFAULT '{}'::text[]",
      "election identity conflict signal"),
+    ("articles", "story_signal_version", "VARCHAR(32)",
+     "story signal extraction version for resumable lexical backfill"),
     ("execution_records", "dataset_id", "VARCHAR(64) DEFAULT 'default'",
      "dataset this execution ran against"),
     ("datasets", "pipeline_type", "VARCHAR(32) DEFAULT 'cached'",
@@ -433,12 +435,84 @@ def ensure_live_story_search(db, schema: str) -> None:
         return
     # Count the positions PostgreSQL actually retained, including its per-lexeme cap.
     db.execute(text(f"""
-        CREATE FUNCTION {schema}.story_term_counts(tsvector) RETURNS jsonb
+        CREATE OR REPLACE FUNCTION {schema}.story_term_counts(tsvector) RETURNS jsonb
         LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
             SELECT coalesce(jsonb_object_agg(lexeme, cardinality(positions)), '{{}}'::jsonb)
             FROM unnest($1)
         $$
     """))
+    has_title_desc = (db.execute(text("""
+        SELECT count(*) FROM information_schema.columns
+        WHERE table_schema = :s AND table_name = 'articles' AND column_name IN ('title', 'description')
+    """), {"s": schema}).scalar() or 0) == 2
+
+    if has_title_desc:
+        db.execute(text(f"""
+            CREATE TABLE {search} (
+                id varchar(100) NOT NULL, section varchar(100), date timestamptz,
+                document tsvector NOT NULL,
+                weighted_document tsvector DEFAULT ''::tsvector,
+                term_counts jsonb GENERATED ALWAYS AS ({schema}.story_term_counts(document)) STORED
+            )
+        """))
+        db.execute(text(f"""
+            INSERT INTO {search} (id, section, date, document, weighted_document)
+            SELECT id, section, date,
+                   to_tsvector('pg_catalog.simple', coalesce(story_terms_text, '')),
+                   setweight(to_tsvector('pg_catalog.simple', coalesce(title, '')), 'A')
+                   || setweight(to_tsvector('pg_catalog.simple', coalesce(description, '')), 'B')
+                   || setweight(to_tsvector('pg_catalog.simple', coalesce(story_terms_text, '')), 'C')
+            FROM {schema}.articles
+        """))
+        db.execute(text(f"ALTER TABLE {search} ADD PRIMARY KEY (id)"))
+        db.execute(text(f"CREATE INDEX article_story_search_gin ON {search} USING gin (document)"))
+        db.execute(text(f"CREATE INDEX article_story_search_weighted_gin ON {search} USING gin (weighted_document)"))
+        db.execute(text(f"ANALYZE {search}"))
+        db.execute(text(f"""
+            CREATE OR REPLACE FUNCTION {schema}.sync_article_story_search() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF TG_OP = 'TRUNCATE' THEN
+                    TRUNCATE TABLE {search};
+                    RETURN NULL;
+                ELSIF TG_OP = 'DELETE' THEN
+                    DELETE FROM {search} WHERE id = OLD.id;
+                    RETURN NULL;
+                ELSIF TG_OP = 'UPDATE' THEN
+                    IF (NEW.id, NEW.section, NEW.date, NEW.title, NEW.description, NEW.story_terms_text) IS NOT DISTINCT FROM
+                       (OLD.id, OLD.section, OLD.date, OLD.title, OLD.description, OLD.story_terms_text) THEN
+                        RETURN NULL;
+                    END IF;
+                    IF NEW.id <> OLD.id THEN
+                        DELETE FROM {search} WHERE id = OLD.id;
+                    END IF;
+                END IF;
+                INSERT INTO {search} (id, section, date, document, weighted_document)
+                VALUES (
+                    NEW.id, NEW.section, NEW.date,
+                    to_tsvector('pg_catalog.simple', coalesce(NEW.story_terms_text, '')),
+                    setweight(to_tsvector('pg_catalog.simple', coalesce(NEW.title, '')), 'A')
+                    || setweight(to_tsvector('pg_catalog.simple', coalesce(NEW.description, '')), 'B')
+                    || setweight(to_tsvector('pg_catalog.simple', coalesce(NEW.story_terms_text, '')), 'C')
+                )
+                ON CONFLICT (id) DO UPDATE
+                SET section = EXCLUDED.section, date = EXCLUDED.date,
+                    document = EXCLUDED.document, weighted_document = EXCLUDED.weighted_document;
+                RETURN NULL;
+            END;
+            $$
+        """))
+        db.execute(text(f"DROP TRIGGER IF EXISTS sync_story_search ON {schema}.articles"))
+        db.execute(text(f"""
+            CREATE TRIGGER sync_story_search AFTER INSERT OR DELETE OR UPDATE OF id, section, date, title, description, story_terms_text
+            ON {schema}.articles FOR EACH ROW EXECUTE FUNCTION {schema}.sync_article_story_search()
+        """))
+        db.execute(text(f"DROP TRIGGER IF EXISTS truncate_story_search ON {schema}.articles"))
+        db.execute(text(f"""
+            CREATE TRIGGER truncate_story_search AFTER TRUNCATE ON {schema}.articles
+            FOR EACH STATEMENT EXECUTE FUNCTION {schema}.sync_article_story_search()
+        """))
+        return
+
     db.execute(text(f"""
         CREATE TABLE {search} (
             id varchar(100) NOT NULL, section varchar(100), date timestamptz, document tsvector NOT NULL,
