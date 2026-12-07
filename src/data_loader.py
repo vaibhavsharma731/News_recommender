@@ -139,10 +139,10 @@ def get_embedder_tokenizer(model_name: Optional[str] = None):
 
 
 def get_reranker_tokenizer(model_name: Optional[str] = None):
-    """Load and cache the HuggingFace tokenizer for the reranker model (RoBERTa family)."""
+    """Load and cache the HuggingFace tokenizer for the reranker model."""
     global _RERANK_TOKENIZER
     if _RERANK_TOKENIZER is None:
-        model_name = model_name or getattr(config, "RERANKER_MODEL", "BAAI/bge-reranker-base")
+        model_name = model_name or getattr(config, "RERANKER_MODEL", "cross-encoder/ms-marco-MiniLM-L4-v2")
         revision = getattr(config, "RERANKER_REVISION", None)
         try:
             from transformers import AutoTokenizer
@@ -603,7 +603,7 @@ def clean_dataframe(raw_df: pd.DataFrame, with_rerank: bool = True, progress_cal
     rerank_budget = getattr(
         config,
         "RERANK_TOKEN_BUDGET",
-        getattr(config, "RERANK_PER_ARTICLE_TOKENS", 256) - 2
+        getattr(config, "RERANK_PER_ARTICLE_TOKENS", 128) - 2
     )
 
     embed_tok = get_embedder_tokenizer()

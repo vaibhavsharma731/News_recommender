@@ -276,7 +276,6 @@ const Api = (() => {
     modelVersion = '384d',
     candidateStrategy = 'quota',
     freshLiveRun = false,
-    algorithm,
     year = null,
   } = {}) {
     const ds = dataset || (typeof State !== 'undefined' ? State.get().activeDataset : 'default') || 'default';
@@ -300,7 +299,6 @@ const Api = (() => {
         candidate_strategy: candidateStrategy,
         year: year || null,
         fresh_live_run: freshLiveRun,
-        algorithm,
       }),
     });
   }

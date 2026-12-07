@@ -113,18 +113,13 @@ def test_worker_selection_and_reranker_reuse(client, monkeypatch, worker):
     assert activate(client) == result
     if worker == "healthy":
         assert result == {"state": "ready", "backend": "remote", "device": "cuda"}
-        if config.RERANKER_MODEL == config.L4_RERANKER:
-            assert registry.get_cross_encoder() is reranker.return_value
-            reranker.assert_called_once_with(config.RERANKER_MODEL, None)
-        else:
-            assert isinstance(registry.get_cross_encoder(), registry.RemoteCrossEncoderClient)
+        assert isinstance(registry.get_cross_encoder(), registry.RemoteCrossEncoderClient)
         local.assert_not_called()
     else:
         assert result == {"state": "ready", "backend": "local", "device": "cpu"}
         local.assert_called_once_with(config.EMBEDDING_MODEL, "cpu")
         assert registry.get_cross_encoder() is reranker.return_value
-        reranker.assert_called_once_with(config.RERANKER_MODEL,
-                                        None if config.RERANKER_MODEL == config.L4_RERANKER else "cpu")
+        reranker.assert_called_once_with(config.RERANKER_MODEL, "cpu")
 
 
 def test_concurrent_activation_and_retry(client, monkeypatch):
@@ -193,3 +188,41 @@ def test_ui_configured_worker_never_falls_back_to_local_cpu(client, monkeypatch)
     monkeypatch.setattr(registry.urllib.request, "urlopen", Mock(side_effect=OSError("worker stopped")))
     with pytest.raises(RuntimeError, match="CPU fallback is disabled"):
         client_model.encode(["story"])
+
+
+def test_v2_worker_verification_checks_reranker_compatibility_and_rerank(monkeypatch):
+    v1_health = json.dumps({
+        "status": "ok",
+        "device": "cuda",
+        "reranker_model": "BAAI/bge-reranker-base",
+    }).encode()
+    monkeypatch.setattr(registry.urllib.request, "urlopen", lambda *_args, **_kwargs: io.BytesIO(v1_health))
+    with pytest.raises(ValueError, match="Incompatible remote reranker"):
+        registry.verify_remote_worker("https://worker.example")
+
+    calls = []
+    v2_health = json.dumps({
+        "status": "ok",
+        "device": "cuda",
+        "reranker_model": config.RERANKER_MODEL,
+        "reranker_revision": config.RERANKER_REVISION,
+    }).encode()
+
+    def v2_request(req, timeout):
+        calls.append(req.full_url)
+        if req.full_url.endswith("/health"):
+            return io.BytesIO(v2_health)
+        if req.full_url.endswith("/embed"):
+            return io.BytesIO(json.dumps({"vectors": [[0.1] * config.EMBEDDING_DIM]}).encode())
+        if req.full_url.endswith("/rerank"):
+            return io.BytesIO(json.dumps({"logits": [0.85]}).encode())
+        raise AssertionError(req.full_url)
+
+    monkeypatch.setattr(registry.urllib.request, "urlopen", v2_request)
+    health = registry.verify_remote_worker("https://worker.example")
+    assert health["reranker_model"] == config.RERANKER_MODEL
+    assert calls == [
+        "https://worker.example/health",
+        "https://worker.example/embed",
+        "https://worker.example/rerank",
+    ]

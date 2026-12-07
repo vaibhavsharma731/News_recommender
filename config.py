@@ -40,24 +40,18 @@ USE_NEURAL_MODELS = os.getenv("NEWSREC_NEURAL", "1") == "1"
 EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
 EMBEDDING_REVISION = os.getenv("NEWSREC_EMBED_REVISION", "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a")
 EMBEDDING_DIM = 384           # Native vector dimensions for BGE-small
-RERANKER_MODEL = os.getenv("NEWSREC_RERANKER", "BAAI/bge-reranker-base")
+RERANKER_MODEL = os.getenv("NEWSREC_RERANKER", "cross-encoder/ms-marco-MiniLM-L4-v2")
 L4_RERANKER = "cross-encoder/ms-marco-MiniLM-L4-v2"
-RERANKER_REVISION = os.getenv("NEWSREC_RERANK_REVISION", (
-    "777b2f369bc1c2f850df8bd367ed1654bda4497b" if RERANKER_MODEL == L4_RERANKER
-    else "2cfc18c9415c912f9d8155881c133215df768a70"
-))
+RERANKER_REVISION = os.getenv("NEWSREC_RERANK_REVISION", "777b2f369bc1c2f850df8bd367ed1654bda4497b")
 EMBED_MAX_SEQ_LEN = 256   # same for ingestion AND live search, so vectors are consistent
-ENGINE_PROFILE = os.getenv("NEWSREC_ENGINE_PROFILE", "v1").lower()
-if ENGINE_PROFILE not in {"v1", "v2"}:
-    raise ValueError("NEWSREC_ENGINE_PROFILE must be v1 or v2")
-EXPERIMENTAL = ENGINE_PROFILE == "v2"
+ENGINE_PROFILE = "v2"
 V2_FUSION_WEIGHTS = (1.0, 1.0)  # lexical, dense
 BUILD_LIVE_BM25 = os.getenv('NEWSREC_LIVE_BM25', '0') == '1'
 LIVE_BM25_K1 = 1.2
 LIVE_BM25_B = 0.75
 LIVE_V2_EF_SEARCH = 120
 LIVE_V2_RRF_WEIGHTS = {'dense': 1.0, 'distinctive_lexical': 1.0}
-RERANK_MAX_LEN = 256 if EXPERIMENTAL else 512        # total cross-encoder token limit (query + candidate combined)
+RERANK_MAX_LEN = 256      # total cross-encoder token limit (query + candidate combined)
 RERANK_PER_ARTICLE_TOKENS = RERANK_MAX_LEN // 2  # deliberate 50/50 split for article-to-article mode
 
 # Optional: Remote Cloud GPU Worker (e.g. Google Colab + Cloudflare Tunnel).
@@ -69,7 +63,7 @@ REMOTE_MODEL_URL = os.getenv("REMOTE_MODEL_URL", "").strip().rstrip("/")
 REMOTE_MODEL_TOKEN = os.getenv("REMOTE_MODEL_TOKEN", "").strip()
 
 # --- Ingestion / precompute ---
-PRECOMPUTE_CANDIDATES = 20  # fused candidates sent to the reranker during ingestion (matches live N_CANDIDATES)
+PRECOMPUTE_CANDIDATES = 40  # fused candidates sent to the reranker during ingestion (matches live N_CANDIDATES)
 PRECOMPUTE_COMMIT_EVERY = 5 # progress update + DB commit every N articles
 
 # --- Incremental recommendation maintenance ---
@@ -91,7 +85,7 @@ EMBED_SPECIAL_TOKENS = 2           # [CLS] and [SEP]
 EMBED_TOKEN_BUDGET = EMBED_MAX_SEQ_LEN - EMBED_SPECIAL_TOKENS  # 254 content tokens
 
 RERANK_PAIR_SPECIAL_TOKENS = 4    # <s> query </s></s> passage </s>
-# In article-to-article mode, split 50/50: 256 per side minus 2 special tokens = 254 content tokens
+# In article-to-article mode, split 50/50: 128 per side minus 2 special tokens = 126 content tokens
 RERANK_TOKEN_BUDGET = (RERANK_MAX_LEN // 2) - 2
 
 # Word-based settings retired in favor of token-based budgeting
@@ -102,7 +96,7 @@ BOILERPLATE_MIN_DOCS = 4    # a sentence repeated in >= N articles is treated as
 
 # --- Retrieval pipeline ---
 N_RETRIEVE = 50             # candidates taken from each search (BM25, semantic)
-N_CANDIDATES = 40 if EXPERIMENTAL else 20           # candidates kept after fusion, sent to the reranker
+N_CANDIDATES = 40           # candidates kept after fusion, sent to the reranker
 RRF_K = 60                  # standard Reciprocal Rank Fusion constant
 TOP_K = 10                  # default number of recommendations
 
@@ -125,7 +119,7 @@ CANDIDATE_STRONG_BM25_CUTOFF  = 5 # a "strong" BM25 hit must be in top-N BM25 ra
 # NEW (Change 16, 2026-10-27): 9/15 top configs from 200-experiment random search
 #   had w_dense >= 0.20; current 0.10 was the primary gap. BM25 trimmed slightly
 #   to reduce keyword bias on metaphoric headlines (e.g. Kapil Sharma jail quote).
-WEIGHT_RERANK = 0.55        # cross-encoder (bge-reranker-base)
+WEIGHT_RERANK = 0.55        # cross-encoder (ms-marco-MiniLM-L4-v2)
 WEIGHT_BM25 = 0.15          # lexical keyword match
 WEIGHT_DENSE = 0.30         # semantic embedding (bge-small-en-v1.5 384d)
 
@@ -354,9 +348,12 @@ def get_pipeline_version() -> str:
         f"cand_bm25_quota={CANDIDATE_BM25_QUOTA}",
         f"cand_strong_dense_cutoff={CANDIDATE_STRONG_DENSE_CUTOFF}",
         f"cand_strong_bm25_cutoff={CANDIDATE_STRONG_BM25_CUTOFF}",
+        f"engine_profile={ENGINE_PROFILE}",
+        "v2.1",
+        f"shortlist={N_CANDIDATES}",
+        f"weights={V2_FUSION_WEIGHTS}",
+        f"k={RRF_K}",
     ]
-    if EXPERIMENTAL:
-        tokens.extend(("experimental-v2.1", f"shortlist={N_CANDIDATES}", f"weights={V2_FUSION_WEIGHTS}", f"k={RRF_K}"))
     return hashlib.sha256("|".join(tokens).encode("utf-8")).hexdigest()[:16]
 
 

@@ -91,12 +91,11 @@ def _rank_and_build(
     the reverse push. ``bm25_pos_of`` / ``dense_pos_of`` map a
     corpus position to its real rank so an agreement signal is never invented.
     """
-    if config.EXPERIMENTAL:
-        from src.duplicates import distinct_candidates
-        keep = list(distinct_candidates(source_row, range(len(cand_positions)),
-                                        lambda i: records[cand_positions[i]]))
-        cand_positions = [cand_positions[i] for i in keep]
-        rerank_vec = np.asarray(rerank_vec)[keep]
+    from src.duplicates import distinct_candidates
+    keep = list(distinct_candidates(source_row, range(len(cand_positions)),
+                                    lambda i: records[cand_positions[i]]))
+    cand_positions = [cand_positions[i] for i in keep]
+    rerank_vec = np.asarray(rerank_vec)[keep]
     relevance, bm25_norm, dense_norm = blend(
         rerank_vec, bm25_all, dense_all, cand_positions, self_bm25=self_bm25)
 
@@ -221,16 +220,15 @@ def _precompute_for_article(
         dense_rank,
         n_cand=n_cand,
         k_rrf=config.RRF_K,
-        fusion_weights=config.V2_FUSION_WEIGHTS if config.EXPERIMENTAL else None,
+        fusion_weights=config.V2_FUSION_WEIGHTS,
         rrf_quota=config.CANDIDATE_RRF_QUOTA,
         dense_quota=config.CANDIDATE_DENSE_QUOTA,
         bm25_quota=config.CANDIDATE_BM25_QUOTA,
         strong_dense_cutoff=config.CANDIDATE_STRONG_DENSE_CUTOFF,
         strong_bm25_cutoff=config.CANDIDATE_STRONG_BM25_CUTOFF,
     )
-    if config.EXPERIMENTAL:
-        from src.duplicates import distinct_candidates
-        cands = list(distinct_candidates(row, cands, records.__getitem__))
+    from src.duplicates import distinct_candidates
+    cands = list(distinct_candidates(row, cands, records.__getitem__))
     if not cands:
         return ([], [], [], []) if include_candidate_cache else ([], [])
 
@@ -263,7 +261,7 @@ def _precompute_for_article(
     version = config.get_pipeline_version()
     cache_rows = [{
         "article_id": str(row["id"]),
-        "pair_revision": _pair_revision(row, records[c]) if config.EXPERIMENTAL else None,
+        "pair_revision": _pair_revision(row, records[c]),
         "candidate_article_id": str(records[c]["id"]),
         "bm25_score": float(bm25_scores[c]),
         "dense_score": float(dense_scores[c]),
@@ -273,10 +271,7 @@ def _precompute_for_article(
         "self_bm25": self_bm25,
         "pipeline_version": version,
     } for i, c in enumerate(cands)]
-    # Reverse discovery is deliberately dense-only and bounded to the same 20
-    # positions as the reranker shortlist. It is a fast semantic gate, while the
-    # directed cross-encoder score remains the admission-quality signal.
-    return recs, cands, cache_rows, cands if config.EXPERIMENTAL else dense_rank[:n_cand]
+    return recs, cands, cache_rows, cands
 
 
 def _reverse_push_cached(
@@ -306,16 +301,16 @@ def _reverse_push_cached(
     positions = list(reverse)
     for done, opos in enumerate(positions, start=1):
         new_neighbors = reverse[opos]
-        if config.EXPERIMENTAL and db is not None and (done - 1) % 32 == 0:
+        if db is not None and (done - 1) % 32 == 0:
             batch = positions[done - 1:done + 31]
             priors = ArticleRepository.candidate_cache_batch(db, [str(records[p]['id']) for p in batch])
         if progress_cb and (done % report_every == 0 or done == total):
             progress_cb(done, total, str(records[opos].get("title", "")))
 
         old_id = str(records[opos]["id"])
-        cached = priors.get(old_id, []) if config.EXPERIMENTAL and db is not None else ArticleRepository.get_candidate_cache(db, old_id)
+        cached = priors.get(old_id, []) if db is not None else ArticleRepository.get_candidate_cache(db, old_id)
         cached = [row for row in cached if row.get("pipeline_version") == current_ver]
-        if config.EXPERIMENTAL and db is not None:
+        if db is not None:
             checked = []
             for item in cached:
                 pos = id_to_pos.get(str(item["candidate_article_id"]))
@@ -323,7 +318,7 @@ def _reverse_push_cached(
                     valid = item.get("pair_revision") == _pair_revision(records[opos], records[pos])
                     checked.append(dict(item) if valid else dict(item, rerank_score=None))
             cached = checked
-        if config.EXPERIMENTAL and db is not None and len(records) - 1 <= config.N_CANDIDATES:
+        if db is not None and len(records) - 1 <= config.N_CANDIDATES:
             known = {str(r["candidate_article_id"]): r["rerank_score"] for r in cached
                      if r["rerank_score"] is not None}
             recs, _, rows, _ = _precompute_for_article(
@@ -347,7 +342,7 @@ def _reverse_push_cached(
                 cached.append({
                     "candidate_article_id": str(row["recommended_article_id"]),
                     "bm25_score": 0.0, "dense_score": float(emb[opos] @ emb[pos]),
-                    "rerank_score": row.get("rerank_score") if not config.EXPERIMENTAL and row.get("pipeline_version") == current_ver else None, "bm25_rank": None,
+                    "rerank_score": None, "bm25_rank": None,
                     "dense_rank": None, "self_bm25": 1.0,
                     "pipeline_version": row.get("pipeline_version"),
                 })
@@ -423,7 +418,7 @@ def _reverse_push_cached(
         cache_rows = [{
             "article_id": old_id,
             "candidate_article_id": str(records[cand_positions[i]]["id"]),
-            "pair_revision": _pair_revision(records[opos], records[cand_positions[i]]) if config.EXPERIMENTAL else None,
+            "pair_revision": _pair_revision(records[opos], records[cand_positions[i]]),
             "bm25_score": float(bm25_values[i]),
             "dense_score": float(dense_values[i]),
             "rerank_score": float(rerank_vec[i]),
@@ -765,22 +760,18 @@ def run_ingestion_pipeline(
                 )
             except InterruptedError:
                 raise
-            except Exception as art_err:  # one bad article must not terminate the entire job
-                if config.EXPERIMENTAL:
-                    raise  # Roll back the job before publishing a partial V2 set.
-                failed += 1
-                recs, cands, cache_rows, reverse_candidates = [], [], [], []
-                print(f"[Pipeline] Skipped article {full_records[pos]['id']}: {art_err}")
+            except Exception:
+                # Roll back the job before publishing a partial V2 set.
+                raise
 
             forward_pairs += len(cands)
-            if recs or (config.EXPERIMENTAL and not cands):
+            if recs or not cands:
                 ArticleRepository.save_recommendations(
                     db, str(full_records[pos]["id"]), recs, commit=False
                 )
-            if cache_rows or config.EXPERIMENTAL:
-                ArticleRepository.replace_candidate_cache(
-                    db, str(full_records[pos]["id"]), cache_rows
-                )
+            ArticleRepository.replace_candidate_cache(
+                db, str(full_records[pos]["id"]), cache_rows
+            )
             candidate_map[pos] = reverse_candidates
             if track_reverse:
                 for cpos in reverse_candidates:

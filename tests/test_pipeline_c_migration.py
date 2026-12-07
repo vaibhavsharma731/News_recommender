@@ -68,9 +68,8 @@ class TestModelIdentity(unittest.TestCase):
 
     def test_cross_encoder_unchanged(self):
         import config
-        self.assertEqual(config.RERANKER_MODEL,
-                         "cross-encoder/ms-marco-MiniLM-L4-v2" if config.EXPERIMENTAL
-                         else "BAAI/bge-reranker-base")
+        self.assertEqual(config.RERANKER_MODEL, "cross-encoder/ms-marco-MiniLM-L4-v2")
+        self.assertEqual(config.RERANK_MAX_LEN, 256)
 
 
 # ==================================================================
@@ -402,9 +401,8 @@ class TestCandidateSelectionQuota(unittest.TestCase):
 
     def test_quota_sum(self):
         import config
-        # The quota composition is documented in src/recommender.py
-        # Verify the constant adds up: N_CANDIDATES = 20
-        self.assertEqual(config.N_CANDIDATES, 40 if config.EXPERIMENTAL else 20)
+        # Verify the V2 shortlist ceiling and retrieval depth.
+        self.assertEqual(config.N_CANDIDATES, 40)
         self.assertEqual(config.N_RETRIEVE, 50)
 
 
@@ -412,13 +410,11 @@ class TestCandidateSelectionQuota(unittest.TestCase):
 # Category 15 — Cross-Encoder loads and scores
 # ==================================================================
 class TestCrossEncoderIdentity(unittest.TestCase):
-    """TC-15: Cross-Encoder uses bge-reranker-base and returns probabilities in [0,1]."""
+    """TC-15: Cross-Encoder uses ms-marco-MiniLM-L4-v2 and returns probabilities in [0,1]."""
 
     def test_ce_model_name(self):
         import config
-        self.assertEqual(config.RERANKER_MODEL,
-                         "cross-encoder/ms-marco-MiniLM-L4-v2" if config.EXPERIMENTAL
-                         else "BAAI/bge-reranker-base")
+        self.assertEqual(config.RERANKER_MODEL, "cross-encoder/ms-marco-MiniLM-L4-v2")
 
     def test_ce_scores_in_range(self):
         """score_pairs() must return values in [0, 1]."""

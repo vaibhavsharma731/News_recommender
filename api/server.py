@@ -311,7 +311,8 @@ class RecommendRequest(BaseModel):
     diversify: bool = True
     calibrate: bool = True
     year: Optional[int] = Field(None, ge=1900, le=2200)
-    algorithm: Literal['v1', 'v2'] = config.ENGINE_PROFILE
+    # V2 is the sole active engine profile across live and precomputed pipelines.
+    algorithm: Literal['v2'] = 'v2'
     fresh_live_run: bool = False
     section: Optional[str] = None
     subsection: Optional[str] = None
@@ -719,15 +720,14 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
         source_id=None if dense_only else str(source_art.id),
         section=body.section, branch_limit=getattr(config, "LIVE_BRANCH_LIMIT", 50),
         final_limit=getattr(config, "LIVE_CANDIDATE_LIMIT", 80), mark_stage=mark_stage,
-        focus_lexical=True, year=body.year, algorithm=body.algorithm,
+        focus_lexical=True, year=body.year,
     )
     vector_strategies = sorted({
         str(c.get("vector_strategy")) for c in candidates
         if c.get("vector_strategy") and c.get("vector_strategy") != "none"
     })
-    if body.algorithm == "v2":
-        from src.duplicates import distinct_candidates
-        candidates = list(distinct_candidates(source, candidates, lambda row: row))
+    from src.duplicates import distinct_candidates
+    candidates = list(distinct_candidates(source, candidates, lambda row: row))
     mark_stage("candidate_merge_and_load")
     retrieval_ms = (time.perf_counter() - retrieval_start) * 1000
     as_of = body.as_of or datetime.now(timezone.utc)
@@ -849,6 +849,9 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
             "algorithm": body.algorithm,
             "lexical_method": cand.get("lexical_method", "ts_rank_cd"),
             "bm25_raw": cand.get("bm25_raw"),
+            "shared_story_terms": sorted(source_terms.intersection(cand.get("story_terms_list") or [])),
+            "qualification_keywords": cand["qualification"].get("shared_words", []),
+            "focused_query_run": cand.get("focused_query_run"),
             "fusion_rrf": cand["rrf_score"],
             "retrieval_branches": cand["branches"],
             "freshness_reference_date": max_date.isoformat() if body.use_boosts else None,

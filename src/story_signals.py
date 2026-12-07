@@ -176,5 +176,6 @@ def classify_story_match(source: dict, candidate: dict, dense: float, lexical: f
         if len(evidence_units) >= 2:
             return {"eligible": True, "class": "related_feature",
                     "reason": "strong semantic similarity and shared headline/summary terms: " + ", ".join(sorted(shared_words)[:5]),
+                    "shared_words": sorted(shared_words),
                     "strength": min(1.0, dense)}
     return {"eligible": False, "class": "insufficient", "reason": "insufficient absolute story evidence", "strength": 0.0}

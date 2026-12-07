@@ -155,10 +155,8 @@ const Compare = (() => {
   }
 
   const ALGO_LABELS = {
-    'hybrid+rerank': 'Precomputed Hybrid + Reranker',
-    'hybrid':        'Live Hybrid (lexical + dense)',
-    'live-v1':       'Live V1',
-    'live-v2':       'Live V2 (experimental)',
+    'hybrid+rerank': 'Precomputed Hybrid + Reranker (V2)',
+    'hybrid':        'Live Hybrid V2 (lexical + dense)',
     'semantic':      'Semantic Dense Only',
     'bm25':          'BM25 Lexical Only',
   };
@@ -355,9 +353,7 @@ const Compare = (() => {
         raw:     r,
       }));
     } else {
-      const profile = method.startsWith('live-') ? method.slice(5) : undefined;
-      if (profile && datasetTypes.get(dataset) !== 'live') throw new Error('Select a live dataset for this comparison.');
-      const data = await Api.recommend({ articleId, method: profile ? 'hybrid' : method, algorithm: profile, freshLiveRun: Boolean(profile), dataset, topK: 10, useBoosts: true, diversify: true, calibrate: true });
+      const data = await Api.recommend({ articleId, method, freshLiveRun: datasetTypes.get(dataset) === 'live', dataset, topK: 10, useBoosts: true, diversify: true, calibrate: true });
       recs = (data.recommendations || []).map((r, i) => {
         const art = r.article || {};
         return {

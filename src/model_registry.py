@@ -145,7 +145,7 @@ class RemoteCrossEncoderClient:
         self.model_name = model_name or config.RERANKER_MODEL
         self.fallback_device = fallback_device
         self.strict_remote = strict_remote
-        self.max_length = getattr(config, "RERANK_MAX_LEN", 512)
+        self.max_length = getattr(config, "RERANK_MAX_LEN", 256)
         self._local_fallback = None
         self.last_used_remote = True
         self._remote_broken = False
@@ -166,7 +166,6 @@ class RemoteCrossEncoderClient:
                 pairs,
                 batch_size=batch_size,
                 show_progress_bar=show_progress_bar,
-                activation_fn=activation_fn,
                 **kwargs
             )
 
@@ -201,7 +200,6 @@ class RemoteCrossEncoderClient:
                 pairs,
                 batch_size=batch_size,
                 show_progress_bar=show_progress_bar,
-                activation_fn=activation_fn,
                 **kwargs
             )
 
@@ -311,11 +309,30 @@ def normalize_remote_url(url: str) -> str:
     return normalized
 
 
+def _worker_reranker_compatible(health: dict, expected_model: str = None) -> bool:
+    """Return True unless the remote worker explicitly advertises a different reranker."""
+    if not health:
+        return False
+    expected = expected_model or config.RERANKER_MODEL
+    adv_model = health.get("reranker_model")
+    if adv_model and adv_model != expected:
+        return False
+    adv_rev = health.get("reranker_revision")
+    if adv_rev and expected == config.RERANKER_MODEL and adv_rev != config.RERANKER_REVISION:
+        return False
+    return True
+
+
 def verify_remote_worker(url: str) -> dict:
-    """Require both worker health and one compatible 384d embedding response."""
+    """Require worker health, compatible V2 model metadata, and embedding/rerank checks."""
     health = _remote_health(url)
     if not health:
         raise ValueError("The Kaggle worker is not reachable at /health. Start the notebook and check the URL.")
+    if not _worker_reranker_compatible(health):
+        raise ValueError(
+            f"Incompatible remote reranker ({health.get('reranker_model')}). "
+            f"Restart the worker with the updated V2 notebook ({config.RERANKER_MODEL})."
+        )
     payload = json.dumps({"texts": ["NewsRec connection check"]}).encode("utf-8")
     try:
         req = urllib.request.Request(
@@ -330,6 +347,21 @@ def verify_remote_worker(url: str) -> dict:
         raise ValueError(
             "The worker answered /health but failed the embedding check. Check its token and model."
         ) from exc
+    if health.get("reranker_model"):
+        rerank_payload = json.dumps({"pairs": [["NewsRec check", "NewsRec connection check"]]}).encode("utf-8")
+        try:
+            req = urllib.request.Request(
+                f"{url}/rerank", data=rerank_payload, headers=_remote_headers(content_type=True)
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                rdata = json.loads(resp.read().decode("utf-8"))
+            scores = np.asarray(rdata.get("logits", []), dtype=np.float32)
+            if scores.shape != (1,) or not np.isfinite(scores).all():
+                raise ValueError("incompatible rerank response")
+        except Exception as exc:
+            raise ValueError(
+                "The worker answered /embed but failed the V2 reranker check. Check the notebook /rerank endpoint."
+            ) from exc
     return health
 
 
@@ -344,9 +376,6 @@ def get_embedder(model_name=None):
 def get_cross_encoder(model_name=None):
     name = model_name or config.RERANKER_MODEL
     embedder = server_models.embedder
-    if name == config.L4_RERANKER:
-        # The legacy worker protocol does not negotiate a reranker revision.
-        return _local_reranker(name, None)
     if embedder is not None:
         if isinstance(embedder, RemoteEmbedderClient) and not embedder._remote_broken:
             def remote():
@@ -362,11 +391,11 @@ def get_cross_encoder(model_name=None):
     url = config.REMOTE_MODEL_URL
     def build():
         health = _remote_health(url) if url else {}
-        if health:
+        if health and _worker_reranker_compatible(health, name):
             client = RemoteCrossEncoderClient(url, name, strict_remote=_runtime_remote_strict)
             client.remote_device = health.get("device")
             return client
         if url and _runtime_remote_strict:
-            raise ConnectionError("The configured remote worker is offline; local CPU fallback is disabled.")
+            raise ConnectionError("The configured remote worker is offline or incompatible; local CPU fallback is disabled.")
         return _local_reranker(name, None)
     return _get(("rerank", name, url), build)

@@ -239,9 +239,9 @@ class Recommender:
             candidates = semantic_rank[:config.N_CANDIDATES]
         elif query_pos is not None and method in ("hybrid", "hybrid+rerank"):
             if candidate_strategy == "pure_rrf":
-                fused = reciprocal_rank_fusion([bm25_rank, semantic_rank], k=config.RRF_K)
+                fused = reciprocal_rank_fusion([bm25_rank, semantic_rank], k=config.RRF_K, weights=config.V2_FUSION_WEIGHTS)
                 candidates = sorted(fused, key=fused.get, reverse=True)[:config.N_CANDIDATES]
-                notes.append("Candidate selection: Pure RRF (20 slots)")
+                notes.append(f"Candidate selection: Pure RRF ({config.N_CANDIDATES} slots)")
                 _recency_injected = 0
             else:
                 _base_cand_count = 0  # will be set after quota
@@ -250,12 +250,16 @@ class Recommender:
                     semantic_rank,
                     n_cand=config.N_CANDIDATES,
                     k_rrf=config.RRF_K,
+                    fusion_weights=config.V2_FUSION_WEIGHTS,
                     rrf_quota=config.CANDIDATE_RRF_QUOTA,
                     dense_quota=config.CANDIDATE_DENSE_QUOTA,
                     bm25_quota=config.CANDIDATE_BM25_QUOTA,
                     strong_dense_cutoff=config.CANDIDATE_STRONG_DENSE_CUTOFF,
                     strong_bm25_cutoff=config.CANDIDATE_STRONG_BM25_CUTOFF,
                 )
+                from src.duplicates import distinct_candidates
+                source_meta = dict(self.articles.iloc[query_pos])
+                candidates = list(distinct_candidates(source_meta, candidates, lambda p: dict(self.articles.iloc[p])))
                 _base_cand_count = len(candidates)
                 notes.append(f"Candidate selection: Quota Plan ({config.CANDIDATE_RRF_QUOTA} RRF / {config.CANDIDATE_DENSE_QUOTA} Dense / {config.CANDIDATE_BM25_QUOTA} BM25)")
                 # Live-only: inject up to 2 recent same-section articles into the pool
@@ -440,6 +444,9 @@ class Recommender:
                     editorial_link=(cand_id in source_linked_set),
                     confidence_info=conf_info,
                     scores={
+                        "algorithm": config.ENGINE_PROFILE,
+                        "pipeline_version": config.get_pipeline_version(),
+                        "reranker": config.RERANKER_MODEL if (method == "hybrid+rerank" and rerank_scores is not None) else None,
                         "blend": unboosted,
                         "bm25_norm": float(bm25_norm[i]) if bm25_norm is not None else None,
                         "dense_norm": float(dense_norm[i]) if dense_norm is not None else None,

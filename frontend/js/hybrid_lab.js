@@ -149,7 +149,7 @@ const HybridLab = (() => {
     const summaryDs = byId('live-summary-dataset');
     const summaryMode = byId('live-summary-mode');
     if (summaryDs) summaryDs.textContent = dsSelect?.selectedOptions?.[0]?.textContent || dataset || '—';
-    if (summaryMode) summaryMode.textContent = payload.method || 'live_story_hybrid';
+    if (summaryMode) summaryMode.textContent = [payload.method || 'live_story_hybrid', payload.algorithm].filter(Boolean).join(' · ');
 
     list.replaceChildren();
     if (!recs.length && !additional.length) {

@@ -426,7 +426,7 @@ class ArticleRepository:
         db: Session, *, embedding=None, story_terms=None, story_identifiers=None,
         source_id: Optional[str] = None, section: Optional[str] = None,
         branch_limit: int = 50, final_limit: int = 80, mark_stage=None,
-        focus_lexical: bool = False, year: Optional[int] = None, algorithm: str = 'v1',
+        focus_lexical: bool = False, year: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         """Independent bounded HNSW, lexical, identifier and editorial-link branches."""
         from src.story_signals import lexical_tsquery, focused_story_query
@@ -451,7 +451,7 @@ class ArticleRepository:
                                                "identifier_score": 0.0, "linked": False,
                                                "vector_strategy": "none"})
                 item["branches"].append(branch)
-                weight = config.LIVE_V2_RRF_WEIGHTS.get(branch, 1.0) if algorithm == "v2" else 1.0
+                weight = config.LIVE_V2_RRF_WEIGHTS.get(branch, 1.0)
                 item["rrf_score"] += weight / (config.RRF_K + rank)
                 item[score_key] = max(float(getattr(row, "score", 0.0) or 0.0), item[score_key])
                 strategy = getattr(row, "vector_strategy", None)
@@ -468,8 +468,7 @@ class ArticleRepository:
         if mark_stage:
             mark_stage("retrieval_setup")
         if vec:
-            ef_search = (config.LIVE_V2_EF_SEARCH if algorithm == 'v2' else
-                         max(int(config.LIVE_HNSW_EF_SEARCH), branch_limit * 2))
+            ef_search = config.LIVE_V2_EF_SEARCH
             db.execute(text(f"SET LOCAL hnsw.ef_search = {max(40, min(400, ef_search))}"))
             has_vector_filter = bool(section or year)
             if has_vector_filter:
@@ -525,7 +524,7 @@ class ArticleRepository:
         if lex_q:
             sql, lex_params = live_lexical_query(db, lex_q, year_filter=year_filter, rank_arms=rank_arms)
             rows = db.execute(text(sql), {**params, **lex_params}).fetchall()
-            if rows and algorithm == "v2" and db.scalar(text(
+            if rows and config.BUILD_LIVE_BM25 and db.scalar(text(
                 "SELECT to_regclass(format('%I.bm25_doc',current_schema())) IS NOT NULL"
             )):
                 from db.live_bm25 import rank_candidates
@@ -591,7 +590,9 @@ class ArticleRepository:
             if not r:
                 continue
             item["lexical_method"] = "candidate_bm25" if bm25_scores is not None else "ts_rank_cd"
-            item["bm25_raw"] = bm25_scores.get(item["id"]) if bm25_scores is not None else None
+            item["focused_query_run"] = bool(lex_q and focus_lexical)
+            item["bm25_raw"] = (bm25_scores.get(item["id"], 0.0) if bm25_scores is not None
+                                and "distinctive_lexical" in item["branches"] else None)
             item["lexical_score"] = max(item["lexical_score"], float(r.exact_lexical))
             item.update({
                 "title": r.title or "", "description": r.description or "",

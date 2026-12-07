@@ -75,10 +75,14 @@ def test_story_order_and_weak_rejection_through_http(live_dataset):
     ids = [r["article"]["id"] for r in data["recommendations"]]
     assert ids == ["same_2026", "same_2015"]
     assert data["method"] == "live_story_hybrid"
+    assert data["algorithm"] == "v2"
     assert data["timings"]["candidate_count"] >= 5
     assert data["timings"]["eligible_count"] == 2
     assert {"same_2026", "same_2015"}.issubset(data["retrieval_diagnostics"]["candidate_ids"])
     assert all(json.loads(r["reason"])["qualification"] == "direct_development" for r in data["recommendations"])
+    for rec in data["recommendations"]:
+        assert "person alpha" in rec["evidence"]["shared_story_terms"]
+        assert rec["evidence"]["focused_query_run"] is True
     small = client.post("/api/recommend", json={"article_id": "source", "dataset": live_dataset,
                         "method": "hybrid", "top_k": 1, "as_of": "2026-11-22T00:00:00Z"}).json()
     assert "same_2015" in small["retrieval_diagnostics"]["candidate_ids"]
@@ -93,6 +97,22 @@ def test_legacy_live_request_invokes_zero_models(live_dataset, monkeypatch):
     assert response.status_code == 200, response.text
     assert response.json()["effective_method"] == "live_story_hybrid"
     assert response.json()["timings"].get("rerank_ms", 0) == 0
+
+
+def test_v2_bm25_requires_opt_in_even_with_existing_tables(live_dataset, monkeypatch):
+    import config
+    from db.live_bm25 import ensure_live_bm25
+
+    with SessionLocal() as db:
+        schema = DatasetRepository.get_dataset(db, live_dataset)["schema_name"]
+        set_search_path(db, schema)
+        ensure_live_bm25(db, schema)
+        for enabled in (False, True):
+            monkeypatch.setattr(config, "BUILD_LIVE_BM25", enabled)
+            rows = ArticleRepository.retrieve_live_story_candidates(
+                db, story_terms=["mumbai"], focus_lexical=True)
+            assert rows
+            assert all((r["bm25_raw"] is not None) == enabled for r in rows)
 
 
 def test_live_lab_measures_each_run_and_skips_disabled_work(live_dataset, monkeypatch):

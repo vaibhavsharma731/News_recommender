@@ -169,12 +169,28 @@ const EvidenceDrawer = (() => {
     if (bm25Norm !== null) {
       push01('Lexical / BM25', bm25Norm, bm25Rank != null && bm25Rank < 900 ? `BM25 rank #${Math.round(bm25Rank)}` : '');
     } else if (bm25Abs !== null) {
+      if (Array.isArray(ev.shared_story_terms)) {
+        rows.push({
+          label: 'Shared story terms',
+          sub: ev.shared_story_terms.join(', '),
+          text: String(ev.shared_story_terms.length),
+        });
+      }
+      if (ev.qualification_keywords?.length) {
+        rows.push({ label: 'Shared headline and summary keywords',
+          sub: ev.qualification_keywords.join(', '), text: String(ev.qualification_keywords.length) });
+      }
       rows.push({
-        label: 'Lexical / Story Terms',
-        sub: bm25Abs > 0 ? 'PostgreSQL ts_rank_cd score' : 'No lexical term match',
-        text: bm25Abs > 0 ? bm25Abs.toFixed(4) : 'Not matched',
-        na: bm25Abs <= 0,
+        label: 'Focused lexical query',
+        sub: 'PostgreSQL cover-density score (ts_rank_cd)',
+        text: ev.focused_query_run === false ? 'Skipped' : bm25Abs.toFixed(4),
+        na: ev.focused_query_run === false,
       });
+      const rawBm25 = asNum(ev.bm25_raw);
+      if (rawBm25 !== null) {
+        rows.push({ label: 'Candidate BM25', sub: 'Raw score used to order lexical candidates',
+          text: rawBm25.toFixed(4) });
+      }
     } else {
       rows.push({ label: 'Lexical / BM25', sub: '', text: 'Not recorded', na: true });
     }

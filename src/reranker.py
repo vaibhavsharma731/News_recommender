@@ -5,12 +5,12 @@ so it only runs on the best candidates.
 
 Budget rules
 ------------
-Total pair cap:  512 tokens (RERANK_MAX_LEN)
-Special tokens:  4  (<s> query </s></s> passage </s> -- XLM-RoBERTa style)
-Content budget:  508 tokens
+Total pair cap:  256 tokens (RERANK_MAX_LEN)
+Special tokens:  4  ([CLS] query [SEP] passage [SEP])
+Content budget:  252 tokens
 
 Article-to-article mode (50/50 split):
-  Each side gets (512 - 4) // 2 = 254 content tokens.
+  Each side gets (256 - 4) // 2 = 126 content tokens.
   Source article text_rerank  -- pre-budgeted at ingest time.
   Candidate article text_rerank -- pre-budgeted at ingest time.
 
@@ -34,11 +34,11 @@ from src.model_registry import get_cross_encoder
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
 
 # Derived at module level so they are computed once from config.
-_TOTAL_CAP = config.RERANK_MAX_LEN                   # 512
+_TOTAL_CAP = config.RERANK_MAX_LEN                   # 256
 _PAIR_SPECIAL_TOKENS = config.RERANK_PAIR_SPECIAL_TOKENS  # 4
-_CONTENT_BUDGET = _TOTAL_CAP - _PAIR_SPECIAL_TOKENS  # 508
+_CONTENT_BUDGET = _TOTAL_CAP - _PAIR_SPECIAL_TOKENS  # 252
 # Per-side budget in article-to-article mode (exact 50/50)
-_SIDE_BUDGET = _CONTENT_BUDGET // 2                  # 254
+_SIDE_BUDGET = _CONTENT_BUDGET // 2                  # 126
 
 
 # ---------------------------------------------------------------------------
@@ -229,16 +229,16 @@ def build_reranker_pairs(
     Build (query, passage) pairs with guaranteed token budgets.
 
     Article-to-article (is_search=False):
-      * query = source article's text_rerank (pre-budgeted to 254 tokens at ingest)
+      * query = source article's text_rerank (pre-budgeted to 126 tokens at ingest)
       * passage = candidate article's text_rerank (same budget)
       * If either side exceeds _SIDE_BUDGET (rounding or legacy data), hard-trim.
 
     Live search (is_search=True):
-      * query is the raw search string (trimmed to at most 254 tokens)
-      * passage_budget = 508 - q_tokens (remainder goes to passage)
+      * query is the raw search string (trimmed to at most 126 tokens)
+      * passage_budget = 252 - q_tokens (remainder goes to passage)
       * Each document is expected to be a dict/Series with title, description, body keys.
 
-    Always asserts total pair <= 512. Logs any violation before correcting it.
+    Always asserts total pair <= 256. Logs any violation before correcting it.
     Returns list of (q_text, d_text) string tuples in the same order as documents.
     """
     pairs = []
@@ -338,12 +338,11 @@ class Reranker:
         The query and each document must already be pre-budgeted before calling.
         Use build_reranker_pairs() to prepare (query, passage) tuples.
 
-        ``bge-reranker-base`` is a ``num_labels=1`` cross-encoder, so
-        ``CrossEncoder.predict`` already returns ``sigmoid(logit)`` in [0, 1].
-        This method therefore must NOT apply a second sigmoid: doing so compresses
-        every score toward 0.5 (a confident 1.0 becomes 0.731) and flattens the
-        distribution into an unusable plateau. We detect which form we received and
-        only normalise when the model genuinely handed back raw logits.
+        ``ms-marco-MiniLM-L4-v2`` is a ``num_labels=1`` cross-encoder whose raw
+        logit outputs are converted to probabilities via sigmoid. Local
+        ``sentence_transformers.CrossEncoder`` calls receive ``activation_fn=identity``
+        and apply sigmoid once here; remote worker responses are validated via
+        ``_to_probability`` to prevent double-sigmoid compression.
         """
         if not documents:
             return np.array([])
@@ -358,7 +357,7 @@ class Reranker:
                 ),
                 dtype=float,
             )
-            if config.EXPERIMENTAL and self.model.__class__.__module__.startswith('sentence_transformers'):
+            if self.model.__class__.__module__.startswith('sentence_transformers'):
                 # Identity activation requested above: even a logit in [0,1] needs sigmoid.
                 return 1.0 / (1.0 + np.exp(-np.clip(raw, -30.0, 30.0)))
         except TypeError:
@@ -401,7 +400,7 @@ class Reranker:
         if not documents:
             return np.array([])
         tok = self._get_tokenizer()
-        if config.EXPERIMENTAL and not is_search and tok and all(isinstance(d, str) for d in documents):
+        if not is_search and tok and all(isinstance(d, str) for d in documents):
             # Fresh ingestions are already within budget. Batch-check historical
             # inputs once, preserving the original text for the model's tokenizer.
             texts = [query, *documents]
