@@ -707,6 +707,8 @@ def build_evidence_reason(
         domain_mult = boost_map.get("domain_multiplier", boost_map.get("total", 1.0))
         agreement_adj = boost_map.get("agreement_adjustment", 0.0)
 
+        if scores.get("algorithm"):
+            evidence_dict.update({k: scores[k] for k in ("algorithm", "pipeline_version", "reranker")})
         evidence_dict["score_breakdown"] = {
             "reranker_prob": rounded(rerank_score),
             "bm25_rank": bm25_rank if (bm25_rank is not None and bm25_rank < 900) else None,

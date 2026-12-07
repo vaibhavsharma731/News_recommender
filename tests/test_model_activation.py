@@ -113,13 +113,18 @@ def test_worker_selection_and_reranker_reuse(client, monkeypatch, worker):
     assert activate(client) == result
     if worker == "healthy":
         assert result == {"state": "ready", "backend": "remote", "device": "cuda"}
-        assert isinstance(registry.get_cross_encoder(), registry.RemoteCrossEncoderClient)
+        if config.RERANKER_MODEL == config.L4_RERANKER:
+            assert registry.get_cross_encoder() is reranker.return_value
+            reranker.assert_called_once_with(config.RERANKER_MODEL, None)
+        else:
+            assert isinstance(registry.get_cross_encoder(), registry.RemoteCrossEncoderClient)
         local.assert_not_called()
     else:
         assert result == {"state": "ready", "backend": "local", "device": "cpu"}
         local.assert_called_once_with(config.EMBEDDING_MODEL, "cpu")
         assert registry.get_cross_encoder() is reranker.return_value
-        reranker.assert_called_once_with(config.RERANKER_MODEL, "cpu")
+        reranker.assert_called_once_with(config.RERANKER_MODEL,
+                                        None if config.RERANKER_MODEL == config.L4_RERANKER else "cpu")
 
 
 def test_concurrent_activation_and_retry(client, monkeypatch):

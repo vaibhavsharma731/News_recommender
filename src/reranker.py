@@ -358,6 +358,9 @@ class Reranker:
                 ),
                 dtype=float,
             )
+            if config.EXPERIMENTAL and self.model.__class__.__module__.startswith('sentence_transformers'):
+                # Identity activation requested above: even a logit in [0,1] needs sigmoid.
+                return 1.0 / (1.0 + np.exp(-np.clip(raw, -30.0, 30.0)))
         except TypeError:
             raw = np.asarray(
                 self.model.predict(pairs, batch_size=batch_size, show_progress_bar=False),
@@ -398,6 +401,16 @@ class Reranker:
         if not documents:
             return np.array([])
         tok = self._get_tokenizer()
+        if config.EXPERIMENTAL and not is_search and tok and all(isinstance(d, str) for d in documents):
+            # Fresh ingestions are already within budget. Batch-check historical
+            # inputs once, preserving the original text for the model's tokenizer.
+            texts = [query, *documents]
+            encoded = tok(texts, add_special_tokens=False, truncation=False)["input_ids"]
+            texts = [s if len(ids) <= _SIDE_BUDGET else _trim_to_budget(s, _SIDE_BUDGET, tok)
+                     for s, ids in zip(texts, encoded)]
+            res = self.score(texts[0], texts[1:], batch_size=batch_size)
+            self.last_used_remote = getattr(self.model, "last_used_remote", False)
+            return res
         pairs = build_reranker_pairs(query, documents, is_search=is_search, tokenizer=tok)
         qs = [p[0] for p in pairs]
         ds = [p[1] for p in pairs]

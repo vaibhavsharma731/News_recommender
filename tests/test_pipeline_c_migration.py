@@ -68,7 +68,9 @@ class TestModelIdentity(unittest.TestCase):
 
     def test_cross_encoder_unchanged(self):
         import config
-        self.assertEqual(config.RERANKER_MODEL, "BAAI/bge-reranker-base")
+        self.assertEqual(config.RERANKER_MODEL,
+                         "cross-encoder/ms-marco-MiniLM-L4-v2" if config.EXPERIMENTAL
+                         else "BAAI/bge-reranker-base")
 
 
 # ==================================================================
@@ -402,7 +404,7 @@ class TestCandidateSelectionQuota(unittest.TestCase):
         import config
         # The quota composition is documented in src/recommender.py
         # Verify the constant adds up: N_CANDIDATES = 20
-        self.assertEqual(config.N_CANDIDATES, 20)
+        self.assertEqual(config.N_CANDIDATES, 40 if config.EXPERIMENTAL else 20)
         self.assertEqual(config.N_RETRIEVE, 50)
 
 
@@ -414,7 +416,9 @@ class TestCrossEncoderIdentity(unittest.TestCase):
 
     def test_ce_model_name(self):
         import config
-        self.assertEqual(config.RERANKER_MODEL, "BAAI/bge-reranker-base")
+        self.assertEqual(config.RERANKER_MODEL,
+                         "cross-encoder/ms-marco-MiniLM-L4-v2" if config.EXPERIMENTAL
+                         else "BAAI/bge-reranker-base")
 
     def test_ce_scores_in_range(self):
         """score_pairs() must return values in [0, 1]."""

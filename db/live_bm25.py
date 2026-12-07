@@ -1,0 +1,85 @@
+"""Optional per-live-schema BM25 statistics. The existing GIN index nominates candidates."""
+import re
+
+from sqlalchemy import text
+
+import config
+
+
+def ensure_live_bm25(db, schema):
+    if not re.fullmatch(r"ds_[a-zA-Z0-9_]+", schema):
+        raise ValueError("Expected an isolated dataset schema")
+    exists = text("SELECT to_regclass(:name)")
+    name = {"name": f"{schema}.bm25_doc"}
+    if db.scalar(exists, name):
+        return
+    db.execute(text(f"LOCK TABLE {schema}.articles IN SHARE ROW EXCLUSIVE MODE"))
+    if db.scalar(exists, name):
+        return
+    # Limit body text at ingestion. Preserve term frequencies for each retained lexeme.
+    db.execute(text(f"""
+        CREATE TABLE {schema}.bm25_doc (id varchar(100) PRIMARY KEY, tf jsonb NOT NULL, dl integer NOT NULL);
+        CREATE TABLE {schema}.bm25_df (term text PRIMARY KEY, df bigint NOT NULL);
+        CREATE TABLE {schema}.bm25_corpus (singleton boolean PRIMARY KEY CHECK(singleton),
+                                           n bigint NOT NULL, tokens bigint NOT NULL);
+        INSERT INTO {schema}.bm25_corpus VALUES (true,0,0);
+        CREATE FUNCTION {schema}.bm25_terms(title text, summary text, tags text, body text)
+        RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$
+            SELECT coalesce(jsonb_object_agg(word, freq), '{{}}'::jsonb)
+            FROM (SELECT word,count(*) freq FROM regexp_split_to_table(lower(concat_ws(' ',
+                title,title,title,summary,summary,tags,left(body,1200))), '[^a-z0-9]+') word
+                WHERE length(word) BETWEEN 2 AND 100 GROUP BY word) counts
+        $$;
+        INSERT INTO {schema}.bm25_doc
+        SELECT id, tf, coalesce((SELECT sum(value::int) FROM jsonb_each_text(tf)),0)
+        FROM (SELECT id,{schema}.bm25_terms(title,description,story_terms_text,body) tf FROM {schema}.articles) docs;
+        INSERT INTO {schema}.bm25_df SELECT term,count(*) FROM {schema}.bm25_doc,
+            jsonb_object_keys(tf) term GROUP BY term;
+        UPDATE {schema}.bm25_corpus SET (n,tokens)=(SELECT count(*),coalesce(sum(dl),0) FROM {schema}.bm25_doc);
+
+        CREATE FUNCTION {schema}.bm25_sync() RETURNS trigger LANGUAGE plpgsql AS $$
+        DECLARE prev jsonb; curr jsonb; old_len integer; new_len integer;
+        BEGIN
+            IF TG_OP='TRUNCATE' THEN
+                TRUNCATE {schema}.bm25_doc,{schema}.bm25_df;
+                UPDATE {schema}.bm25_corpus SET n=0,tokens=0;
+                RETURN NULL;
+            END IF;
+            IF TG_OP='UPDATE' AND (NEW.id,NEW.title,NEW.description,NEW.story_terms_text,left(NEW.body,1200))
+              IS NOT DISTINCT FROM (OLD.id,OLD.title,OLD.description,OLD.story_terms_text,left(OLD.body,1200))
+              THEN RETURN NULL; END IF;
+            IF TG_OP <> 'INSERT' THEN
+                DELETE FROM {schema}.bm25_doc WHERE id=OLD.id RETURNING tf,dl INTO prev,old_len;
+            END IF;
+            IF TG_OP <> 'DELETE' THEN
+                curr := {schema}.bm25_terms(NEW.title,NEW.description,NEW.story_terms_text,NEW.body);
+                SELECT coalesce(sum(value::int),0) INTO new_len FROM jsonb_each_text(curr);
+                INSERT INTO {schema}.bm25_doc VALUES(NEW.id,curr,new_len);
+            END IF;
+            UPDATE {schema}.bm25_corpus SET n=n+(curr IS NOT NULL)::int-(prev IS NOT NULL)::int,
+                tokens=tokens+coalesce(new_len,0)-coalesce(old_len,0);
+            INSERT INTO {schema}.bm25_df AS d
+                SELECT k,1 FROM jsonb_object_keys(curr) k WHERE NOT coalesce(prev ? k,false)
+                ON CONFLICT(term) DO UPDATE SET df=d.df+1;
+            UPDATE {schema}.bm25_df SET df=df-1 WHERE term IN
+                (SELECT k FROM jsonb_object_keys(prev) k WHERE NOT coalesce(curr ? k,false));
+            DELETE FROM {schema}.bm25_df WHERE df=0 AND term IN (SELECT jsonb_object_keys(prev));
+            RETURN NULL;
+        END $$;
+        CREATE TRIGGER bm25_write AFTER INSERT OR DELETE OR UPDATE OF id,title,description,story_terms_text,body
+          ON {schema}.articles FOR EACH ROW EXECUTE FUNCTION {schema}.bm25_sync();
+        CREATE TRIGGER bm25_clear AFTER TRUNCATE ON {schema}.articles
+          FOR EACH STATEMENT EXECUTE FUNCTION {schema}.bm25_sync()
+    """))
+
+
+def rank_candidates(db, ids, terms):
+    """Return raw BM25 over the supplied IDs using corpus-wide statistics."""
+    return dict(db.execute(text("""
+        SELECT d.id, sum(ln(1+(c.n-f.df+0.5)/(f.df+0.5)) *
+            (d.tf->>f.term)::float * (1+:k1) /
+            ((d.tf->>f.term)::float + :k1*(1-:b+:b*d.dl*c.n::float/greatest(c.tokens,1))))
+        FROM bm25_doc d CROSS JOIN bm25_corpus c JOIN bm25_df f ON f.term=ANY(:terms)
+        WHERE d.id=ANY(:ids) AND d.tf ? f.term GROUP BY d.id
+    """), {"ids": ids, "terms": terms, "k1": config.LIVE_BM25_K1,
+           "b": config.LIVE_BM25_B}).all())

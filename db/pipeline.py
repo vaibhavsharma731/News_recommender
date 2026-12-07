@@ -91,6 +91,12 @@ def _rank_and_build(
     the reverse push. ``bm25_pos_of`` / ``dense_pos_of`` map a
     corpus position to its real rank so an agreement signal is never invented.
     """
+    if config.EXPERIMENTAL:
+        from src.duplicates import distinct_candidates
+        keep = list(distinct_candidates(source_row, range(len(cand_positions)),
+                                        lambda i: records[cand_positions[i]]))
+        cand_positions = [cand_positions[i] for i in keep]
+        rerank_vec = np.asarray(rerank_vec)[keep]
     relevance, bm25_norm, dense_norm = blend(
         rerank_vec, bm25_all, dense_all, cand_positions, self_bm25=self_bm25)
 
@@ -151,6 +157,9 @@ def _rank_and_build(
                 source_row, records[pos], bm25, bm25_pos, dense_pos, raw,
                 editorial_link=(cand_id in linked), confidence_info=conf,
                 scores={
+                    "algorithm": config.ENGINE_PROFILE,
+                    "pipeline_version": current_ver,
+                    "reranker": config.RERANKER_MODEL,
                     "blend": unboosted,
                     "bm25_norm": float(bm25_norm[rel]),
                     "dense_norm": float(dense_norm[rel]),
@@ -167,9 +176,17 @@ def _rank_and_build(
     return recs
 
 
+def _pair_revision(source, target):
+    import hashlib
+    for row in (source, target):
+        if "_rerank_digest" not in row:
+            row["_rerank_digest"] = hashlib.sha256(row["text_rerank"].encode()).digest()
+    return hashlib.sha256(source["_rerank_digest"] + target["_rerank_digest"]).hexdigest()
+
+
 def _precompute_for_article(
     idx, records, bm25, reranker, emb, max_views, max_date, n_retrieve, n_cand,
-    include_candidate_cache: bool = False,
+    include_candidate_cache: bool = False, known_scores=None,
 ):
     """
     Compute the top recommendations for ONE article against the full corpus.
@@ -204,25 +221,30 @@ def _precompute_for_article(
         dense_rank,
         n_cand=n_cand,
         k_rrf=config.RRF_K,
+        fusion_weights=config.V2_FUSION_WEIGHTS if config.EXPERIMENTAL else None,
         rrf_quota=config.CANDIDATE_RRF_QUOTA,
         dense_quota=config.CANDIDATE_DENSE_QUOTA,
         bm25_quota=config.CANDIDATE_BM25_QUOTA,
         strong_dense_cutoff=config.CANDIDATE_STRONG_DENSE_CUTOFF,
         strong_bm25_cutoff=config.CANDIDATE_STRONG_BM25_CUTOFF,
     )
+    if config.EXPERIMENTAL:
+        from src.duplicates import distinct_candidates
+        cands = list(distinct_candidates(row, cands, records.__getitem__))
     if not cands:
         return ([], [], [], []) if include_candidate_cache else ([], [])
 
     # D. Cross-encoder reranking (article-to-article: 50/50 budget split)
-    rerank_scores = np.asarray(
-        reranker.score_pairs(
-            row["text_rerank"],
-            [records[c]["text_rerank"] for c in cands],
-            is_search=False,
-            batch_size=32,
-        ),
-        dtype=np.float32,
-    )
+    known_scores = known_scores or {}
+    missing = [c for c in cands if str(records[c]["id"]) not in known_scores]
+    values = dict(known_scores)
+    if missing:
+        scores = reranker.score_pairs(row["text_rerank"], [records[c]["text_rerank"] for c in missing],
+                                      is_search=False, batch_size=32)
+        if len(scores) != len(missing) or not np.all(np.isfinite(scores)):
+            raise ValueError("Incomplete or invalid cross-encoder response")
+        values.update((str(records[c]["id"]), score) for c, score in zip(missing, scores))
+    rerank_scores = np.asarray([values[str(records[c]["id"])] for c in cands], dtype=np.float32)
 
     # E-H. Blend -> boosts -> MMR -> gate -> evidence.
     recs = _rank_and_build(
@@ -238,8 +260,10 @@ def _precompute_for_article(
 
     bm25_pos = {c: i + 1 for i, c in enumerate(bm25_rank)}
     dense_pos = {c: i + 1 for i, c in enumerate(dense_rank)}
+    version = config.get_pipeline_version()
     cache_rows = [{
         "article_id": str(row["id"]),
+        "pair_revision": _pair_revision(row, records[c]) if config.EXPERIMENTAL else None,
         "candidate_article_id": str(records[c]["id"]),
         "bm25_score": float(bm25_scores[c]),
         "dense_score": float(dense_scores[c]),
@@ -247,12 +271,12 @@ def _precompute_for_article(
         "bm25_rank": bm25_pos.get(c),
         "dense_rank": dense_pos.get(c),
         "self_bm25": self_bm25,
-        "pipeline_version": config.get_pipeline_version(),
+        "pipeline_version": version,
     } for i, c in enumerate(cands)]
     # Reverse discovery is deliberately dense-only and bounded to the same 20
     # positions as the reranker shortlist. It is a fast semantic gate, while the
     # directed cross-encoder score remains the admission-quality signal.
-    return recs, cands, cache_rows, dense_rank[:n_cand]
+    return recs, cands, cache_rows, cands if config.EXPERIMENTAL else dense_rank[:n_cand]
 
 
 def _reverse_push_cached(
@@ -279,13 +303,39 @@ def _reverse_push_cached(
     total = len(reverse)
     report_every = max(1, total // 12)
 
-    for done, (opos, new_neighbors) in enumerate(reverse.items(), start=1):
+    positions = list(reverse)
+    for done, opos in enumerate(positions, start=1):
+        new_neighbors = reverse[opos]
+        if config.EXPERIMENTAL and db is not None and (done - 1) % 32 == 0:
+            batch = positions[done - 1:done + 31]
+            priors = ArticleRepository.candidate_cache_batch(db, [str(records[p]['id']) for p in batch])
         if progress_cb and (done % report_every == 0 or done == total):
             progress_cb(done, total, str(records[opos].get("title", "")))
 
         old_id = str(records[opos]["id"])
-        cached = ArticleRepository.get_candidate_cache(db, old_id)
+        cached = priors.get(old_id, []) if config.EXPERIMENTAL and db is not None else ArticleRepository.get_candidate_cache(db, old_id)
         cached = [row for row in cached if row.get("pipeline_version") == current_ver]
+        if config.EXPERIMENTAL and db is not None:
+            checked = []
+            for item in cached:
+                pos = id_to_pos.get(str(item["candidate_article_id"]))
+                if pos is not None:
+                    valid = item.get("pair_revision") == _pair_revision(records[opos], records[pos])
+                    checked.append(dict(item) if valid else dict(item, rerank_score=None))
+            cached = checked
+        if config.EXPERIMENTAL and db is not None and len(records) - 1 <= config.N_CANDIDATES:
+            known = {str(r["candidate_article_id"]): r["rerank_score"] for r in cached
+                     if r["rerank_score"] is not None}
+            recs, _, rows, _ = _precompute_for_article(
+                opos, records, bm25, reranker, emb, max_views, max_date,
+                len(records) - 1, len(records) - 1, include_candidate_cache=True, known_scores=known)
+            hits = sum(str(r["candidate_article_id"]) in known for r in rows)
+            reused_pairs += hits
+            scored_pairs += len(rows) - hits
+            ArticleRepository.save_recommendations(db, old_id, recs, commit=False)
+            ArticleRepository.replace_candidate_cache(db, old_id, rows)
+            refreshed.append({"id": old_id, "title": str(records[opos].get("title", ""))})
+            continue
         if not cached:
             # Treat the published top-10 as the bounded prior cache below. A later
             # full forward recompute upgrades it to the complete cached shortlist.
@@ -297,7 +347,7 @@ def _reverse_push_cached(
                 cached.append({
                     "candidate_article_id": str(row["recommended_article_id"]),
                     "bm25_score": 0.0, "dense_score": float(emb[opos] @ emb[pos]),
-                    "rerank_score": row.get("rerank_score") if row.get("pipeline_version") == current_ver else None, "bm25_rank": None,
+                    "rerank_score": row.get("rerank_score") if not config.EXPERIMENTAL and row.get("pipeline_version") == current_ver else None, "bm25_rank": None,
                     "dense_rank": None, "self_bm25": 1.0,
                     "pipeline_version": row.get("pipeline_version"),
                 })
@@ -373,6 +423,7 @@ def _reverse_push_cached(
         cache_rows = [{
             "article_id": old_id,
             "candidate_article_id": str(records[cand_positions[i]]["id"]),
+            "pair_revision": _pair_revision(records[opos], records[cand_positions[i]]) if config.EXPERIMENTAL else None,
             "bm25_score": float(bm25_values[i]),
             "dense_score": float(dense_values[i]),
             "rerank_score": float(rerank_vec[i]),
@@ -549,10 +600,10 @@ def run_ingestion_pipeline(
         ids = [str(r["id"]) for r in records]
 
         # Check existing state in PostgreSQL for validation and skip-unchanged optimization
-        existing_rows = db.query(Article.id, Article.text_embed, Article.embedding).filter(
+        existing_rows = db.query(Article.id, Article.text_embed, Article.embedding.isnot(None), Article.text_rerank).filter(
             Article.id.in_(ids)
         ).all()
-        existing_map = {r[0]: (r[1], r[2]) for r in existing_rows}
+        existing_map = {r[0]: (r[1], r[2], r[3]) for r in existing_rows}
 
         existing_recs = db.query(ArticleRecommendation.article_id).filter(
             ArticleRecommendation.article_id.in_(list(existing_map.keys())),
@@ -566,8 +617,10 @@ def run_ingestion_pipeline(
             if r["id"] in existing_map and existing_map[r["id"]][0] != r["text_embed"]
         }
         needs_emb_ids = new_ids | changed_ids | {
-            aid for aid, (txt, emb_) in existing_map.items() if emb_ is None
+            aid for aid, (_, has_vector, _) in existing_map.items() if not has_vector
         }
+        changed_ids.update(r["id"] for r in records if r["id"] in existing_map
+                           and existing_map[r["id"]][2] != r["text_rerank"])
         ArticleRepository.invalidate_candidate_pairs(db, list(changed_ids))
 
         dup_count = len(raw_df) - len(df)
@@ -615,24 +668,23 @@ def run_ingestion_pipeline(
             emb_ids = [r["id"] for r in emb_records]
             emb_texts = [r["text_embed"] for r in emb_records]
 
-            chunks, chunk_size, t0 = [], 128, time.time()
+            chunk_size, t0 = 128, time.time()
             for i in range(0, len(emb_texts), chunk_size):
                 if data_connection is not None:
                     job_cancel.check(control, job_id)
-                chunks.append(job_cancel.model_call(job_id, embedder, embedder.encode,
+                chunk_vectors = job_cancel.model_call(job_id, embedder, embedder.encode,
                     emb_texts[i:i + chunk_size],
                     batch_size=32,
                     normalize_embeddings=True,
                     show_progress_bar=False,
-                ))
+                )
+                ArticleRepository.bulk_set_embeddings(db, emb_ids[i:i + chunk_size], chunk_vectors)
                 done_emb = min(i + chunk_size, len(emb_texts))
                 eta = (time.time() - t0) / done_emb * (len(emb_texts) - done_emb)
                 upd(
                     processed_articles=int(0.40 * done_emb),
                     message=f"STAGE:EMBEDDING|Embedded {done_emb}/{len(emb_texts)} articles (ETA {_fmt_eta(eta)})...",
                 )
-            emb = np.vstack(chunks).astype(np.float32)
-            ArticleRepository.bulk_set_embeddings(db, emb_ids, emb)
         else:
             print(f"[Pipeline] All {len(ids)} articles have up-to-date embeddings. Skipping embedding stage.")
             upd(message="STAGE:EMBEDDING|All embeddings up-to-date. Skipped embedding step.")
@@ -643,6 +695,21 @@ def run_ingestion_pipeline(
             _stage_ms["embed_ms_per_article"] = round(
                 _stage_ms["embedding_ms"] / max(len(needs_emb_ids), 1), 2
             )
+
+        needs_recs_ids = needs_emb_ids | changed_ids | (set(ids) - has_current_recs_set)
+        # Early exit if everything is already precomputed (perfectly idempotent re-upload)
+        if not recompute_all_recommendations and not needs_recs_ids:
+            if exec_record_id:
+                _finish_monitoring(control, exec_record_id, resource_monitor, "completed",
+                                   t_job, n, 0, _stage_ms)
+            upd(
+                status="completed",
+                processed_articles=n,
+                refreshed_articles=0,
+                message=f"STAGE:COMPLETE|All {n} articles and recommendations already up-to-date ({val_summary}).",
+            )
+            print(f"[Pipeline] Idempotent upload: no articles needed embedding or recommendation recalculation.")
+            return job_id
 
         # 5. Build a FULL-corpus index (already-stored articles + the new ones).
         upd(message="STAGE:INDEX|Building full-corpus BM25 index...")
@@ -661,25 +728,10 @@ def run_ingestion_pipeline(
             target_positions = list(range(n_total))                       # Option A: full rebuild
         else:
             # Only articles that are brand new, had text changes, or don't have valid current recommendations
-            needs_recs_ids = new_ids | changed_ids | (set(ids) - has_current_recs_set)
             target_positions = [id_to_pos[i] for i in needs_recs_ids if i in id_to_pos]
 
         # Positions of genuinely new or changed articles that need to reverse-push into older articles
         new_or_changed_positions = [id_to_pos[i] for i in (new_ids | changed_ids) if i in id_to_pos]
-
-        # Early exit if everything is already precomputed (perfectly idempotent re-upload)
-        if not target_positions and not new_or_changed_positions:
-            if exec_record_id:
-                _finish_monitoring(control, exec_record_id, resource_monitor, "completed",
-                                   t_job, n, 0, _stage_ms)
-            upd(
-                status="completed",
-                processed_articles=n,
-                refreshed_articles=0,
-                message=f"STAGE:COMPLETE|All {n} articles and recommendations already up-to-date ({val_summary}).",
-            )
-            print(f"[Pipeline] Idempotent upload: no articles needed embedding or recommendation recalculation.")
-            return job_id
 
         # 6a. Rerank candidates and save recommendations in batches
         upd(message="STAGE:RERANK|Loading cross-encoder (first run downloads ~1 GB, can take minutes)...")
@@ -698,6 +750,7 @@ def run_ingestion_pipeline(
         # workload (and therefore an honest, whole-job time-left) BEFORE that pass.
         reverse_seen: set = set()
         track_reverse = (not recompute_all_recommendations) and config.INCREMENTAL_RECOMMENDATIONS
+        forward_pairs = 0
         failed, t0 = 0, time.time()
         total_targets = max(len(target_positions), 1)
 
@@ -713,15 +766,18 @@ def run_ingestion_pipeline(
             except InterruptedError:
                 raise
             except Exception as art_err:  # one bad article must not terminate the entire job
+                if config.EXPERIMENTAL:
+                    raise  # Roll back the job before publishing a partial V2 set.
                 failed += 1
                 recs, cands, cache_rows, reverse_candidates = [], [], [], []
                 print(f"[Pipeline] Skipped article {full_records[pos]['id']}: {art_err}")
 
-            if recs:
+            forward_pairs += len(cands)
+            if recs or (config.EXPERIMENTAL and not cands):
                 ArticleRepository.save_recommendations(
                     db, str(full_records[pos]["id"]), recs, commit=False
                 )
-            if cache_rows:
+            if cache_rows or config.EXPERIMENTAL:
                 ArticleRepository.replace_candidate_cache(
                     db, str(full_records[pos]["id"]), cache_rows
                 )
@@ -759,6 +815,11 @@ def run_ingestion_pipeline(
         db.commit()
         _stage_ms["rerank_ms"] = round((time.time() - t0) * 1000, 1)
         _stage_ms["rerank_articles"] = total_targets
+        _stage_ms["algorithm"] = config.ENGINE_PROFILE
+        _stage_ms["shortlist_limit"] = n_cand
+        _stage_ms["forward_pairs"] = forward_pairs
+        if _stage_ms["rerank_ms"] > 0:
+            _stage_ms["forward_pairs_per_second"] = round(1000 * forward_pairs / _stage_ms["rerank_ms"], 2)
         _stage_ms["rerank_failed"] = failed
         if total_targets > 0 and _stage_ms["rerank_ms"] > 0:
             _stage_ms["rerank_ms_per_article"] = round(

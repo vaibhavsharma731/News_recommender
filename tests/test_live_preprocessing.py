@@ -13,9 +13,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from api.server import app
-from db.connection import SessionLocal, get_db
+from db.connection import SessionLocal, set_search_path
 from db.dataset_repository import DatasetRepository
-from db.models import Dataset
+from db.models import Article
 
 
 @pytest.fixture
@@ -23,7 +23,22 @@ def client():
     return TestClient(app)
 
 
-def test_live_preprocessing_pipeline_b(client, models_on):
+@pytest.fixture
+def clone_source():
+    with SessionLocal() as db:
+        ds = DatasetRepository.create_dataset(db, name="Preprocessing fixture")
+        try:
+            set_search_path(db, ds["schema_name"])
+            db.add_all([Article(id=str(i), title=f"Railway station development {i}",
+                                text_embed=f"Railway station development {i}") for i in range(5)])
+            db.commit()
+            yield ds["id"]
+        finally:
+            set_search_path(db, "public")
+            DatasetRepository.delete_dataset(db, ds["id"])
+
+
+def test_live_preprocessing_pipeline_b(client, models_on, clone_source):
     test_ds_id = "test_live_prep_suite"
     with SessionLocal() as db:
         # Clean up any leftover from previous runs
@@ -44,7 +59,7 @@ def test_live_preprocessing_pipeline_b(client, models_on):
         schema = ds["schema_name"]
 
         # 2. Clone 5 articles from default into this schema WITHOUT embeddings
-        cloned = DatasetRepository.clone_articles(db, "default", test_ds_id, with_embeddings=False, limit=5)
+        cloned = DatasetRepository.clone_articles(db, clone_source, test_ds_id, with_embeddings=False, limit=5)
         assert cloned == 5
 
         # Check that embeddings are indeed NULL

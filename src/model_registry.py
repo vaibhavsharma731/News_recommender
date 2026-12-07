@@ -171,11 +171,10 @@ class RemoteCrossEncoderClient:
             )
 
         try:
-            pair_list = [[p[0], p[1]] for p in pairs]
             results = []
             chunk_size = 128
-            for i in range(0, len(pair_list), chunk_size):
-                sub_pairs = pair_list[i:i + chunk_size]
+            for i in range(0, len(pairs), chunk_size):
+                sub_pairs = pairs[i:i + chunk_size]
                 payload = json.dumps({"pairs": sub_pairs}).encode("utf-8")
                 req = urllib.request.Request(
                     f"{self.base_url}/rerank",
@@ -345,6 +344,9 @@ def get_embedder(model_name=None):
 def get_cross_encoder(model_name=None):
     name = model_name or config.RERANKER_MODEL
     embedder = server_models.embedder
+    if name == config.L4_RERANKER:
+        # The legacy worker protocol does not negotiate a reranker revision.
+        return _local_reranker(name, None)
     if embedder is not None:
         if isinstance(embedder, RemoteEmbedderClient) and not embedder._remote_broken:
             def remote():

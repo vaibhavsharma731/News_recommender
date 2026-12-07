@@ -41,10 +41,24 @@ EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
 EMBEDDING_REVISION = os.getenv("NEWSREC_EMBED_REVISION", "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a")
 EMBEDDING_DIM = 384           # Native vector dimensions for BGE-small
 RERANKER_MODEL = os.getenv("NEWSREC_RERANKER", "BAAI/bge-reranker-base")
-RERANKER_REVISION = os.getenv("NEWSREC_RERANK_REVISION", "2cfc18c9415c912f9d8155881c133215df768a70")
+L4_RERANKER = "cross-encoder/ms-marco-MiniLM-L4-v2"
+RERANKER_REVISION = os.getenv("NEWSREC_RERANK_REVISION", (
+    "777b2f369bc1c2f850df8bd367ed1654bda4497b" if RERANKER_MODEL == L4_RERANKER
+    else "2cfc18c9415c912f9d8155881c133215df768a70"
+))
 EMBED_MAX_SEQ_LEN = 256   # same for ingestion AND live search, so vectors are consistent
-RERANK_MAX_LEN = 512        # total cross-encoder token limit (query + candidate combined)
-RERANK_PER_ARTICLE_TOKENS = 256  # deliberate 50/50 split for article-to-article mode
+ENGINE_PROFILE = os.getenv("NEWSREC_ENGINE_PROFILE", "v1").lower()
+if ENGINE_PROFILE not in {"v1", "v2"}:
+    raise ValueError("NEWSREC_ENGINE_PROFILE must be v1 or v2")
+EXPERIMENTAL = ENGINE_PROFILE == "v2"
+V2_FUSION_WEIGHTS = (1.0, 1.0)  # lexical, dense
+BUILD_LIVE_BM25 = os.getenv('NEWSREC_LIVE_BM25', '0') == '1'
+LIVE_BM25_K1 = 1.2
+LIVE_BM25_B = 0.75
+LIVE_V2_EF_SEARCH = 120
+LIVE_V2_RRF_WEIGHTS = {'dense': 1.0, 'distinctive_lexical': 1.0}
+RERANK_MAX_LEN = 256 if EXPERIMENTAL else 512        # total cross-encoder token limit (query + candidate combined)
+RERANK_PER_ARTICLE_TOKENS = RERANK_MAX_LEN // 2  # deliberate 50/50 split for article-to-article mode
 
 # Optional: Remote Cloud GPU Worker (e.g. Google Colab + Cloudflare Tunnel).
 # When set to a valid URL (e.g. https://xxx.trycloudflare.com), embeddings and rerankings
@@ -88,7 +102,7 @@ BOILERPLATE_MIN_DOCS = 4    # a sentence repeated in >= N articles is treated as
 
 # --- Retrieval pipeline ---
 N_RETRIEVE = 50             # candidates taken from each search (BM25, semantic)
-N_CANDIDATES = 20           # candidates kept after fusion, sent to the reranker
+N_CANDIDATES = 40 if EXPERIMENTAL else 20           # candidates kept after fusion, sent to the reranker
 RRF_K = 60                  # standard Reciprocal Rank Fusion constant
 TOP_K = 10                  # default number of recommendations
 
@@ -341,6 +355,8 @@ def get_pipeline_version() -> str:
         f"cand_strong_dense_cutoff={CANDIDATE_STRONG_DENSE_CUTOFF}",
         f"cand_strong_bm25_cutoff={CANDIDATE_STRONG_BM25_CUTOFF}",
     ]
+    if EXPERIMENTAL:
+        tokens.extend(("experimental-v2.1", f"shortlist={N_CANDIDATES}", f"weights={V2_FUSION_WEIGHTS}", f"k={RRF_K}"))
     return hashlib.sha256("|".join(tokens).encode("utf-8")).hexdigest()[:16]
 
 

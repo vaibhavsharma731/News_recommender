@@ -426,7 +426,7 @@ class ArticleRepository:
         db: Session, *, embedding=None, story_terms=None, story_identifiers=None,
         source_id: Optional[str] = None, section: Optional[str] = None,
         branch_limit: int = 50, final_limit: int = 80, mark_stage=None,
-        focus_lexical: bool = False, year: Optional[int] = None,
+        focus_lexical: bool = False, year: Optional[int] = None, algorithm: str = 'v1',
     ) -> List[Dict[str, Any]]:
         """Independent bounded HNSW, lexical, identifier and editorial-link branches."""
         from src.story_signals import lexical_tsquery, focused_story_query
@@ -441,6 +441,7 @@ class ArticleRepository:
             lex_q, rank_arms = lexical_tsquery(story_terms or []), []
         identifiers = [str(x) for x in (story_identifiers or []) if str(x)]
         merged: Dict[str, Dict[str, Any]] = {}
+        bm25_scores = None
 
         def add(rows, branch, score_key):
             for rank, row in enumerate(rows, start=1):
@@ -450,7 +451,8 @@ class ArticleRepository:
                                                "identifier_score": 0.0, "linked": False,
                                                "vector_strategy": "none"})
                 item["branches"].append(branch)
-                item["rrf_score"] += 1.0 / (60.0 + rank)
+                weight = config.LIVE_V2_RRF_WEIGHTS.get(branch, 1.0) if algorithm == "v2" else 1.0
+                item["rrf_score"] += weight / (config.RRF_K + rank)
                 item[score_key] = max(float(getattr(row, "score", 0.0) or 0.0), item[score_key])
                 strategy = getattr(row, "vector_strategy", None)
                 if strategy:
@@ -466,7 +468,8 @@ class ArticleRepository:
         if mark_stage:
             mark_stage("retrieval_setup")
         if vec:
-            ef_search = max(int(config.LIVE_HNSW_EF_SEARCH), branch_limit * 2)
+            ef_search = (config.LIVE_V2_EF_SEARCH if algorithm == 'v2' else
+                         max(int(config.LIVE_HNSW_EF_SEARCH), branch_limit * 2))
             db.execute(text(f"SET LOCAL hnsw.ef_search = {max(40, min(400, ef_search))}"))
             has_vector_filter = bool(section or year)
             if has_vector_filter:
@@ -522,6 +525,13 @@ class ArticleRepository:
         if lex_q:
             sql, lex_params = live_lexical_query(db, lex_q, year_filter=year_filter, rank_arms=rank_arms)
             rows = db.execute(text(sql), {**params, **lex_params}).fetchall()
+            if rows and algorithm == "v2" and db.scalar(text(
+                "SELECT to_regclass(format('%I.bm25_doc',current_schema())) IS NOT NULL"
+            )):
+                from db.live_bm25 import rank_candidates
+                words = sorted(set(re.findall(r"[a-z0-9]+", lex_q)))
+                bm25_scores = rank_candidates(db, [r.id for r in rows], words)
+                rows.sort(key=lambda r: -bm25_scores.get(r.id, 0.0))
             add(rows, "distinctive_lexical", "lexical_score")
             if mark_stage:
                 mark_stage("lexical")
@@ -580,6 +590,8 @@ class ArticleRepository:
             r = article_map.get(item["id"])
             if not r:
                 continue
+            item["lexical_method"] = "candidate_bm25" if bm25_scores is not None else "ts_rank_cd"
+            item["bm25_raw"] = bm25_scores.get(item["id"]) if bm25_scores is not None else None
             item["lexical_score"] = max(item["lexical_score"], float(r.exact_lexical))
             item.update({
                 "title": r.title or "", "description": r.description or "",
@@ -665,8 +677,9 @@ class ArticleRepository:
         ).delete(synchronize_session=False)
         db.flush()
 
+        rows = []
         for item in recommendations:
-            rec = ArticleRecommendation(
+            rec = dict(
                 article_id=article_id,
                 recommended_article_id=item["recommended_article_id"],
                 rank=item["rank"],
@@ -678,7 +691,9 @@ class ArticleRepository:
                 method=item.get("method", "neural_hybrid_rerank"),
                 reason=item.get("reason", "High topic and semantic relevance"),
             )
-            db.add(rec)
+            rows.append(rec)
+        if rows:
+            db.execute(ArticleRecommendation.__table__.insert(), rows)
         if commit:
             db.commit()
 
@@ -713,12 +728,23 @@ class ArticleRepository:
         db.execute(text("""
             INSERT INTO recommendation_candidate_cache (
                 article_id, candidate_article_id, bm25_score, dense_score,
-                rerank_score, bm25_rank, dense_rank, self_bm25, pipeline_version
+                rerank_score, bm25_rank, dense_rank, self_bm25, pipeline_version, pair_revision
             ) VALUES (
                 :article_id, :candidate_article_id, :bm25_score, :dense_score,
-                :rerank_score, :bm25_rank, :dense_rank, :self_bm25, :pipeline_version
+                :rerank_score, :bm25_rank, :dense_rank, :self_bm25, :pipeline_version, :pair_revision
             )
-        """), candidates)
+        """), [dict(pair_revision=None) | row for row in candidates])
+
+    @staticmethod
+    def candidate_cache_batch(db, ids):
+        result = {}
+        rows = db.execute(text("""
+            SELECT * FROM recommendation_candidate_cache WHERE article_id = ANY(:ids)
+            ORDER BY article_id, dense_rank NULLS LAST, bm25_rank NULLS LAST, candidate_article_id
+        """), {"ids": ids}).mappings()
+        for row in rows:
+            result.setdefault(row["article_id"], []).append(row)
+        return result
 
     @staticmethod
     def get_candidate_cache(db: Session, article_id: str) -> List[Dict[str, Any]]:

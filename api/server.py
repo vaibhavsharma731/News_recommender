@@ -311,6 +311,7 @@ class RecommendRequest(BaseModel):
     diversify: bool = True
     calibrate: bool = True
     year: Optional[int] = Field(None, ge=1900, le=2200)
+    algorithm: Literal['v1', 'v2'] = config.ENGINE_PROFILE
     fresh_live_run: bool = False
     section: Optional[str] = None
     subsection: Optional[str] = None
@@ -718,12 +719,15 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
         source_id=None if dense_only else str(source_art.id),
         section=body.section, branch_limit=getattr(config, "LIVE_BRANCH_LIMIT", 50),
         final_limit=getattr(config, "LIVE_CANDIDATE_LIMIT", 80), mark_stage=mark_stage,
-        focus_lexical=True, year=body.year,
+        focus_lexical=True, year=body.year, algorithm=body.algorithm,
     )
     vector_strategies = sorted({
         str(c.get("vector_strategy")) for c in candidates
         if c.get("vector_strategy") and c.get("vector_strategy") != "none"
     })
+    if body.algorithm == "v2":
+        from src.duplicates import distinct_candidates
+        candidates = list(distinct_candidates(source, candidates, lambda row: row))
     mark_stage("candidate_merge_and_load")
     retrieval_ms = (time.perf_counter() - retrieval_start) * 1000
     as_of = body.as_of or datetime.now(timezone.utc)
@@ -842,6 +846,10 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
             "taxonomy_version": taxonomy_version,
             "domain_boosts": cand["domain_boosts"],
             "popularity_reference": {"scope": "bounded_candidate_pool_and_source", "max_views": max_views},
+            "algorithm": body.algorithm,
+            "lexical_method": cand.get("lexical_method", "ts_rank_cd"),
+            "bm25_raw": cand.get("bm25_raw"),
+            "fusion_rrf": cand["rrf_score"],
             "retrieval_branches": cand["branches"],
             "freshness_reference_date": max_date.isoformat() if body.use_boosts else None,
             "score_breakdown": {
@@ -887,6 +895,7 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
     mark_stage("evidence_and_response")
     total_ms = (last - started) * 1000
     return {
+        "algorithm": body.algorithm,
         "method": "live_story_hybrid", "effective_method": "live_story_hybrid",
         "candidate_strategy": (requested_strategy if requested_strategy in {"dense_only", "lexical_only"}
                                else "independent_story_branches"),
@@ -897,7 +906,7 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
         "timings": {"total_ms": round(total_ms, 2), "retrieval_ms": round(retrieval_ms, 2),
                     "query_embed_ms": 0.0, "dense_scan_ms": None, "rerank_ms": 0.0,
                     "candidate_count": len(candidates), "eligible_count": len(eligible),
-                    "source": "postgresql_live_story", "stages_ms": stages},
+                    "algorithm": body.algorithm, "source": "postgresql_live_story", "stages_ms": stages},
         "notes": ["Zero-model live article path; eligibility is applied before freshness."],
         "retrieval_diagnostics": {
             "candidate_ids": [c["id"] for c in candidates],
@@ -910,7 +919,7 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
     }
 
 
-def _compute_db_backed_recommendations(body: RecommendRequest) -> dict:
+def _compute_db_backed_recommendations(body: RecommendRequest, identity=None) -> dict:
     """
     Bounded live recommendation engine directly inside PostgreSQL.
     Bypasses in-memory DataFrame/BM25 load entirely:
@@ -921,9 +930,9 @@ def _compute_db_backed_recommendations(body: RecommendRequest) -> dict:
     """
     t_start = time.perf_counter()
     with SessionLocal() as db:
-        schema = resolve_schema(db, body.dataset)
+        identity = identity or _get_dataset_identity(body.dataset)
+        schema = (identity or {}).get("schema_name") or resolve_schema(db, body.dataset)
         set_search_path(db, schema)
-        identity = _get_dataset_identity(body.dataset)
         range_start, range_end = _date_range(
             body.date_from,
             body.date_to,
@@ -1166,12 +1175,16 @@ def recommend(body: RecommendRequest):
             detail="Please provide either 'query' (for search) or 'article_id' (for similar articles).",
         )
 
+    if body.fresh_live_run and (body.dataset or "default") == "default":
+        raise HTTPException(status_code=400, detail="Select a live dataset for a fresh live run.")
     ds_info = _get_dataset_identity(body.dataset or "default")
     if not ds_info:
         raise HTTPException(status_code=404, detail="Dataset not found.")
 
     # 1. Check Sub-1ms In-Memory TTL Cache
     live_article = ds_info.get("pipeline_type") == "live" and body.article_id and not body.query
+    if "algorithm" in body.model_fields_set and not live_article:
+        raise HTTPException(status_code=400, detail="Select the algorithm on a live article, or compare separate cached datasets.")
     if body.fresh_live_run and not live_article:
         raise HTTPException(status_code=400, detail="A fresh live run requires an article in a live dataset.")
     effective_method = "live_story_hybrid" if live_article else body.method
@@ -1181,7 +1194,7 @@ def recommend(body: RecommendRequest):
     cache_key = repr((pipeline_version, body.dataset, body.article_id, body.query, body.section, body.subsection,
                       body.date_from, body.date_to, body.result_sort, effective_method,
                       body.top_k, body.diversify, body.use_boosts, body.calibrate,
-                      body.candidate_strategy, body.model_version, body.year,
+                      body.candidate_strategy, body.model_version, body.year, body.algorithm,
                       body.as_of.isoformat() if body.as_of else None))
     cache_started = time.perf_counter()
     cached_payload = None if body.fresh_live_run else _rec_cache.get(cache_key)
@@ -1195,11 +1208,22 @@ def recommend(body: RecommendRequest):
             "rerank_ms": 0.0, "blend_ms": 0.0, "boosts_ms": 0.0,
             "mmr_ms": 0.0, "calibration_ms": 0.0,
         }
+        record_live_query(effective_method, 'search' if body.query else 'similar', cached_copy['timings'],
+                          article_id=body.article_id, source='memory_cache')
         return cached_copy
 
     # Live datasets always use bounded PostgreSQL HNSW/GIN retrieval.
     if ds_info.get("pipeline_type") == "live":
-        payload = _compute_db_backed_recommendations(body)
+        try:
+            payload = _compute_db_backed_recommendations(body, ds_info)
+        except Exception as exc:
+            record_live_query(effective_method, 'search' if body.query else 'similar',
+                              {'total_ms': (time.perf_counter()-cache_started)*1000,
+                               'error_type': type(exc).__name__, 'algorithm': body.algorithm},
+                              article_id=body.article_id, source='postgresql_live')
+            raise
+        record_live_query(effective_method, 'search' if body.query else 'similar', payload.get('timings', {}),
+                          article_id=body.article_id, source='postgresql_live')
         _rec_cache.set(cache_key, payload)
         return payload
 
@@ -1288,7 +1312,7 @@ def recommend(body: RecommendRequest):
     # 3. If in-memory recommender is not loaded (or dataset is a Live pipeline dataset),
     # use the Industrial Database-Backed Hybrid Pipeline (HNSW + GIN FTS)
     if active_rec is None:
-        payload = _compute_db_backed_recommendations(body)
+        payload = _compute_db_backed_recommendations(body, ds_info)
         _rec_cache.set(cache_key, payload)
         return payload
 

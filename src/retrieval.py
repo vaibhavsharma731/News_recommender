@@ -411,8 +411,11 @@ class BM25Index:
             idf = self.idf.get(term, 0.0)
             if idf <= 0.0:
                 continue
-            for pos, tf_tilde in self.postings.get(term, []):
-                if pos in wanted:
+            postings = self.postings_by_pos[term]
+            positions_to_check = wanted if len(wanted) <= len(postings) else wanted.intersection(postings)
+            for pos in positions_to_check:
+                tf_tilde = postings.get(pos)
+                if tf_tilde is not None:
                     result[pos] += weight * idf * (tf_tilde * (self.k1 + 1.0)) / (tf_tilde + self.k1)
         return result
 
@@ -612,16 +615,19 @@ class TfidfIndex:
 
 
 # ----------------------------------------------------------------------------
-def reciprocal_rank_fusion(rankings, k: int = config.RRF_K) -> dict:
+def reciprocal_rank_fusion(rankings, k: int = config.RRF_K, weights=None) -> dict:
     """
     Merge several ranked lists into one.
     An article near the top of ANY list gets points: 1 / (k + rank).
     Articles that appear high in BOTH lists win. Works without comparing raw scores.
     """
     fused = defaultdict(float)
-    for ranking in rankings:
+    for i, ranking in enumerate(rankings):
+        weight = 1.0 if weights is None else weights[i]
+        if not np.isfinite(weight) or weight < 0 or k <= 0:
+            raise ValueError("RRF requires finite nonnegative weights and positive k")
         for rank, pos in enumerate(ranking, start=1):
-            fused[pos] += 1.0 / (k + rank)
+            fused[pos] += weight / (k + rank)
     return dict(fused)
 
 
@@ -635,6 +641,7 @@ def select_quota_candidates(
     bm25_quota: int = 3,
     strong_dense_cutoff: int = 5,
     strong_bm25_cutoff: int = 5,
+    fusion_weights=None,
 ) -> list:
     """
     Quota-governed candidate selection for article-to-article recommendations.
@@ -660,7 +667,7 @@ def select_quota_candidates(
         dense_quota = max(1, int(round(5 * scale)))
         bm25_quota = max(1, int(round(3 * scale)))
 
-    fused = reciprocal_rank_fusion([bm25_rank, dense_rank], k=k_rrf)
+    fused = reciprocal_rank_fusion([bm25_rank, dense_rank], k=k_rrf, weights=fusion_weights)
     rrf_sorted = sorted(fused, key=fused.get, reverse=True)
 
     bm25_set = set(bm25_rank)

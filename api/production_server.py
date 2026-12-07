@@ -1,6 +1,7 @@
 """Production ASGI entrypoint with protected editor mutations."""
 from __future__ import annotations
 
+from copy import copy
 import hmac
 import os
 
@@ -12,7 +13,13 @@ from fastapi.responses import JSONResponse
 # live article-to-article retrieval do not need either neural model.
 os.environ.setdefault("NEWSREC_NEURAL", "0")
 
-from api.server import app  # noqa: E402  (environment must be set first)
+from api.server import app as editor_app  # noqa: E402
+
+# Give the production entry point its own middleware stack. Both entry points
+# serve the same routes, including when imported into one test process.
+app = copy(editor_app)
+app.user_middleware = list(editor_app.user_middleware)
+app.middleware_stack = None
 
 
 _MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}

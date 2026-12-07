@@ -372,6 +372,8 @@ def ensure_precompute_candidate_cache(session_or_conn, schema: str) -> None:
             PRIMARY KEY (article_id, candidate_article_id)
         )
     """))
+    session_or_conn.execute(text(f"ALTER TABLE {safe}.recommendation_candidate_cache "
+                                 "ADD COLUMN IF NOT EXISTS pair_revision varchar(64)"))
     session_or_conn.execute(text(
         f"CREATE INDEX IF NOT EXISTS recommendation_candidate_cache_source_idx "
         f"ON {safe}.recommendation_candidate_cache (article_id)"
@@ -415,6 +417,10 @@ def ensure_live_story_search(db, schema: str) -> None:
     """Build the compact lexical index and install its write hooks in one transaction."""
     if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", schema):
         raise ValueError("Invalid live schema name")
+    import config
+    if config.BUILD_LIVE_BM25:
+        from db.live_bm25 import ensure_live_bm25
+        ensure_live_bm25(db, schema)
     search = f'{schema}.article_story_search'
     exists = text("SELECT to_regclass(:name) IS NOT NULL")
     if db.execute(exists, {"name": search}).scalar():
