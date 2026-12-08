@@ -12,6 +12,7 @@ const ConnectionManager = (() => {
   const sameOrigin = () => window.location.protocol.startsWith('http')
     ? window.location.origin
     : 'http://localhost:5000';
+  const localOrigin = () => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(sameOrigin());
 
   function profile() {
     return localStorage.getItem(PROFILE_KEY) || '';
@@ -31,8 +32,8 @@ const ConnectionManager = (() => {
     if (!badge) return;
     badge.dataset.state = state;
     const label = document.getElementById('connection-status-text');
-    if (label) label.textContent = `RDS · ${state === 'online' ? 'Online' : state === 'offline' ? 'Offline' : 'Checking'}`;
-    badge.title = 'AWS RDS live database status. Click to select cloud or local backend.';
+    if (label) label.textContent = `${localOrigin() ? 'Local' : 'RDS'} · ${state === 'online' ? 'Online' : state === 'offline' ? 'Offline' : 'Checking'}`;
+    badge.title = `${localOrigin() ? 'Local PostgreSQL' : 'AWS RDS'} status. Click to select cloud or local backend.`;
   }
 
   async function refreshConnections() {
@@ -117,6 +118,10 @@ const ConnectionManager = (() => {
   function bind() {
     setInterval(refreshConnections, 30000);
     document.addEventListener('visibilitychange', refreshConnections);
+    if (localOrigin() && profile() !== 'local') {
+      localStorage.setItem(PROFILE_KEY, 'local');
+      localStorage.setItem(LOCAL_URL_KEY, sameOrigin());
+    }
     const hadProfile = Boolean(profile());
     document.getElementById('connection-status-badge')?.addEventListener('click', () => show(true));
     document.getElementById('choose-rds')?.addEventListener('click', async () => {
