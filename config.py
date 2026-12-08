@@ -101,7 +101,8 @@ BOILERPLATE_MIN_DOCS = 4    # a sentence repeated in >= N articles is treated as
 
 # --- Retrieval pipeline ---
 N_RETRIEVE = 50             # candidates taken from each search (BM25, semantic)
-N_CANDIDATES = 40           # candidates kept after fusion, sent to the reranker
+N_CANDIDATES = max(10, min(40, int(os.getenv("NEWSREC_PRECOMPUTE_CANDIDATES", "40"))))
+                           # candidates kept after fusion, sent to the reranker
 RRF_K = 60                  # standard Reciprocal Rank Fusion constant
 TOP_K = 10                  # default number of recommendations
 

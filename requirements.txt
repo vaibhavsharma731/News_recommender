@@ -12,3 +12,4 @@ pgvector
 python-multipart
 psutil
 boto3>=1.44.19
+requests>=2.32,<3

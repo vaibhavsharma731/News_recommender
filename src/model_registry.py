@@ -5,7 +5,9 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+import time
 import numpy as np
+import requests
 import config
 
 _lock = threading.RLock()
@@ -149,6 +151,8 @@ class RemoteCrossEncoderClient:
         self._local_fallback = None
         self.last_used_remote = True
         self._remote_broken = False
+        self._session = requests.Session()
+        self._session.headers.update(_remote_headers(content_type=True))
 
     def _get_local(self):
         if self._local_fallback is None:
@@ -175,16 +179,24 @@ class RemoteCrossEncoderClient:
             for i in range(0, len(pairs), chunk_size):
                 sub_pairs = pairs[i:i + chunk_size]
                 payload = json.dumps({"pairs": sub_pairs}).encode("utf-8")
-                req = urllib.request.Request(
-                    f"{self.base_url}/rerank",
-                    data=payload,
-                    headers=_remote_headers(content_type=True)
-                )
-                with urllib.request.urlopen(req, timeout=30) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
+                for attempt in range(3):
+                    try:
+                        resp = self._session.post(f"{self.base_url}/rerank", data=payload, timeout=90)
+                        resp.raise_for_status()
+                        data = resp.json()
+                        break
+                    except requests.RequestException as exc:
+                        if isinstance(exc, requests.HTTPError) and exc.response is not None and exc.response.status_code < 500:
+                            raise
+                        if attempt == 2:
+                            raise
+                        time.sleep(attempt + 1)
+                scores = data.get("logits")
+                if not isinstance(scores, list) or len(scores) != len(sub_pairs):
+                    raise ValueError("Remote reranker returned an incomplete batch")
                     if data.get("device"):
                         self.remote_device = data["device"]
-                    results.extend(data["logits"])
+                results.extend(scores)
 
             self.last_used_remote = True
             return np.asarray(results, dtype=np.float32)
@@ -192,9 +204,7 @@ class RemoteCrossEncoderClient:
             self.last_used_remote = False
             self._remote_broken = True
             if self.strict_remote:
-                raise RuntimeError(
-                    "The configured remote reranker failed; local CPU fallback is disabled."
-                ) from e
+                raise RuntimeError(f"Remote reranker failed after retries: {type(e).__name__}: {e}") from e
             print(f"[ModelRegistry Warning] Remote cross-encoder call failed ({e}). Switching to local model for the rest of this process.")
             return self._get_local().predict(
                 pairs,
