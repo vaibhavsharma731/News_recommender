@@ -19,6 +19,7 @@ const ConnectionManager = (() => {
   }
 
   function baseUrl() {
+    if (localOrigin()) return sameOrigin();
     if (profile() === 'local') return normalize(localStorage.getItem(LOCAL_URL_KEY));
     return sameOrigin();
   }
@@ -118,7 +119,7 @@ const ConnectionManager = (() => {
   function bind() {
     setInterval(refreshConnections, 30000);
     document.addEventListener('visibilitychange', refreshConnections);
-    if (localOrigin() && profile() !== 'local') {
+    if (localOrigin()) {
       localStorage.setItem(PROFILE_KEY, 'local');
       localStorage.setItem(LOCAL_URL_KEY, sameOrigin());
     }

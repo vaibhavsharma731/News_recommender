@@ -459,8 +459,8 @@ _client: GLiNERClient | None = None
 def get_entity_extractor(*, role: str = "live", fresh: bool = False) -> GLiNERClient:
     """Process-wide client, matching the existing shared-model convention."""
     global _client
-    if fresh or _client is None:
-        url = getattr(config, "LIVE_MODEL_URL", "") if role == "live" else getattr(config, "PRECOMPUTE_MODEL_URL", "")
+    url = config.LIVE_MODEL_URL if role == "live" else config.PRECOMPUTE_MODEL_URL
+    if fresh or _client is None or (_client.base_url or "") != (url or ""):
         _client = GLiNERClient(url)
     return _client
 

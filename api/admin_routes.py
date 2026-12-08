@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 import config
 from db.connection import SessionLocal, store_storage, cached_store_id, use_store
-from db.runtime_settings import set_runtime_setting
+from db.runtime_settings import local_worker_url, on_render, set_runtime_setting
 from src import model_registry
 
 
@@ -208,11 +208,12 @@ def connect_worker(payload: WorkerPayload, x_admin_token: str | None = Header(No
         url = payload.url or (config.PRECOMPUTE_MODEL_URL if payload.role == "precompute" else config.LIVE_MODEL_URL)
         if not url:
             raise HTTPException(status_code=409, detail="Set a worker URL before reconnecting.")
-        if payload.role == "precompute":
-            config.USE_NEURAL_MODELS = True
         result = model_registry.server_models.configure_remote(url, payload.role)
-        with use_store("cached"), SessionLocal() as db:
-            set_runtime_setting(db, f"{payload.role}_model_url", url)
+        if on_render():
+            with use_store("cached"), SessionLocal() as db:
+                set_runtime_setting(db, f"{payload.role}_model_url", result["remote_url"])
+        else:
+            local_worker_url(payload.role, result["remote_url"])
         return result
     except (ValueError, ConnectionError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
