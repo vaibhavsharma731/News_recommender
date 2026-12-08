@@ -929,7 +929,9 @@ const Editor = (() => {
       showToast('Please select or create a live dataset first.', 'warn');
       return;
     }
-    const batchSize = parseInt(dom.liveBatchSelect?.value || '64', 10);
+    const requestedBatch = Number.parseInt(dom.liveBatchSelect?.value || '64', 10);
+    const batchSize = Number.isFinite(requestedBatch) ? Math.max(16, Math.min(256, requestedBatch)) : 64;
+    if (dom.liveBatchSelect) dom.liveBatchSelect.value = String(batchSize);
     if (dom.liveUploadBtn) dom.liveUploadBtn.disabled = true;
 
     if (dom.liveCsvProgress) dom.liveCsvProgress.style.display = 'block';

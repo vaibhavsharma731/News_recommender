@@ -1119,7 +1119,7 @@ def pause_entity_backfill(job_id: str, dataset: Optional[str] = Query("default")
 async def upload_live_csv(
     file: UploadFile = File(...),
     dataset: Optional[str] = Query("default"),
-    batch_size: Optional[int] = Query(64, ge=16, le=256),
+    batch_size: Optional[int] = Query(64, ge=16, le=5000),
     db: Session = Depends(get_db),
 ):
     """
@@ -1128,6 +1128,9 @@ async def upload_live_csv(
     Completely skips Cross-Encoder reranking and recommendation table generation.
     """
     target_ds = dataset or "default"
+    # Older UI builds offered 1000-5000 here. Accept those requests, but keep
+    # worker payloads within the tested 16-256 article range.
+    effective_batch_size = min(batch_size or 64, 256)
     _require_live_dataset(db, target_ds)
     _require_idle(db, dataset_id=target_ds)
 
@@ -1157,7 +1160,7 @@ async def upload_live_csv(
     _clear_cancel(job_id)  # fresh job id; drop any stale cancel marker
     threading.Thread(
         target=copy_context().run,
-        args=(_run_live_csv_worker, target_ds, job_id, saved_path, batch_size or 64),
+        args=(_run_live_csv_worker, target_ds, job_id, saved_path, effective_batch_size),
         daemon=True,
     ).start()
 
@@ -1167,6 +1170,7 @@ async def upload_live_csv(
         "dataset": target_ds,
         "status": "processing",
         "pipeline_type": "live",
+        "batch_size": effective_batch_size,
         "message": f"File uploaded to live dataset '{target_ds}'. Fast embedding pipeline running in background.",
     }
 
