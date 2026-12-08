@@ -34,7 +34,7 @@ from src.evidence import build_evidence_reason, evaluate_signal_agreement
 from src.scoring import boost_parts, mmr, rank_adjusted_dense_norm, self_normalized_bm25
 from src.story_signals import classify_story_match
 from api.editor_routes import router as editor_router
-from api.model_routes import router as model_router, model_status, require_models
+from api.model_routes import router as model_router, model_status, require_models, require_live_models
 from api.monitoring_routes import router as monitoring_router, record_live_query
 from api.dataset_routes import router as dataset_router
 from api.admin_routes import router as admin_router
@@ -1344,6 +1344,10 @@ def _compute_db_backed_recommendations(body: RecommendRequest, identity=None) ->
         retrieval_query_text = query_text
         raw_method = (body.method or "hybrid+rerank").lower().strip()
         effective_method = {"tfidf": "bm25", "dense": "semantic"}.get(raw_method, raw_method)
+        live_dataset = (identity or {}).get("pipeline_type") == "live"
+        if live_dataset and body.query and effective_method == "hybrid+rerank" and config.LIVE_MODEL_URL:
+            # The Live notebook supplies embeddings and entities, without a cross-encoder.
+            effective_method = "hybrid"
 
         if body.article_id:
             source_art = ArticleRepository.get_article(db, str(body.article_id))
@@ -1352,12 +1356,17 @@ def _compute_db_backed_recommendations(body: RecommendRequest, identity=None) ->
             raise HTTPException(status_code=404, detail="Article not found in the selected live dataset.")
         elif body.query:
             if effective_method != "bm25":
-                require_models()
+                if live_dataset:
+                    require_live_models()
+                else:
+                    require_models()
                 try:
                     from src.model_registry import get_embedder
-                    embedder = get_embedder()
+                    embedder = get_embedder(role="live" if live_dataset else "precompute")
                     embedding = embedder.encode([body.query])[0]
                 except Exception as e:
+                    if live_dataset and config.LIVE_MODEL_URL:
+                        raise HTTPException(503, "Live Kaggle embedding failed. Check the worker connection and retry.") from e
                     print(f"[IndustrialLive] Embedding query fallback: {e}")
                     embedding = None
             if effective_method == "semantic":
@@ -1397,6 +1406,7 @@ def _compute_db_backed_recommendations(body: RecommendRequest, identity=None) ->
         if not candidates:
             empty_payload = {
                 "method": body.method,
+                "effective_method": effective_method,
                 "engine": "PostgreSQL Industrial Engine (HNSW + GIN FTS)",
                 "source": "live",
                 "dataset": body.dataset or "default",
@@ -1527,6 +1537,7 @@ def _compute_db_backed_recommendations(body: RecommendRequest, identity=None) ->
         total_ms = round((time.perf_counter() - t_start) * 1000, 2)
         payload = {
             "method": body.method,
+            "effective_method": effective_method,
             "engine": "PostgreSQL Industrial Engine (adaptive KNN/HNSW + GIN FTS)",
             "device": "Remote Cloud GPU" if is_gpu else "Local CPU",
             "is_gpu": is_gpu,
