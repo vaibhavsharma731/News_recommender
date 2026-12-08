@@ -153,6 +153,7 @@ class RemoteCrossEncoderClient:
         self._remote_broken = False
         self._session = requests.Session()
         self._session.headers.update(_remote_headers(content_type=True))
+        self._timing = {"requests": 0, "roundtrip_ms": 0.0, "server_ms": 0.0}
 
     def _get_local(self):
         if self._local_fallback is None:
@@ -181,6 +182,7 @@ class RemoteCrossEncoderClient:
                 payload = json.dumps({"pairs": sub_pairs}).encode("utf-8")
                 for attempt in range(3):
                     try:
+                        started = time.perf_counter()
                         resp = self._session.post(f"{self.base_url}/rerank", data=payload, timeout=90)
                         resp.raise_for_status()
                         data = resp.json()
@@ -194,8 +196,18 @@ class RemoteCrossEncoderClient:
                 scores = data.get("logits")
                 if not isinstance(scores, list) or len(scores) != len(sub_pairs):
                     raise ValueError("Remote reranker returned an incomplete batch")
-                    if data.get("device"):
-                        self.remote_device = data["device"]
+                if data.get("device"):
+                    self.remote_device = data["device"]
+                timing = self._timing
+                timing["requests"] += 1
+                timing["roundtrip_ms"] += (time.perf_counter() - started) * 1000
+                timing["server_ms"] += float(data.get("server_ms") or 0)
+                if timing["requests"] % 25 == 0:
+                    logging.getLogger(__name__).info(
+                        "Remote reranker %d calls: mean roundtrip %.0f ms, worker %.0f ms",
+                        timing["requests"], timing["roundtrip_ms"] / timing["requests"],
+                        timing["server_ms"] / timing["requests"],
+                    )
                 results.extend(scores)
 
             self.last_used_remote = True
