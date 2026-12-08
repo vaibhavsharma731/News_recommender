@@ -60,7 +60,7 @@ RERANK_PER_ARTICLE_TOKENS = RERANK_MAX_LEN // 2  # deliberate 50/50 split for ar
 REMOTE_MODEL_URL = os.getenv("REMOTE_MODEL_URL", "").strip().rstrip("/")
 # Separate workers are optional.  The legacy URL remains the fallback for both.
 PRECOMPUTE_MODEL_URL = os.getenv("PRECOMPUTE_MODEL_URL", "").strip().rstrip("/") or REMOTE_MODEL_URL
-LIVE_MODEL_URL = os.getenv("LIVE_MODEL_URL", "").strip().rstrip("/") or REMOTE_MODEL_URL
+LIVE_MODEL_URL = os.getenv("LIVE_MODEL_URL", "").strip().rstrip("/")
 if PRECOMPUTE_MODEL_URL:
     USE_NEURAL_MODELS = True
 # Optional shared secret for that worker, matching its WORKER_TOKEN Colab secret.
