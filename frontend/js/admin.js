@@ -215,12 +215,18 @@ const AdminControl = (() => {
     const message = el('admin-action-message');
     const inputId = role === 'live' ? 'admin-live-worker-url' : 'admin-worker-url';
     const url = useConfigured ? undefined : el(inputId).value.trim();
+    const detail = el(role === 'live' ? 'admin-live-worker-detail' : 'admin-worker-detail');
+    if (!useConfigured && !url) {
+      detail.textContent = 'Paste the HTTPS tunnel URL from the running notebook.';
+      return;
+    }
     message.textContent = 'Testing Kaggle worker health and embedding endpoint…';
     try {
       await Api.adminConnectWorker(token(), url, role);
       message.textContent = `${role === 'live' ? 'Live' : 'Precompute'} Kaggle model worker connected.`;
+      detail.textContent = message.textContent;
       await refresh(false);
-    } catch (err) { message.textContent = err.message; }
+    } catch (err) { detail.textContent = message.textContent = err.message; }
   }
 
   function init() {

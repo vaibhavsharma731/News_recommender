@@ -388,12 +388,21 @@ server_models = ServerModels()
 def normalize_remote_url(url: str) -> str:
     """Validate a user-supplied notebook worker base URL."""
     normalized = (url or "").strip().rstrip("/")
+    # The notebooks print a copyable environment assignment alongside the tunnel.
+    for prefix in ("LIVE_MODEL_URL=", "PRECOMPUTE_MODEL_URL=", "REMOTE_MODEL_URL="):
+        if normalized.startswith(prefix):
+            normalized = normalized[len(prefix):].strip()
+            break
     parsed = urllib.parse.urlsplit(normalized)
     if parsed.scheme != "https" or not parsed.hostname:
         raise ValueError("Worker URL must be a complete HTTPS URL, for example https://name.trycloudflare.com.")
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError("Worker URL must not contain credentials, a query string, or a fragment.")
-    return normalized
+    if parsed.hostname in {"kaggle.com", "www.kaggle.com"}:
+        raise ValueError("Paste the HTTPS tunnel printed by the running notebook. The Kaggle notebook page cannot serve model requests.")
+    if parsed.path.rstrip("/") in {"/health", "/embed", "/rerank", "/process", "/docs"}:
+        return parsed._replace(path="").geturl()
+    return normalized.rstrip("/")
 
 
 def _worker_reranker_compatible(health: dict, expected_model: str = None) -> bool:
@@ -427,6 +436,8 @@ def verify_remote_worker(url: str, role: str = "precompute") -> dict:
                 "The Kaggle worker is not reachable at /health. Start the notebook and use its current tunnel URL."
             ) from exc
         raise ValueError("Kaggle worker /health did not return a valid ready response.")
+    if role == "precompute" and health.get("worker_role") == "live":
+        raise ValueError("This is a Live worker. Paste this URL in Live Kaggle worker URL and click Connect live worker.")
     if role == "precompute" and (not health.get("reranker_model") or not _worker_reranker_compatible(health)):
         raise ValueError(
             f"Missing or incompatible remote reranker ({health.get('reranker_model')}). "
@@ -444,6 +455,9 @@ def verify_remote_worker(url: str, role: str = "precompute") -> dict:
         vector = np.asarray(data.get("vectors", []), dtype=np.float32)
         if vector.shape != (1, config.EMBEDDING_DIM) or not np.isfinite(vector).all():
             raise ValueError("incompatible embedding response")
+    except urllib.error.HTTPError as exc:
+        hint = "Match REMOTE_MODEL_TOKEN on this server to WORKER_TOKEN in Kaggle." if exc.code in (401, 403) else "Check the running notebook and retry."
+        raise ValueError(f"Kaggle /embed returned HTTP {exc.code}. {hint}") from exc
     except Exception as exc:
         raise ValueError(
             "The worker answered /health but failed the embedding check. Check its token and model."
