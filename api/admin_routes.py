@@ -140,7 +140,6 @@ def control_status(
     refresh_billing: bool = Query(False),
     x_admin_token: str | None = Header(None),
 ):
-    rds, ce, free = _aws_clients()
     instance_id = _instance_id()
     response = {
         "checked_at": datetime.now(timezone.utc).isoformat(),
@@ -153,6 +152,12 @@ def control_status(
         },
         "seven_day_warning": "AWS automatically restarts a stopped RDS instance after 7 consecutive days.",
     }
+    try:
+        rds, ce, free = _aws_clients()
+    except HTTPException as exc:
+        response["rds"]["error"] = exc.detail
+        return response
+
     created = None
     try:
         db = rds.describe_db_instances(DBInstanceIdentifier=instance_id)["DBInstances"][0]

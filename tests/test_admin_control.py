@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
 from fastapi import FastAPI
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from api import admin_routes
@@ -54,6 +55,20 @@ def test_admin_status_is_public(monkeypatch):
     response = client(monkeypatch).get("/api/admin/control/status")
     assert response.status_code == 200
     assert response.json()["rds"]["status"] == "available"
+
+
+def test_worker_status_available_without_aws_control(monkeypatch):
+    api = client(monkeypatch)
+    monkeypatch.setattr(admin_routes, "_aws_clients", lambda: (_ for _ in ()).throw(
+        HTTPException(status_code=503, detail="AWS control support is not installed.")
+    ))
+    monkeypatch.setattr(admin_routes.model_registry, "worker_status", lambda role: {
+        "configured": True, "online": role == "live", "device": "GPU" if role == "live" else None,
+    })
+    response = api.get("/api/admin/control/status")
+    assert response.status_code == 200
+    assert response.json()["workers"]["live"]["online"] is True
+    assert response.json()["rds"]["error"] == "AWS control support is not installed."
 
 
 def test_admin_status_reports_rds_credit_and_cost(monkeypatch):

@@ -414,7 +414,19 @@ def verify_remote_worker(url: str, role: str = "precompute") -> dict:
     """Require worker health, compatible V2 model metadata, and embedding/rerank checks."""
     health = _remote_health(url)
     if not health:
-        raise ValueError("The Kaggle worker is not reachable at /health. Start the notebook and check the URL.")
+        try:
+            req = urllib.request.Request(f"{url}/health", headers=_remote_headers())
+            with urllib.request.urlopen(req, timeout=4):
+                pass
+        except urllib.error.HTTPError as exc:
+            raise ValueError(
+                f"Kaggle worker /health returned HTTP {exc.code}. Check the notebook tunnel URL and worker server."
+            ) from exc
+        except Exception as exc:
+            raise ValueError(
+                "The Kaggle worker is not reachable at /health. Start the notebook and use its current tunnel URL."
+            ) from exc
+        raise ValueError("Kaggle worker /health did not return a valid ready response.")
     if role == "precompute" and (not health.get("reranker_model") or not _worker_reranker_compatible(health)):
         raise ValueError(
             f"Missing or incompatible remote reranker ({health.get('reranker_model')}). "
