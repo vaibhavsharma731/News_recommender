@@ -525,8 +525,8 @@ const Api = (() => {
     return _fetch('/admin/control/authorize', adminOptions(token, 'POST'));
   }
 
-  async function adminConnectWorker(token, url) {
-    return _fetch('/admin/control/worker', adminOptions(token, 'POST', {url}));
+  async function adminConnectWorker(token, url, role = 'precompute') {
+    return _fetch('/admin/control/worker', adminOptions(token, 'POST', {url, role}));
   }
 
   return {

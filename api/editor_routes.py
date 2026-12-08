@@ -376,7 +376,7 @@ def _run_live_preprocessing_worker(dataset_id: str, job_id: str, batch_size: int
             )
             return
 
-        embedder = get_embedder()
+        embedder = get_embedder(role="live")
         processed_count = 0
 
         # Process in batches
@@ -585,7 +585,7 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
             stage="EMBED", done=0, total=total_clean,
             detail="Loading BGE embedding model...",
         )
-        embedder = get_embedder()
+        embedder = get_embedder(role="live")
         progress.set(detail=f"Generating embeddings — 0 / {total_clean} articles (0.0%)")
         processed_count = 0
         for i in range(0, total_clean, batch_size):
@@ -1052,7 +1052,7 @@ def add_manual_article(payload: ManualArticlePayload, db: Session = Depends(get_
 
     # 2. Compute 384d dense vector embedding
     try:
-        embedder = get_embedder()
+        embedder = get_embedder(role="live")
         vector = embedder.encode([str(r["text_embed"])], normalize_embeddings=True)[0]
         ArticleRepository.bulk_set_embeddings(db, [art_id], [vector])
     except Exception as e:
@@ -1246,7 +1246,7 @@ def add_manual_live_article(payload: ManualLiveArticlePayload, db: Session = Dep
 
     # Generate 384d dense vector embedding before inserting for atomic storage
     try:
-        embedder = get_embedder()
+        embedder = get_embedder(role="live")
         vector = embedder.encode([str(r["text_embed"])], normalize_embeddings=True)[0]
         row_dict["embedding"] = vector.tolist()
     except Exception as e:

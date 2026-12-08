@@ -142,12 +142,23 @@ const AdminControl = (() => {
         ? ` AWS currently plans to restart it on ${new Date(rds.automatic_restart_at).toLocaleString()}.`
         : '';
 
-      const worker = data.worker || {};
+      const workers = data.workers || {};
+      const worker = workers.precompute || {};
       el('admin-worker-reconnect').disabled = !worker.configured;
       state(el('admin-worker-state'), worker.online ? `Online · ${worker.device || 'GPU'}` : 'Offline', Boolean(worker.online));
       el('admin-worker-detail').textContent = worker.online
         ? `Worker online on ${worker.device || 'remote device'}.`
         : `Worker offline${worker.error ? `: ${worker.error}` : '.'}`;
+      const liveWorker = workers.live || {};
+      const liveState = el('admin-live-worker-state');
+      if (liveState) {
+        liveState.textContent = liveWorker.online ? `Online · ${liveWorker.device || 'GPU'}` : 'Offline';
+        liveState.dataset.online = String(Boolean(liveWorker.online));
+      }
+      const liveDetail = el('admin-live-worker-detail');
+      if (liveDetail) liveDetail.textContent = liveWorker.online
+        ? `Live embedding worker online on ${liveWorker.device || 'remote device'}.`
+        : `Live embedding worker offline${liveWorker.configured ? '.' : ' · not configured.'}`;
 
       const credits = data.credits || {};
       state(el('admin-credit-state'), credits.available ? money(credits.remaining) : 'Unavailable', credits.available);
@@ -193,17 +204,18 @@ const AdminControl = (() => {
     } catch (err) { message.textContent = err.message; }
   }
 
-  async function connectWorker(useConfigured = false) {
+  async function connectWorker(useConfigured = false, role = 'precompute') {
     if (!token()) {
       el('admin-action-message').textContent = 'Enter the admin token above to change the Kaggle worker.';
       return;
     }
     const message = el('admin-action-message');
-    const url = useConfigured ? undefined : el('admin-worker-url').value.trim();
+    const inputId = role === 'live' ? 'admin-live-worker-url' : 'admin-worker-url';
+    const url = useConfigured ? undefined : el(inputId).value.trim();
     message.textContent = 'Testing Kaggle worker health and embedding endpoint…';
     try {
-      await Api.adminConnectWorker(token(), url);
-      message.textContent = 'Kaggle model worker connected.';
+      await Api.adminConnectWorker(token(), url, role);
+      message.textContent = `${role === 'live' ? 'Live' : 'Precompute'} Kaggle model worker connected.`;
       await refresh(false);
     } catch (err) { message.textContent = err.message; }
   }
@@ -244,6 +256,7 @@ const AdminControl = (() => {
     el('admin-rds-stop')?.addEventListener('click', () => rdsAction('stop'));
     el('admin-worker-reconnect')?.addEventListener('click', () => connectWorker(true));
     el('admin-worker-connect')?.addEventListener('click', () => connectWorker());
+    el('admin-live-worker-connect')?.addEventListener('click', () => connectWorker(false, 'live'));
     el('init-db-btn')?.addEventListener('click', async () => {
       const msg = el('admin-action-message');
       if (msg) msg.textContent = 'Verifying PostgreSQL schema…';

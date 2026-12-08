@@ -440,7 +440,7 @@ class DenseIndex:
         from src.model_registry import get_embedder
 
         texts = list(texts)
-        self.model = get_embedder(model_name)
+        self.model = get_embedder(model_name, role="live")
         if vectors is not None:
             stored = np.asarray(vectors, dtype=np.float32)
             if stored.ndim == 2 and stored.shape[0] == len(texts):

@@ -263,21 +263,43 @@ class ServerModels:
                 ).start()
         return self.status()
 
-    def configure_remote(self, url: str):
+    def configure_remote(self, url: str, role: str = "precompute"):
         """Swap the process to a newly verified notebook worker without a restart."""
         global _runtime_remote_strict
+        if role not in {"precompute", "live"}:
+            raise ValueError("Worker role must be precompute or live.")
         normalized = normalize_remote_url(url)
         health = verify_remote_worker(normalized)
+        if role == "live":
+            config.LIVE_MODEL_URL = normalized
+            with _lock:
+                _cache.clear()
+            return {"state": "ready", "role": role, "remote_url": normalized,
+                    "remote_device": health.get("device"), "health": health}
         with self._lock:
             self._generation += 1
             self.embedder = None
             self._state = "off"
             config.REMOTE_MODEL_URL = normalized
+            config.PRECOMPUTE_MODEL_URL = normalized
             _runtime_remote_strict = True
         with _lock:
             _cache.clear()
         result = self.activate()
-        return {**result, "remote_url": normalized, "remote_device": health.get("device")}
+        return {**result, "role": role, "remote_url": normalized, "remote_device": health.get("device")}
+
+
+def worker_status(role: str) -> dict:
+    url = config.PRECOMPUTE_MODEL_URL if role == "precompute" else config.LIVE_MODEL_URL
+    result = {"role": role, "configured": bool(url), "url": url or None, "online": False}
+    if not url:
+        result["state"] = "offline"
+        return result
+    health = _remote_health(url)
+    result.update({"online": bool(health), "state": "online" if health else "offline",
+                   "device": health.get("device") if health else None,
+                   "health": health or None})
+    return result
 
     def _load(self, generation: int):
         try:
@@ -365,15 +387,15 @@ def verify_remote_worker(url: str) -> dict:
     return health
 
 
-def get_embedder(model_name=None):
+def get_embedder(model_name=None, role="precompute"):
     name = model_name or config.EMBEDDING_MODEL
-    if name == config.EMBEDDING_MODEL and server_models.embedder is not None:
+    if role == "precompute" and name == config.EMBEDDING_MODEL and server_models.embedder is not None:
         return server_models.embedder
-    url = config.REMOTE_MODEL_URL
-    return _get(("embed", name, url), lambda: _build_embedder(name, url))
+    url = config.PRECOMPUTE_MODEL_URL if role == "precompute" else config.LIVE_MODEL_URL
+    return _get(("embed", role, name, url), lambda: _build_embedder(name, url))
 
 
-def get_cross_encoder(model_name=None):
+def get_cross_encoder(model_name=None, role="precompute"):
     name = model_name or config.RERANKER_MODEL
     embedder = server_models.embedder
     if embedder is not None:
@@ -388,7 +410,7 @@ def get_cross_encoder(model_name=None):
             return _get(("server_rerank", name, embedder.base_url), remote)
         return _local_reranker(name, "cpu")
 
-    url = config.REMOTE_MODEL_URL
+    url = config.PRECOMPUTE_MODEL_URL if role == "precompute" else config.LIVE_MODEL_URL
     def build():
         health = _remote_health(url) if url else {}
         if health and _worker_reranker_compatible(health, name):
@@ -398,4 +420,4 @@ def get_cross_encoder(model_name=None):
         if url and _runtime_remote_strict:
             raise ConnectionError("The configured remote worker is offline or incompatible; local CPU fallback is disabled.")
         return _local_reranker(name, None)
-    return _get(("rerank", name, url), build)
+    return _get(("rerank", role, name, url), build)

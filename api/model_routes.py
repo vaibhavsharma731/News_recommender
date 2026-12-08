@@ -9,11 +9,13 @@ router = APIRouter(prefix="/api/models", tags=["Models"])
 
 class RemoteWorkerPayload(BaseModel):
     url: str = Field(..., min_length=8, max_length=500)
+    role: str = Field("precompute", pattern="^(precompute|live)$")
 
 
 @router.get("/status")
 def model_status():
-    return model_registry.server_models.status()
+    precompute = {**model_registry.server_models.status(), **model_registry.worker_status("precompute")}
+    return {**precompute, "workers": {"precompute": precompute, "live": model_registry.worker_status("live")}}
 
 
 @router.post("/activate")
@@ -25,7 +27,7 @@ def activate_models():
 def configure_remote_worker(payload: RemoteWorkerPayload):
     """Verify and use a changing Kaggle/Cloudflare worker URL for this server session."""
     try:
-        return model_registry.server_models.configure_remote(payload.url)
+        return model_registry.server_models.configure_remote(payload.url, payload.role)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

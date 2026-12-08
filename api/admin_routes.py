@@ -24,6 +24,7 @@ _billing_lock = threading.Lock()
 
 class WorkerPayload(BaseModel):
     url: str | None = Field(None, min_length=8, max_length=500)
+    role: str = Field("precompute", pattern="^(precompute|live)$")
 
 
 def _authorize(x_admin_token: str | None = Header(None)) -> None:
@@ -146,7 +147,10 @@ def control_status(
         "rds": {"instance_id": instance_id, "status": "unknown"},
         "credits": {"available": False},
         "costs": {"available": False},
-        "worker": {**model_registry.server_models.status(), "configured": bool(config.REMOTE_MODEL_URL)},
+        "workers": {
+            "precompute": {**model_registry.server_models.status(), **model_registry.worker_status("precompute")},
+            "live": model_registry.worker_status("live"),
+        },
         "seven_day_warning": "AWS automatically restarts a stopped RDS instance after 7 consecutive days.",
     }
     created = None
@@ -168,14 +172,6 @@ def control_status(
 
     response.update(_billing_status(ce, free, created, force=refresh_billing and _is_authorized(x_admin_token)))
 
-    if config.REMOTE_MODEL_URL:
-        try:
-            health = model_registry.verify_remote_worker(config.REMOTE_MODEL_URL)
-            response["worker"].update({"online": True, "device": health.get("device")})
-        except Exception as exc:
-            response["worker"].update({"online": False, "error": str(exc)})
-    else:
-        response["worker"]["online"] = False
     return response
 
 
@@ -206,12 +202,12 @@ def connect_worker(payload: WorkerPayload, x_admin_token: str | None = Header(No
     if not config.USE_NEURAL_MODELS:
         raise HTTPException(status_code=409, detail="Set NEWSREC_NEURAL=1 on this server before connecting a worker.")
     try:
-        url = payload.url or config.REMOTE_MODEL_URL
+        url = payload.url or (config.PRECOMPUTE_MODEL_URL if payload.role == "precompute" else config.LIVE_MODEL_URL)
         if not url:
             raise HTTPException(status_code=409, detail="Set a worker URL before reconnecting.")
-        result = model_registry.server_models.configure_remote(url)
+        result = model_registry.server_models.configure_remote(url, payload.role)
         with use_store("cached"), SessionLocal() as db:
-            set_runtime_setting(db, "remote_model_url", config.REMOTE_MODEL_URL)
+            set_runtime_setting(db, f"{payload.role}_model_url", url)
         return result
     except (ValueError, ConnectionError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

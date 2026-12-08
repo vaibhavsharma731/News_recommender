@@ -27,9 +27,7 @@ class CreateDatasetPayload(BaseModel):
     description: Optional[str] = Field("", description="Optional purpose or notes for this dataset")
     dataset_id: Optional[str] = Field(None, max_length=64, description="Optional custom unique dataset ID")
     pipeline_type: Optional[str] = Field("cached", description="Pipeline type: 'cached' or 'live'")
-    remote_model_url: Optional[str] = Field(
-        None, max_length=500, description="Optional changing Kaggle/Cloudflare worker URL for cached precompute"
-    )
+    remote_model_url: Optional[str] = Field(None, max_length=500)
 
 
 class CloneDatasetPayload(BaseModel):

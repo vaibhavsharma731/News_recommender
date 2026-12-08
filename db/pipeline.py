@@ -658,7 +658,7 @@ def run_ingestion_pipeline(
         _t0 = time.time()
         if needs_emb_ids:
             upd(message=f"STAGE:EMBEDDING|Embedding {len(needs_emb_ids)} articles (skipping {len(ids) - len(needs_emb_ids)} unchanged)...")
-            embedder = get_embedder()
+            embedder = get_embedder(role="precompute")
             emb_records = [r for r in records if r["id"] in needs_emb_ids]
             emb_ids = [r["id"] for r in emb_records]
             emb_texts = [r["text_embed"] for r in emb_records]
