@@ -14,7 +14,7 @@ class RemoteWorkerPayload(BaseModel):
 
 @router.get("/status")
 def model_status():
-    precompute = {**model_registry.server_models.status(), **model_registry.worker_status("precompute")}
+    precompute = {**model_registry.worker_status("precompute"), **model_registry.server_models.status()}
     return {**precompute, "workers": {"precompute": precompute, "live": model_registry.worker_status("live")}}
 
 
@@ -33,7 +33,7 @@ def configure_remote_worker(payload: RemoteWorkerPayload):
 
 
 def require_models():
-    state = model_status()["state"]
+    state = model_registry.server_models.status()["state"]
     if state == "ready":
         return
     detail = {
@@ -42,4 +42,4 @@ def require_models():
         "error": "Model activation failed. Click Retry Model on the main page.",
         "off": "Click Model On on the main page before starting this operation.",
     }
-    raise HTTPException(status_code=409, detail=detail[state])
+    raise HTTPException(status_code=409, detail=detail.get(state, "Connect and activate the precompute worker before uploading CSV."))

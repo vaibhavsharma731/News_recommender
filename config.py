@@ -61,6 +61,8 @@ REMOTE_MODEL_URL = os.getenv("REMOTE_MODEL_URL", "").strip().rstrip("/")
 # Separate workers are optional.  The legacy URL remains the fallback for both.
 PRECOMPUTE_MODEL_URL = os.getenv("PRECOMPUTE_MODEL_URL", "").strip().rstrip("/") or REMOTE_MODEL_URL
 LIVE_MODEL_URL = os.getenv("LIVE_MODEL_URL", "").strip().rstrip("/") or REMOTE_MODEL_URL
+if PRECOMPUTE_MODEL_URL:
+    USE_NEURAL_MODELS = True
 # Optional shared secret for that worker, matching its WORKER_TOKEN Colab secret.
 # Only /health is left open; without this token /embed and /rerank return 401.
 REMOTE_MODEL_TOKEN = os.getenv("REMOTE_MODEL_TOKEN", "").strip()

@@ -106,7 +106,7 @@ const ConnectionManager = (() => {
     if (previousUrl !== target) sessionStorage.removeItem('newsrec_admin_token');
     localStorage.setItem(PROFILE_KEY, nextProfile);
     updateBadge('checking');
-    refreshConnections();
+    await refreshConnections();
     hide();
     resolver(nextProfile);
     if (previousProfile && (previousProfile !== nextProfile || previousUrl !== target)) {
@@ -115,7 +115,7 @@ const ConnectionManager = (() => {
   }
 
   function bind() {
-    setInterval(refreshConnections, 60000);
+    setInterval(refreshConnections, 30000);
     document.addEventListener('visibilitychange', refreshConnections);
     const hadProfile = Boolean(profile());
     document.getElementById('connection-status-badge')?.addEventListener('click', () => show(true));

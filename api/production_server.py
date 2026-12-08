@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 
 # Set this before importing api.server/config.  Stored cached recommendations and
 # live article-to-article retrieval do not need either neural model.
-os.environ.setdefault("NEWSREC_NEURAL", "0")
+os.environ.setdefault("NEWSREC_NEURAL", "1")
 
 from api.server import app as editor_app  # noqa: E402
 

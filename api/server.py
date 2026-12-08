@@ -117,7 +117,8 @@ async def lifespan(_app: FastAPI):
     try:
         from db.runtime_settings import get_runtime_setting
         with use_store("cached"), SessionLocal() as db:
-            saved_worker = get_runtime_setting(db, "remote_model_url")
+            saved_worker = get_runtime_setting(db, "precompute_model_url") or get_runtime_setting(db, "remote_model_url")
+            saved_live_worker = get_runtime_setting(db, "live_model_url")
             if not saved_worker and cached_engine is not None:
                 with use_store("live"), SessionLocal() as legacy:
                     saved_worker = get_runtime_setting(legacy, "remote_model_url")
@@ -126,6 +127,10 @@ async def lifespan(_app: FastAPI):
                     set_runtime_setting(db, "remote_model_url", saved_worker)
             if saved_worker:
                 config.REMOTE_MODEL_URL = saved_worker.rstrip("/")
+                config.PRECOMPUTE_MODEL_URL = saved_worker.rstrip("/")
+                config.USE_NEURAL_MODELS = True
+            if saved_live_worker:
+                config.LIVE_MODEL_URL = saved_live_worker.rstrip("/")
     except Exception as e:
         print(f"[Startup] Saved worker URL could not be loaded: {e}")
 

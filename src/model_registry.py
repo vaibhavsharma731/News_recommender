@@ -269,7 +269,7 @@ class ServerModels:
         if role not in {"precompute", "live"}:
             raise ValueError("Worker role must be precompute or live.")
         normalized = normalize_remote_url(url)
-        health = verify_remote_worker(normalized)
+        health = verify_remote_worker(normalized, role=role)
         if role == "live":
             config.LIVE_MODEL_URL = normalized
             with _lock:
@@ -288,22 +288,9 @@ class ServerModels:
         result = self.activate()
         return {**result, "role": role, "remote_url": normalized, "remote_device": health.get("device")}
 
-
-def worker_status(role: str) -> dict:
-    url = config.PRECOMPUTE_MODEL_URL if role == "precompute" else config.LIVE_MODEL_URL
-    result = {"role": role, "configured": bool(url), "url": url or None, "online": False}
-    if not url:
-        result["state"] = "offline"
-        return result
-    health = _remote_health(url)
-    result.update({"online": bool(health), "state": "online" if health else "offline",
-                   "device": health.get("device") if health else None,
-                   "health": health or None})
-    return result
-
     def _load(self, generation: int):
         try:
-            model = _build_embedder(config.EMBEDDING_MODEL, config.REMOTE_MODEL_URL,
+            model = _build_embedder(config.EMBEDDING_MODEL, config.PRECOMPUTE_MODEL_URL,
                                     device="cpu", verify_remote=True)
         except Exception:
             logging.getLogger(__name__).exception("Model activation failed")
@@ -316,6 +303,18 @@ def worker_status(role: str) -> dict:
                     self.embedder = model
                     self._state = "ready"
 
+
+def worker_status(role: str) -> dict:
+    url = config.PRECOMPUTE_MODEL_URL if role == "precompute" else config.LIVE_MODEL_URL
+    result = {"role": role, "configured": bool(url), "url": url or None, "online": False}
+    if not url:
+        result["state"] = "offline"
+        return result
+    health = _remote_health(url)
+    result.update({"online": bool(health), "state": "online" if health else "offline",
+                   "device": health.get("device") if health else None,
+                   "health": health or None})
+    return result
 
 server_models = ServerModels()
 
@@ -345,16 +344,18 @@ def _worker_reranker_compatible(health: dict, expected_model: str = None) -> boo
     return True
 
 
-def verify_remote_worker(url: str) -> dict:
+def verify_remote_worker(url: str, role: str = "precompute") -> dict:
     """Require worker health, compatible V2 model metadata, and embedding/rerank checks."""
     health = _remote_health(url)
     if not health:
         raise ValueError("The Kaggle worker is not reachable at /health. Start the notebook and check the URL.")
-    if not _worker_reranker_compatible(health):
+    if role == "precompute" and (not health.get("reranker_model") or not _worker_reranker_compatible(health)):
         raise ValueError(
-            f"Incompatible remote reranker ({health.get('reranker_model')}). "
+            f"Missing or incompatible remote reranker ({health.get('reranker_model')}). "
             f"Restart the worker with the updated V2 notebook ({config.RERANKER_MODEL})."
         )
+    if role == "live" and health.get("worker_role") not in (None, "live"):
+        raise ValueError("This URL belongs to a different worker. Use the live embedding notebook URL.")
     payload = json.dumps({"texts": ["NewsRec connection check"]}).encode("utf-8")
     try:
         req = urllib.request.Request(

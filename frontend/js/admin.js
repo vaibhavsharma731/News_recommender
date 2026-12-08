@@ -159,6 +159,9 @@ const AdminControl = (() => {
       if (liveDetail) liveDetail.textContent = liveWorker.online
         ? `Live embedding worker online on ${liveWorker.device || 'remote device'}.`
         : `Live embedding worker offline${liveWorker.configured ? '.' : ' · not configured.'}`;
+      if (worker.online && worker.state === 'off') {
+        el('admin-worker-detail').textContent += ' Click Model On before uploading CSV.';
+      }
 
       const credits = data.credits || {};
       state(el('admin-credit-state'), credits.available ? money(credits.remaining) : 'Unavailable', credits.available);

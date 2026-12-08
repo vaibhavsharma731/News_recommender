@@ -148,7 +148,7 @@ def control_status(
         "credits": {"available": False},
         "costs": {"available": False},
         "workers": {
-            "precompute": {**model_registry.server_models.status(), **model_registry.worker_status("precompute")},
+            "precompute": {**model_registry.worker_status("precompute"), **model_registry.server_models.status()},
             "live": model_registry.worker_status("live"),
         },
         "seven_day_warning": "AWS automatically restarts a stopped RDS instance after 7 consecutive days.",
@@ -199,12 +199,12 @@ def authorize_actions(x_admin_token: str | None = Header(None)):
 @router.post("/worker")
 def connect_worker(payload: WorkerPayload, x_admin_token: str | None = Header(None)):
     _authorize(x_admin_token)
-    if not config.USE_NEURAL_MODELS:
-        raise HTTPException(status_code=409, detail="Set NEWSREC_NEURAL=1 on this server before connecting a worker.")
     try:
         url = payload.url or (config.PRECOMPUTE_MODEL_URL if payload.role == "precompute" else config.LIVE_MODEL_URL)
         if not url:
             raise HTTPException(status_code=409, detail="Set a worker URL before reconnecting.")
+        if payload.role == "precompute":
+            config.USE_NEURAL_MODELS = True
         result = model_registry.server_models.configure_remote(url, payload.role)
         with use_store("cached"), SessionLocal() as db:
             set_runtime_setting(db, f"{payload.role}_model_url", url)
