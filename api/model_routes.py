@@ -2,6 +2,7 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+import config
 from src import model_registry
 
 router = APIRouter(prefix="/api/models", tags=["Models"])
@@ -43,3 +44,12 @@ def require_models():
         "off": "Click Model On on the main page before starting this operation.",
     }
     raise HTTPException(status_code=409, detail=detail.get(state, "Connect and activate the precompute worker before uploading CSV."))
+
+
+def require_live_models():
+    """Live ingestion uses its own remote worker, independent of Precompute activation."""
+    if config.LIVE_MODEL_URL:
+        return
+    if config.USE_NEURAL_MODELS and not config.PRECOMPUTE_MODEL_URL:
+        return require_models()  # local development with an explicitly activated model
+    raise HTTPException(status_code=409, detail="Connect the Live Kaggle worker before Live CSV upload or preprocessing.")

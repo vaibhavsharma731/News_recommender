@@ -27,8 +27,8 @@ def model_call(job_id, model, fn, *args, **kwargs):
             _models.pop(job_id, None)
 
 
-def tracked_scorer(job_id, reranker, control):
-    score = reranker.score_pairs
+def tracked_scorer(job_id, reranker, control, method="score_pairs"):
+    score = getattr(reranker, method)
 
     def run(*args, **kwargs):
         check(control, job_id)

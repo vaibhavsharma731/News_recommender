@@ -15,6 +15,8 @@ const HybridLab = (() => {
     eligibility: 'Story eligibility',
     scoring_and_freshness: 'Relevance and freshness scoring',
     metadata_boosts: 'Section and popularity boosts',
+    entity_ranking: 'Entity signal adjustment (GLiNER)',
+    experimental_ranker: 'Experimental 5-class ranker',
     ranking: 'Relevance ordering',
     mmr: 'MMR diversification',
     calibration: 'Confidence calibration',
@@ -46,6 +48,7 @@ const HybridLab = (() => {
     if (summaryDs) summaryDs.textContent = dsLabel;
     byId('live-timing').textContent = 'Run a source article to inspect stage timings.';
     byId('live-results').textContent = 'Choose an anchor article, then click Find Related Articles.';
+    byId('live-feature-summary')?.classList.add('hidden');
   }
 
   function selectArticle(value) {
@@ -103,7 +106,10 @@ const HybridLab = (() => {
     byId('live-timing-details').hidden = false;
     const target = byId('live-timing');
     byId('live-duration').textContent = `${timings.total_ms.toFixed(2)} ms`;
-    const meta = element('p', `${elapsed.toFixed(1)} ms round trip · ${timings.candidate_count} candidates · ${timings.eligible_count} eligible`, 'time-meta');
+    const extras = [timings.cache_hit ? 'cache hit' : 'fresh'];
+    if (Number.isFinite(timings.entity_ms) && timings.entity_ms > 0) extras.push(`entity ${timings.entity_ms.toFixed(2)} ms`);
+    if (Number.isFinite(timings.l2_ms) && timings.l2_ms > 0) extras.push(`L2 ${timings.l2_ms.toFixed(2)} ms`);
+    const meta = element('p', `${elapsed.toFixed(1)} ms round trip · ${timings.candidate_count ?? 0} candidates · ${timings.eligible_count ?? 0} eligible · ${extras.join(' · ')}`, 'time-meta');
     const table = document.createElement('table');
     table.className = 'latency-table';
     table.innerHTML = '<thead><tr><th scope="col">Pipeline stage</th><th scope="col">Duration (ms)</th></tr></thead>';
@@ -122,6 +128,120 @@ const HybridLab = (() => {
       }
     }
     target.replaceChildren(meta, table);
+  }
+
+  function chip(label, value, kind) {
+    const el = document.createElement('span');
+    el.className = `live-feature-chip${kind ? ' ' + kind : ''}`;
+    el.textContent = `${label}: ${value}`;
+    return el;
+  }
+
+  function renderFeatureSummary(payload) {
+    const host = byId('live-feature-summary');
+    if (!host) return;
+    const requested = payload.requested_settings || {};
+    const effective = payload.effective_settings || {};
+    const entityDiag = payload.entity_diagnostics || {};
+    const l2Diag = payload.l2_diagnostics || {};
+    host.replaceChildren();
+    host.classList.remove('hidden');
+    host.appendChild(chip('Retrieval', requested.retrieval_mode || payload.candidate_strategy || 'hybrid'));
+    host.appendChild(chip('Entity requested', requested.use_entity_ranking == null ? 'deployment default' : (requested.use_entity_ranking ? 'on' : 'off')));
+    host.appendChild(chip('Entity effective', effective.entity_status || (effective.use_entity_ranking ? 'active' : 'off'),
+      effective.use_entity_ranking ? 'ok' : 'off'));
+    if (entityDiag.candidate_coverage != null) {
+      host.appendChild(chip('Entity coverage', `${Math.round(entityDiag.candidate_coverage * 100)}%`));
+    }
+    if (Number.isFinite(entityDiag.adjustments) && entityDiag.adjustments > 0) {
+      host.appendChild(chip('Entity adjustments', String(entityDiag.adjustments)));
+    }
+    host.appendChild(chip('L2 requested', requested.use_experimental_ranker == null ? 'deployment default' : (requested.use_experimental_ranker ? 'on' : 'off')));
+    host.appendChild(chip('L2 effective', effective.l2_status || effective.l2_mode || 'off',
+      (effective.l2_mode === 'active' || effective.l2_mode === 'shadow') ? 'ok' : 'off'));
+    if (effective.l2_mode && effective.l2_mode !== 'off') {
+      host.appendChild(chip('L2 influence', `${Math.round((effective.l2_influence || 0) * 100)}%`));
+    }
+    const reason = entityDiag.reason || l2Diag.reason;
+    if (reason) {
+      const note = element('p', reason, 'live-feature-note');
+      host.appendChild(note);
+    }
+    if (l2Diag.status === 'not_ready' || l2Diag.ready === false) {
+      const note = element('p', 'Experimental ranker Not Ready — live baseline is used unchanged.', 'live-feature-note');
+      host.appendChild(note);
+    }
+  }
+
+  function featureControls() {
+    const entityStrength = Number.parseInt(byId('live-entity-strength')?.value || '100', 10) / 100;
+    const l2Influence = Number.parseInt(byId('live-l2-influence')?.value || '10', 10) / 100;
+    return {
+      retrievalMode: byId('live-retrieval-mode')?.value || 'hybrid',
+      useEntityRanking: !!byId('live-entity-ranking')?.checked,
+      entityStrength,
+      useExperimentalRanker: !!byId('live-l2-enabled')?.checked,
+      experimentalInfluence: l2Influence,
+      experimentalShadow: !!byId('live-l2-shadow')?.checked,
+    };
+  }
+
+  async function refreshFeatureStatus() {
+    if (!dataset) return;
+    try {
+      const data = await Api.liveFeatures(dataset);
+      const ent = data.entity || {};
+      const l2 = data.experimental_ranker || {};
+      const stats = data.entity_stats || {};
+      const entStatus = byId('live-entity-status');
+      if (entStatus) {
+        const mode = ent.client?.mode || (ent.extraction_enabled ? 'ready' : 'disabled');
+        const parts = [
+          ent.extraction_enabled ? `Extraction on (${mode})` : 'Extraction off',
+          ent.ranking_enabled ? 'ranking on' : 'ranking off',
+        ];
+        if (stats.total != null) parts.push(`coverage ${stats.current_version || 0}/${stats.total}`);
+        entStatus.textContent = parts.join(' · ');
+      }
+      const l2Status = byId('live-l2-status');
+      if (l2Status) {
+        l2Status.textContent = l2.ready
+          ? `Ready (research only; ${l2.column_count} features). Uncalibrated — not verified editorial labels.`
+          : `Not Ready — ${l2.reason || 'artifact unavailable'}. Baseline is used.`;
+      }
+      const btn = byId('live-entity-backfill');
+      if (btn) btn.disabled = !ent.extraction_enabled || !dataset;
+      const backfillStatus = byId('live-entity-backfill-status');
+      if (backfillStatus && stats.total != null) {
+        backfillStatus.textContent = `Coverage ${stats.current_version || 0}/${stats.total} · failed ${stats.failed || 0} · no-entity ${stats.no_entities || 0}`;
+      }
+    } catch (error) {
+      const l2Status = byId('live-l2-status');
+      if (l2Status) l2Status.textContent = `Feature status unavailable: ${error.message}`;
+    }
+  }
+
+  async function startBackfill() {
+    if (!dataset) return;
+    const btn = byId('live-entity-backfill');
+    const status = byId('live-entity-backfill-status');
+    if (btn) btn.disabled = true;
+    if (status) status.textContent = 'Starting entity backfill…';
+    try {
+      const res = await Api.startEntityBackfill({ dataset, batchSize: 64 });
+      if (status) status.textContent = `Backfill ${res.job_id} started for ${res.candidates ?? 0} candidates (resumable).`;
+      for (let attempt = 0; attempt < 1800; attempt += 1) {
+        const job = await Api.jobStatus(res.job_id, dataset);
+        if (status && job.message) status.textContent = job.message.replace(/^STAGE:[^|]+\|/, '');
+        if (!['pending', 'processing'].includes(job.status)) break;
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+      await refreshFeatureStatus();
+    } catch (error) {
+      if (status) status.textContent = `Backfill unavailable: ${error.message}`;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   }
 
   function sortedRecs(recs) {
@@ -143,6 +263,8 @@ const HybridLab = (() => {
     const list = byId('live-results');
     const additional = fallback?.items || [];
     const requested = State.get().topK;
+
+    renderFeatureSummary(payload);
 
     byId('live-result-count').textContent = `${recs.length} of ${requested}`;
     const dsSelect = byId('hybrid-lab-dataset-select');
@@ -208,6 +330,7 @@ const HybridLab = (() => {
     byId('live-timing').textContent = 'Measuring live pipeline…';
     byId('live-results').innerHTML = '<div style="padding:18px;color:var(--ink-secondary);">Retrieving related articles from PostgreSQL…</div>';
     const start = performance.now();
+    const features = featureControls();
     try {
       const data = await Api.recommend({
         dataset,
@@ -218,6 +341,7 @@ const HybridLab = (() => {
         diversify: byId('live-mmr').checked,
         calibrate: byId('live-calibration').checked,
         useBoosts: byId('live-boosts').checked,
+        ...features,
       });
       if (token !== version) return;
       if (data.source_article && !article.image && data.source_article.image) {
@@ -268,6 +392,23 @@ const HybridLab = (() => {
         if (cachedValue) cachedValue.textContent = String(topK);
       });
     }
+
+    const entityStrength = byId('live-entity-strength');
+    const entityStrengthValue = byId('live-entity-strength-value');
+    if (entityStrength && entityStrengthValue) {
+      const sync = () => { entityStrengthValue.textContent = `${entityStrength.value}%`; };
+      sync();
+      entityStrength.addEventListener('input', sync);
+    }
+    const l2Influence = byId('live-l2-influence');
+    const l2InfluenceValue = byId('live-l2-influence-value');
+    if (l2Influence && l2InfluenceValue) {
+      const sync = () => { l2InfluenceValue.textContent = `${l2Influence.value}%`; };
+      sync();
+      l2Influence.addEventListener('input', sync);
+    }
+    byId('live-entity-backfill')?.addEventListener('click', startBackfill);
+    refreshFeatureStatus();
   }
 
   function setDataset(id, force = false) {
@@ -276,6 +417,7 @@ const HybridLab = (() => {
     selectArticle(null);
     picker.setDataset(id, force);
     window.syncNewsroomHeader?.();
+    refreshFeatureStatus();
   }
 
   return {init, selectArticle, setDataset, selectedYear: () => picker?.selectedYear()};

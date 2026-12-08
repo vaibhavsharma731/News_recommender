@@ -22,7 +22,7 @@ class CachedReverseTests(unittest.TestCase):
         bm25 = Mock()
         bm25.scores_for_positions.return_value = {0: 10., 1: 5., 2: 7., 3: 4.}
         reranker = Mock()
-        reranker.score_pairs.side_effect = lambda source, targets, **kw: [.8] * len(targets)
+        reranker.score_pair_batch.side_effect = lambda pairs, **kw: [.8] * len(pairs)
         captured = {}
 
         def rank(*args, **kwargs):
@@ -49,7 +49,7 @@ class CachedReverseTests(unittest.TestCase):
     def test_reuses_neural_scores_but_refreshes_keyword_scores(self):
         result, captured, bm25, reranker = self.run_reverse([self.cache_row()])
         self.assertEqual(result[1:], (1, 1))
-        self.assertEqual(reranker.score_pairs.call_args.args[1], ["text 3"])
+        self.assertEqual([b for _a, b in reranker.score_pair_batch.call_args.args[0]], ["text 3"])
         self.assertEqual(captured["args"][6], {1: 5., 3: 4.})
         self.assertEqual(captured["kwargs"]["self_bm25"], 10.)
         bm25.scores.assert_not_called()
@@ -58,7 +58,7 @@ class CachedReverseTests(unittest.TestCase):
         stored = [dict(recommended_article_id="1", rerank_score=.99, pipeline_version="obsolete")]
         result, _, _, reranker = self.run_reverse([], stored)
         self.assertEqual(result[1:], (0, 2))
-        self.assertEqual(reranker.score_pairs.call_args.args[1], ["text 1", "text 3"])
+        self.assertEqual([b for _a, b in reranker.score_pair_batch.call_args.args[0]], ["text 1", "text 3"])
 
     def test_historical_ranks_do_not_invent_current_agreement(self):
         _, captured, _, _ = self.run_reverse([self.cache_row()])

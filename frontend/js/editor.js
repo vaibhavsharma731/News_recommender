@@ -526,10 +526,6 @@ const Editor = (() => {
       }
 
       window.setReaderDatasets('cached', datasets);
-
-      if (window.Compare && typeof window.Compare.populateDatasets === 'function') {
-        window.Compare.populateDatasets();
-      }
     } catch (err) {
       console.warn('Load precomputed datasets warning:', err);
     }
@@ -578,10 +574,6 @@ const Editor = (() => {
       }
 
       window.setReaderDatasets('live', datasets);
-
-      if (window.Compare && typeof window.Compare.populateDatasets === 'function') {
-        window.Compare.populateDatasets();
-      }
     } catch (err) {
       console.warn('Load live datasets warning:', err);
     }

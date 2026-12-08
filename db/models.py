@@ -48,6 +48,12 @@ class Article(Base):
     story_events = Column(ARRAY(Text), nullable=True, default=list)
     story_election_years = Column(ARRAY(Text), nullable=True, default=list)
     story_signal_version = Column(String(32), nullable=True)
+    # GLiNER entity intelligence (Live only; populated at ingestion, never on request).
+    entity_signal_version = Column(String(64), nullable=True)
+    entity_extraction_status = Column(String(24), nullable=True)  # pending|ok|no_entities|failed
+    entity_count = Column(Integer, default=0)
+    entity_error = Column(Text, nullable=True)
+    entity_extracted_at = Column(DateTime(timezone=True), nullable=True)
     text_embed = Column(Text, nullable=True)    # Preprocessed text passed to embedding model
     text_bm25 = Column(Text, nullable=True)     # Weighted text for BM25 keyword matching
     text_rerank = Column(Text, nullable=True)   # Truncated lead text for Cross-Encoder reranker

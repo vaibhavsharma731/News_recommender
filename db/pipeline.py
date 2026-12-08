@@ -183,18 +183,32 @@ def _pair_revision(source, target):
     return hashlib.sha256(source["_rerank_digest"] + target["_rerank_digest"]).hexdigest()
 
 
-def _precompute_for_article(
-    idx, records, bm25, reranker, emb, max_views, max_date, n_retrieve, n_cand,
-    include_candidate_cache: bool = False, known_scores=None,
-):
-    """
-    Compute the top recommendations for ONE article against the full corpus.
+def _topk_positions(scores: np.ndarray, k: int) -> list[int]:
+    """Top-k positions without sorting the whole corpus.
 
-    Returns ``(recs, candidates)`` by default. When ``include_candidate_cache`` is
-    true it returns ``(recs, candidates, cache_rows, dense_reverse_candidates)``.
-      * recs       -> rows ready for persistence (each carries a raw rerank_score)
-      * candidates -> the fused candidate positions, reused by the reverse-push
-                      so we know which existing articles this one is close to.
+    ``np.argsort`` is O(n log n) for every source article; on a 600k-row corpus
+    that dominates retrieval.  ``argpartition`` is O(n) and the final k-element
+    sort restores the exact descending order.  Falls back to argsort when k is
+    close to n (partitioning would not help).
+    """
+    scores = np.asarray(scores)
+    n = scores.size
+    if k <= 0 or n == 0:
+        return []
+    k = min(int(k), n)
+    if k * 4 >= n:
+        return [int(p) for p in np.argsort(-scores)[:k]]
+    part = np.argpartition(-scores, k - 1)[:k]
+    return [int(p) for p in part[np.argsort(-scores[part], kind="stable")]]
+
+
+def _prepare_article(idx, records, bm25, emb, n_retrieve, n_cand):
+    """Steps A-C for ONE source article: retrieval, quota fusion, dedupe.
+
+    Returns a dict carrying everything the finalize step needs, or ``None``
+    when the article has no candidates.  Splitting this out lets the caller
+    collect pairs from several articles and rerank them in one HTTP call
+    without changing any ranking behaviour.
     """
     row = records[idx]
 
@@ -204,14 +218,12 @@ def _precompute_for_article(
     bm25_scores = bm25.scores(bm25_query)
     self_bm25 = float(bm25_scores[idx])
     bm25_scores[idx] = -np.inf
-    bm25_rank = [
-        int(p) for p in np.argsort(-bm25_scores)[:n_retrieve] if bm25_scores[p] > 1e-9
-    ]
+    bm25_rank = [p for p in _topk_positions(bm25_scores, n_retrieve) if bm25_scores[p] > 1e-9]
 
     # B. Semantic candidates
     dense_scores = emb @ emb[idx]
     dense_scores[idx] = -np.inf
-    dense_rank = [int(p) for p in np.argsort(-dense_scores)[:n_retrieve] if p != idx]
+    dense_rank = [p for p in _topk_positions(dense_scores, n_retrieve) if p != idx]
 
     # C. Quota-based candidate generation -> top-N candidates for the cross-encoder.
     # Uses configurable RRF, Dense-only, and BM25-only quotas from config.py.
@@ -230,27 +242,33 @@ def _precompute_for_article(
     from src.duplicates import distinct_candidates
     cands = list(distinct_candidates(row, cands, records.__getitem__))
     if not cands:
-        return ([], [], [], []) if include_candidate_cache else ([], [])
+        return None
+    return {
+        "idx": idx, "row": row, "bm25_query": bm25_query,
+        "bm25_scores": bm25_scores, "self_bm25": self_bm25, "bm25_rank": bm25_rank,
+        "dense_scores": dense_scores, "dense_rank": dense_rank, "cands": cands,
+    }
 
-    # D. Cross-encoder reranking (article-to-article: 50/50 budget split)
-    known_scores = known_scores or {}
-    missing = [c for c in cands if str(records[c]["id"]) not in known_scores]
-    values = dict(known_scores)
-    if missing:
-        scores = reranker.score_pairs(row["text_rerank"], [records[c]["text_rerank"] for c in missing],
-                                      is_search=False, batch_size=32)
-        if len(scores) != len(missing) or not np.all(np.isfinite(scores)):
-            raise ValueError("Incomplete or invalid cross-encoder response")
-        values.update((str(records[c]["id"]), score) for c, score in zip(missing, scores))
-    rerank_scores = np.asarray([values[str(records[c]["id"])] for c in cands], dtype=np.float32)
 
-    # E-H. Blend -> boosts -> MMR -> gate -> evidence.
+def _finalize_article(prepared, rerank_scores, records, bm25, emb, max_views, max_date,
+                      current_ver, include_candidate_cache=False):
+    """Steps D-H for ONE prepared article: rank, evidence, optional cache rows."""
+    row = prepared["row"]
+    cands = prepared["cands"]
+    bm25_scores = prepared["bm25_scores"]
+    dense_scores = prepared["dense_scores"]
+    bm25_rank = prepared["bm25_rank"]
+    dense_rank = prepared["dense_rank"]
+    self_bm25 = prepared["self_bm25"]
+    bm25_query = prepared["bm25_query"]
+    rerank_scores = np.asarray(rerank_scores, dtype=np.float32)
+
     recs = _rank_and_build(
         row, cands, rerank_scores, records, emb, bm25, bm25_scores, dense_scores,
         bm25_query,
         {c: i + 1 for i, c in enumerate(bm25_rank)},
         {c: i + 1 for i, c in enumerate(dense_rank)},
-        max_views, max_date, config.get_pipeline_version(),
+        max_views, max_date, current_ver,
         self_bm25=self_bm25,
     )
     if not include_candidate_cache:
@@ -274,9 +292,42 @@ def _precompute_for_article(
     return recs, cands, cache_rows, cands
 
 
+def _precompute_for_article(
+    idx, records, bm25, reranker, emb, max_views, max_date, n_retrieve, n_cand,
+    include_candidate_cache: bool = False, known_scores=None,
+):
+    """
+    Compute the top recommendations for ONE article against the full corpus.
+
+    Returns ``(recs, candidates)`` by default. When ``include_candidate_cache`` is
+    true it returns ``(recs, candidates, cache_rows, dense_reverse_candidates)``.
+      * recs       -> rows ready for persistence (each carries a raw rerank_score)
+      * candidates -> the fused candidate positions, reused by the reverse-push
+                      so we know which existing articles this one is close to.
+    """
+    prepared = _prepare_article(idx, records, bm25, emb, n_retrieve, n_cand)
+    if prepared is None:
+        return ([], [], [], []) if include_candidate_cache else ([], [])
+
+    known_scores = known_scores or {}
+    missing = [c for c in prepared["cands"] if str(records[c]["id"]) not in known_scores]
+    values = dict(known_scores)
+    if missing:
+        scores = reranker.score_pairs(prepared["row"]["text_rerank"], [records[c]["text_rerank"] for c in missing],
+                                      is_search=False, batch_size=32)
+        if len(scores) != len(missing) or not np.all(np.isfinite(scores)):
+            raise ValueError("Incomplete or invalid cross-encoder response")
+        values.update((str(records[c]["id"]), score) for c, score in zip(missing, scores))
+    rerank_scores = np.asarray([values[str(records[c]["id"])] for c in prepared["cands"]], dtype=np.float32)
+    return _finalize_article(
+        prepared, rerank_scores, records, bm25, emb, max_views, max_date,
+        config.get_pipeline_version(), include_candidate_cache=include_candidate_cache,
+    )
+
+
 def _reverse_push_cached(
     db, new_positions, candidate_map, records, emb, bm25, reranker,
-    max_views, max_date, new_id_set, id_to_pos, progress_cb=None,
+    max_views, max_date, new_id_set, id_to_pos, progress_cb=None, stats=None,
 ):
     """Incrementally update old lists from their persisted reranked shortlists.
 
@@ -284,6 +335,12 @@ def _reverse_push_cached(
     for the bounded pool. Historical retrieval ranks are not current corpus ranks
     and are deliberately omitted from agreement scoring. Missing caches seed from
     published results; a forward rebuild is needed to restore a full shortlist.
+
+    Rerank calls are batched across a bounded group of old source articles: all
+    missing pairs are collected first, sent in as few HTTP requests as the pair
+    cap allows, then each article is finalized with its own scores.  Ranking for
+    each article is unchanged.  ``stats`` (optional dict) receives measured HTTP
+    request/pair counters.
     """
     reverse = defaultdict(list)
     for npos in new_positions:
@@ -297,142 +354,241 @@ def _reverse_push_cached(
     refreshed, reused_pairs, scored_pairs = [], 0, 0
     total = len(reverse)
     report_every = max(1, total // 12)
+    http_requests = http_pairs_sent = 0
+    group_size = max(1, int(getattr(config, "PRECOMPUTE_GROUP_ARTICLES", 16)))
+    http_pairs = max(1, int(getattr(config, "PRECOMPUTE_HTTP_PAIRS", 1024)))
+    microbatch = max(1, int(getattr(config, "PRECOMPUTE_GPU_MICROBATCH", 128)))
 
     positions = list(reverse)
-    for done, opos in enumerate(positions, start=1):
-        new_neighbors = reverse[opos]
-        if db is not None and (done - 1) % 32 == 0:
-            batch = positions[done - 1:done + 31]
-            priors = ArticleRepository.candidate_cache_batch(db, [str(records[p]['id']) for p in batch])
-        if progress_cb and (done % report_every == 0 or done == total):
-            progress_cb(done, total, str(records[opos].get("title", "")))
-
-        old_id = str(records[opos]["id"])
-        cached = priors.get(old_id, []) if db is not None else ArticleRepository.get_candidate_cache(db, old_id)
-        cached = [row for row in cached if row.get("pipeline_version") == current_ver]
+    done = 0
+    for group_start in range(0, total, group_size):
+        group = positions[group_start:group_start + group_size]
+        priors = {}
         if db is not None:
-            checked = []
-            for item in cached:
-                pos = id_to_pos.get(str(item["candidate_article_id"]))
-                if pos is not None:
-                    valid = item.get("pair_revision") == _pair_revision(records[opos], records[pos])
-                    checked.append(dict(item) if valid else dict(item, rerank_score=None))
-            cached = checked
-        if db is not None and len(records) - 1 <= config.N_CANDIDATES:
-            known = {str(r["candidate_article_id"]): r["rerank_score"] for r in cached
-                     if r["rerank_score"] is not None}
-            recs, _, rows, _ = _precompute_for_article(
-                opos, records, bm25, reranker, emb, max_views, max_date,
-                len(records) - 1, len(records) - 1, include_candidate_cache=True, known_scores=known)
-            hits = sum(str(r["candidate_article_id"]) in known for r in rows)
-            reused_pairs += hits
-            scored_pairs += len(rows) - hits
-            ArticleRepository.save_recommendations(db, old_id, recs, commit=False)
-            ArticleRepository.replace_candidate_cache(db, old_id, rows)
-            refreshed.append({"id": old_id, "title": str(records[opos].get("title", ""))})
-            continue
-        if not cached:
-            # Treat the published top-10 as the bounded prior cache below. A later
-            # full forward recompute upgrades it to the complete cached shortlist.
-            cached = []
-            for row in ArticleRepository.get_precomputed_rows(db, old_id, limit=config.TOP_K):
-                pos = id_to_pos.get(str(row["recommended_article_id"]))
-                if pos is None:
-                    continue
-                cached.append({
-                    "candidate_article_id": str(row["recommended_article_id"]),
-                    "bm25_score": 0.0, "dense_score": float(emb[opos] @ emb[pos]),
-                    "rerank_score": None, "bm25_rank": None,
-                    "dense_rank": None, "self_bm25": 1.0,
-                    "pipeline_version": row.get("pipeline_version"),
-                })
+            for i in range(0, len(group), 32):
+                chunk = group[i:i + 32]
+                priors.update(ArticleRepository.candidate_cache_batch(
+                    db, [str(records[p]['id']) for p in chunk]))
 
-        cand_positions, rerank_scores, bm25_values, dense_values = [], [], [], []
-        bm25_ranks, dense_ranks, seen = {}, {}, set()
-        self_bm25 = 1.0
-        for row in cached:
-            pos = id_to_pos.get(str(row["candidate_article_id"]))
-            if pos is None or pos == opos or pos in seen:
+        work = []
+        pending = []  # (work_index, slot, source_text, target_text)
+        for opos in group:
+            done += 1
+            if progress_cb and (done % report_every == 0 or done == total):
+                progress_cb(done, total, str(records[opos].get("title", "")))
+
+            new_neighbors = reverse[opos]
+            old_id = str(records[opos]["id"])
+            cached = priors.get(old_id, []) if db is not None else ArticleRepository.get_candidate_cache(db, old_id)
+            cached = [row for row in cached if row.get("pipeline_version") == current_ver]
+            if db is not None:
+                checked = []
+                for item in cached:
+                    pos = id_to_pos.get(str(item["candidate_article_id"]))
+                    if pos is not None:
+                        valid = item.get("pair_revision") == _pair_revision(records[opos], records[pos])
+                        checked.append(dict(item) if valid else dict(item, rerank_score=None))
+                cached = checked
+            if db is not None and len(records) - 1 <= config.N_CANDIDATES:
+                known = {str(r["candidate_article_id"]): r["rerank_score"] for r in cached
+                         if r["rerank_score"] is not None}
+                prepared = _prepare_article(opos, records, bm25, emb, len(records) - 1, len(records) - 1)
+                item = {"kind": "rebuild", "opos": opos, "old_id": old_id,
+                        "prepared": prepared, "known": known, "slots": []}
+                if prepared is not None:
+                    for k, c in enumerate(prepared["cands"]):
+                        if str(records[c]["id"]) in known:
+                            continue
+                        item["slots"].append(k)
+                        pending.append((len(work), k, prepared["row"]["text_rerank"],
+                                        records[c]["text_rerank"]))
+                work.append(item)
                 continue
-            seen.add(pos)
-            cand_positions.append(pos)
-            rerank_scores.append(row.get("rerank_score"))
-            bm25_values.append(float(row.get("bm25_score") or 0.0))
-            dense_values.append(float(row.get("dense_score") or 0.0))
-            self_bm25 = float(row.get("self_bm25") or self_bm25)
+            if not cached:
+                # Treat the published top-10 as the bounded prior cache below. A later
+                # full forward recompute upgrades it to the complete cached shortlist.
+                cached = []
+                for row in ArticleRepository.get_precomputed_rows(db, old_id, limit=config.TOP_K):
+                    pos = id_to_pos.get(str(row["recommended_article_id"]))
+                    if pos is None:
+                        continue
+                    cached.append({
+                        "candidate_article_id": str(row["recommended_article_id"]),
+                        "bm25_score": 0.0, "dense_score": float(emb[opos] @ emb[pos]),
+                        "rerank_score": None, "bm25_rank": None,
+                        "dense_rank": None, "self_bm25": 1.0,
+                        "pipeline_version": row.get("pipeline_version"),
+                    })
 
-        # A breaking-news source can be a dense neighbour of many articles in the
-        # same upload. Keep the reverse pool bounded before invoking the
-        # cross-encoder, selecting the strongest directional cosine matches.
-        incoming = [p for p in dict.fromkeys(new_neighbors) if p != opos and p not in seen]
-        incoming.sort(key=lambda p: float(emb[opos] @ emb[p]), reverse=True)
-        incoming = incoming[:config.N_CANDIDATES]
-        bm25_query = _focused_query(records[opos], bm25)
-        # IDF changes as the corpus grows. Refresh exact keyword scores for this
-        # small pool, including the source's normalization denominator.
-        fresh_bm25 = bm25.scores_for_positions(bm25_query, [opos] + cand_positions + incoming)
-        self_bm25 = float(fresh_bm25.get(opos, 0.0))
-        bm25_values = [float(fresh_bm25.get(p, 0.0)) for p in cand_positions]
-        incoming_bm25 = fresh_bm25
-        for npos in incoming:
-            seen.add(npos)
-            cand_positions.append(npos)
-            rerank_scores.append(None)
-            bm25_values.append(float(incoming_bm25.get(npos, 0.0)))
-            dense_values.append(float(emb[opos] @ emb[npos]))
+            cand_positions, rerank_scores, bm25_values, dense_values = [], [], [], []
+            bm25_ranks, dense_ranks, seen = {}, {}, set()
+            self_bm25 = 1.0
+            for row in cached:
+                pos = id_to_pos.get(str(row["candidate_article_id"]))
+                if pos is None or pos == opos or pos in seen:
+                    continue
+                seen.add(pos)
+                cand_positions.append(pos)
+                rerank_scores.append(row.get("rerank_score"))
+                bm25_values.append(float(row.get("bm25_score") or 0.0))
+                dense_values.append(float(row.get("dense_score") or 0.0))
+                self_bm25 = float(row.get("self_bm25") or self_bm25)
 
-        missing = [i for i, score in enumerate(rerank_scores) if score is None]
-        if missing:
-            scored = reranker.score_pairs(
-                records[opos]["text_rerank"],
-                [records[cand_positions[i]]["text_rerank"] for i in missing],
-                is_search=False, batch_size=32,
-            )
-            for index, score in zip(missing, scored):
-                rerank_scores[index] = float(score)
+            # A breaking-news source can be a dense neighbour of many articles in the
+            # same upload. Keep the reverse pool bounded before invoking the
+            # cross-encoder, selecting the strongest directional cosine matches.
+            incoming = [p for p in dict.fromkeys(new_neighbors) if p != opos and p not in seen]
+            incoming.sort(key=lambda p: float(emb[opos] @ emb[p]), reverse=True)
+            incoming = incoming[:config.N_CANDIDATES]
+            bm25_query = _focused_query(records[opos], bm25)
+            # IDF changes as the corpus grows. Refresh exact keyword scores for this
+            # small pool, including the source's normalization denominator.
+            fresh_bm25 = bm25.scores_for_positions(bm25_query, [opos] + cand_positions + incoming)
+            self_bm25 = float(fresh_bm25.get(opos, 0.0))
+            bm25_values = [float(fresh_bm25.get(p, 0.0)) for p in cand_positions]
+            incoming_bm25 = fresh_bm25
+            for npos in incoming:
+                seen.add(npos)
+                cand_positions.append(npos)
+                rerank_scores.append(None)
+                bm25_values.append(float(incoming_bm25.get(npos, 0.0)))
+                dense_values.append(float(emb[opos] @ emb[npos]))
+
+            missing = [i for i, score in enumerate(rerank_scores) if score is None]
+            item = {"kind": "normal", "opos": opos, "old_id": old_id,
+                    "cand_positions": cand_positions, "rerank_scores": rerank_scores,
+                    "bm25_values": bm25_values, "dense_values": dense_values,
+                    "bm25_query": bm25_query, "self_bm25": self_bm25,
+                    "bm25_ranks": bm25_ranks, "dense_ranks": dense_ranks,
+                    "missing": missing}
+            for slot in missing:
+                pending.append((len(work), slot, records[opos]["text_rerank"],
+                                records[cand_positions[slot]]["text_rerank"]))
+            work.append(item)
+
+        # One bounded HTTP batch covers the whole group's missing pairs.
+        score_map = {}
+        for chunk_start in range(0, len(pending), http_pairs):
+            chunk = pending[chunk_start:chunk_start + http_pairs]
+            scores = reranker.score_pair_batch(
+                [(a, b) for (_wi, _slot, a, b) in chunk], batch_size=microbatch)
+            if len(scores) != len(chunk) or not np.all(np.isfinite(scores)):
+                raise ValueError("Incomplete or invalid cross-encoder response")
+            http_requests += 1
+            http_pairs_sent += len(chunk)
+            for (wi, slot, _a, _b), score in zip(chunk, scores):
+                score_map[(wi, slot)] = float(score)
+
+        for wi, item in enumerate(work):
+            opos, old_id = item["opos"], item["old_id"]
+            if item["kind"] == "rebuild":
+                prepared, known = item["prepared"], item["known"]
+                if prepared is None:
+                    ArticleRepository.save_recommendations(db, old_id, [], commit=False)
+                    ArticleRepository.replace_candidate_cache(db, old_id, [])
+                    refreshed.append({"id": old_id, "title": str(records[opos].get("title", ""))})
+                    continue
+                values = dict(known)
+                for k in item["slots"]:
+                    values[str(records[prepared["cands"][k]]["id"])] = score_map[(wi, k)]
+                rerank_scores = np.asarray(
+                    [values[str(records[c]["id"])] for c in prepared["cands"]], dtype=np.float32)
+                recs, _, rows, _ = _finalize_article(
+                    prepared, rerank_scores, records, bm25, emb, max_views, max_date,
+                    current_ver, include_candidate_cache=True)
+                hits = sum(str(r["candidate_article_id"]) in known for r in rows)
+                reused_pairs += hits
+                scored_pairs += len(rows) - hits
+                ArticleRepository.save_recommendations(db, old_id, recs, commit=False)
+                ArticleRepository.replace_candidate_cache(db, old_id, rows)
+                refreshed.append({"id": old_id, "title": str(records[opos].get("title", ""))})
+                continue
+
+            rerank_scores = item["rerank_scores"]
+            missing = item["missing"]
+            for slot in missing:
+                rerank_scores[slot] = score_map[(wi, slot)]
             scored_pairs += len(missing)
-        reused_pairs += len(cand_positions) - len(missing)
-        if not cand_positions:
-            continue
+            reused_pairs += len(item["cand_positions"]) - len(missing)
+            cand_positions = item["cand_positions"]
+            if not cand_positions:
+                continue
 
-        # Shared scoring only indexes candidate positions. Sparse mappings avoid
-        # allocating and zeroing two corpus-sized arrays for every old source.
-        bm25_all, dense_all = {}, {}
-        for i, pos in enumerate(cand_positions):
-            bm25_all[pos] = bm25_values[i]
-            dense_all[pos] = dense_values[i]
-        rerank_vec = np.asarray(rerank_scores, dtype=np.float32)
-        recs = _rank_and_build(
-            records[opos], cand_positions, rerank_vec, records, emb, bm25,
-            bm25_all, dense_all, bm25_query, bm25_ranks, dense_ranks,
-            max_views, max_date, current_ver, self_bm25=self_bm25,
-        )
-        ArticleRepository.save_recommendations(db, old_id, recs, commit=False)
+            # Shared scoring only indexes candidate positions. Sparse mappings avoid
+            # allocating and zeroing two corpus-sized arrays for every old source.
+            bm25_values, dense_values = item["bm25_values"], item["dense_values"]
+            bm25_all, dense_all = {}, {}
+            for i, pos in enumerate(cand_positions):
+                bm25_all[pos] = bm25_values[i]
+                dense_all[pos] = dense_values[i]
+            rerank_vec = np.asarray(rerank_scores, dtype=np.float32)
+            recs = _rank_and_build(
+                records[opos], cand_positions, rerank_vec, records, emb, bm25,
+                bm25_all, dense_all, item["bm25_query"], item["bm25_ranks"], item["dense_ranks"],
+                max_views, max_date, current_ver, self_bm25=item["self_bm25"],
+            )
+            ArticleRepository.save_recommendations(db, old_id, recs, commit=False)
 
-        # Preserve published (including diversity-selected) candidates before
-        # filling the reserve with the highest neural scores.
-        published = {str(r["recommended_article_id"]) for r in recs}
-        keep = [i for i, p in enumerate(cand_positions) if str(records[p]["id"]) in published]
-        keep += [int(i) for i in np.argsort(-rerank_vec) if int(i) not in keep]
-        keep = keep[:config.N_CANDIDATES]
-        cache_rows = [{
-            "article_id": old_id,
-            "candidate_article_id": str(records[cand_positions[i]]["id"]),
-            "pair_revision": _pair_revision(records[opos], records[cand_positions[i]]),
-            "bm25_score": float(bm25_values[i]),
-            "dense_score": float(dense_values[i]),
-            "rerank_score": float(rerank_vec[i]),
-            "bm25_rank": bm25_ranks.get(cand_positions[i]),
-            "dense_rank": dense_ranks.get(cand_positions[i]),
-            "self_bm25": self_bm25,
-            "pipeline_version": current_ver,
-        } for i in keep]
-        ArticleRepository.replace_candidate_cache(db, old_id, cache_rows)
-        refreshed.append({"id": old_id, "title": str(records[opos].get("title", ""))})
+            # Preserve published (including diversity-selected) candidates before
+            # filling the reserve with the highest neural scores.
+            published = {str(r["recommended_article_id"]) for r in recs}
+            keep = [i for i, p in enumerate(cand_positions) if str(records[p]["id"]) in published]
+            keep += [int(i) for i in np.argsort(-rerank_vec) if int(i) not in keep]
+            keep = keep[:config.N_CANDIDATES]
+            cache_rows = [{
+                "article_id": old_id,
+                "candidate_article_id": str(records[cand_positions[i]]["id"]),
+                "pair_revision": _pair_revision(records[opos], records[cand_positions[i]]),
+                "bm25_score": float(bm25_values[i]),
+                "dense_score": float(dense_values[i]),
+                "rerank_score": float(rerank_vec[i]),
+                "bm25_rank": item["bm25_ranks"].get(cand_positions[i]),
+                "dense_rank": item["dense_ranks"].get(cand_positions[i]),
+                "self_bm25": item["self_bm25"],
+                "pipeline_version": current_ver,
+            } for i in keep]
+            ArticleRepository.replace_candidate_cache(db, old_id, cache_rows)
+            refreshed.append({"id": old_id, "title": str(records[opos].get("title", ""))})
+    if stats is not None:
+        stats["reverse_http_requests"] = http_requests
+        stats["reverse_http_pairs"] = http_pairs_sent
+        stats["reverse_avg_pairs_per_request"] = (
+            round(http_pairs_sent / http_requests, 2) if http_requests else 0.0)
     return refreshed, reused_pairs, scored_pairs
 
 
 # ─── Monitoring helper ───────────────────────────────────────────────────────
+
+def _record_worker_timing(stage_ms: dict, reranker, prefix: str = "rerank_",
+                          fetch_worker_stats: bool = False) -> None:
+    """Attach measured HTTP/worker timing (and optional GPU stats) to stage_ms.
+
+    Values come from the remote client's own counters; nothing is estimated.
+    The GPU snapshot is fetched from the worker's authenticated /stats endpoint
+    at most once per job and never fails the pipeline.
+    """
+    try:
+        model = getattr(reranker, "model", None)
+        timing_fn = getattr(model, "timing", None)
+        if callable(timing_fn):
+            for key, value in timing_fn().items():
+                stage_ms[f"{prefix}{key}"] = value
+        if fetch_worker_stats:
+            fetch = getattr(model, "fetch_stats", None)
+            stats = fetch() if callable(fetch) else {}
+            if stats:
+                gpus = stats.get("gpus") or []
+                for i, gpu in enumerate(gpus[:2]):
+                    stage_ms[f"gpu{i}_util_avg_pct"] = gpu.get("util_avg_pct")
+                    stage_ms[f"gpu{i}_util_max_pct"] = gpu.get("util_max_pct")
+                    stage_ms[f"gpu{i}_vram_peak_mb"] = gpu.get("vram_peak_mb")
+                stage_ms["worker_fp16"] = stats.get("fp16")
+                stage_ms["worker_oom_events"] = stats.get("oom_events")
+                stage_ms["worker_queue_max_ms"] = stats.get("queue_max_ms")
+                stage_ms["worker_inference_ms"] = stats.get("inference_ms")
+    except Exception as exc:  # noqa: BLE001 - diagnostics must never fail a job
+        stage_ms[f"{prefix}worker_stats_error"] = type(exc).__name__
+
 
 def _finish_monitoring(
     db, record_id: str, resource_monitor, status: str,
@@ -733,6 +889,11 @@ def run_ingestion_pipeline(
         reranker = Reranker()
         if data_connection is not None:
             reranker.score_pairs = job_cancel.tracked_scorer(job_id, reranker, control)
+            # The batched path is the one the forward/reverse loops use; track it
+            # too so device reporting and cancellation behave identically.
+            if hasattr(reranker, "score_pair_batch"):
+                reranker.score_pair_batch = job_cancel.tracked_scorer(
+                    job_id, reranker, control, method="score_pair_batch")
 
         max_views = int(max((r["page_views"] for r in full_records), default=0)) or 1
         max_date = max((r["date"] for r in full_records if pd.notna(r["date"])), default=None)
@@ -746,69 +907,108 @@ def run_ingestion_pipeline(
         reverse_seen: set = set()
         track_reverse = (not recompute_all_recommendations) and config.INCREMENTAL_RECOMMENDATIONS
         forward_pairs = 0
+        forward_http_requests = 0
         failed, t0 = 0, time.time()
         total_targets = max(len(target_positions), 1)
 
-        for done, pos in enumerate(target_positions, start=1):
-            if data_connection is not None:
-                job_cancel.check(control, job_id)
-            try:
-                recs, cands, cache_rows, reverse_candidates = _precompute_for_article(
-                    pos, full_records, bm25, reranker, full_emb,
-                    max_views, max_date, n_retrieve, n_cand,
-                    include_candidate_cache=True,
+        # Cross-article batching: prepare a bounded group of source articles,
+        # then rerank ALL their missing pairs in as few HTTP requests as the
+        # configured pair cap allows.  Ranking itself is unchanged - each
+        # article is finalized with exactly the scores its own call would get.
+        group_size = max(1, int(getattr(config, "PRECOMPUTE_GROUP_ARTICLES", 16)))
+        http_pairs = max(1, int(getattr(config, "PRECOMPUTE_HTTP_PAIRS", 1024)))
+        microbatch = max(1, int(getattr(config, "PRECOMPUTE_GPU_MICROBATCH", 128)))
+        done = 0
+
+        for group_start in range(0, len(target_positions), group_size):
+            group = target_positions[group_start:group_start + group_size]
+            prepared_list = []
+            pending = []  # (prepared_index, candidate_index, source_text, target_text)
+            for pos in group:
+                if data_connection is not None:
+                    job_cancel.check(control, job_id)
+                prepared = _prepare_article(pos, full_records, bm25, full_emb, n_retrieve, n_cand)
+                prepared_list.append(prepared)
+                if prepared is not None:
+                    for k, c in enumerate(prepared["cands"]):
+                        pending.append((len(prepared_list) - 1, k,
+                                        prepared["row"]["text_rerank"],
+                                        full_records[c]["text_rerank"]))
+
+            score_map: Dict[tuple, float] = {}
+            for chunk_start in range(0, len(pending), http_pairs):
+                if data_connection is not None:
+                    job_cancel.check(control, job_id)
+                chunk = pending[chunk_start:chunk_start + http_pairs]
+                scores = reranker.score_pair_batch(
+                    [(a, b) for (_pi, _k, a, b) in chunk], batch_size=microbatch)
+                if len(scores) != len(chunk) or not np.all(np.isfinite(scores)):
+                    raise ValueError("Incomplete or invalid cross-encoder response")
+                forward_http_requests += 1
+                for (pi, k, _a, _b), score in zip(chunk, scores):
+                    score_map[(pi, k)] = float(score)
+
+            for pi, prepared in enumerate(prepared_list):
+                done += 1
+                if prepared is None:
+                    recs, cands, cache_rows, reverse_candidates = [], [], [], []
+                else:
+                    rerank_scores = np.asarray(
+                        [score_map[(pi, k)] for k in range(len(prepared["cands"]))],
+                        dtype=np.float32)
+                    recs, cands, cache_rows, reverse_candidates = _finalize_article(
+                        prepared, rerank_scores, full_records, bm25, full_emb,
+                        max_views, max_date, config.get_pipeline_version(),
+                        include_candidate_cache=True)
+
+                forward_pairs += len(cands)
+                if recs or not cands:
+                    ArticleRepository.save_recommendations(
+                        db, str(full_records[target_positions[done - 1]]["id"]), recs, commit=False
+                    )
+                ArticleRepository.replace_candidate_cache(
+                    db, str(full_records[target_positions[done - 1]]["id"]), cache_rows
                 )
-            except InterruptedError:
-                raise
-            except Exception:
-                # Roll back the job before publishing a partial V2 set.
-                raise
-
-            forward_pairs += len(cands)
-            if recs or not cands:
-                ArticleRepository.save_recommendations(
-                    db, str(full_records[pos]["id"]), recs, commit=False
-                )
-            ArticleRepository.replace_candidate_cache(
-                db, str(full_records[pos]["id"]), cache_rows
-            )
-            candidate_map[pos] = reverse_candidates
-            if track_reverse:
-                for cpos in reverse_candidates:
-                    if str(full_records[cpos]["id"]) not in new_id_set:
-                        reverse_seen.add(cpos)
-
-            if done % config.PRECOMPUTE_COMMIT_EVERY == 0 or done == total_targets:
-                per = (time.time() - t0) / done
-                eta = per * (total_targets - done)
-
-                # Estimate the upcoming reverse pass so the displayed ETA covers the
-                # WHOLE job, not just this loop. Extrapolate the distinct old articles
-                # seen so far across the full upload.
-                est_rev = len(reverse_seen)
+                candidate_map[target_positions[done - 1]] = reverse_candidates
                 if track_reverse:
-                    if done < total_targets:
-                        est_rev = int(round(est_rev * total_targets / done))
-                    eta += per * est_rev
-                eta_txt = f"ETA {_fmt_eta(eta)}"
-                if track_reverse and est_rev:
-                    eta_txt += f" (incl. ~{_fmt_eta(per * est_rev)} reverse)"
+                    for cpos in reverse_candidates:
+                        if str(full_records[cpos]["id"]) not in new_id_set:
+                            reverse_seen.add(cpos)
 
-                # update_job commits and therefore commits pending recommendation writes too.
-                # Reserve the last 5% of the bar for the reverse-update pass (step 6b).
-                upd(
-                    processed_articles=int(0.40 * n + 0.55 * n * done / total_targets),
-                    message=(
-                        f"STAGE:RERANK|Precomputed {done}/{total_targets} "
-                        f"({per:.1f}s/article, {eta_txt})"
-                    ),
-                )
+                if done % config.PRECOMPUTE_COMMIT_EVERY == 0 or done == total_targets:
+                    per = (time.time() - t0) / done
+                    eta = per * (total_targets - done)
+
+                    # Estimate the upcoming reverse pass so the displayed ETA covers the
+                    # WHOLE job, not just this loop. Extrapolate the distinct old articles
+                    # seen so far across the full upload.
+                    est_rev = len(reverse_seen)
+                    if track_reverse:
+                        if done < total_targets:
+                            est_rev = int(round(est_rev * total_targets / done))
+                        eta += per * est_rev
+                    eta_txt = f"ETA {_fmt_eta(eta)}"
+                    if track_reverse and est_rev:
+                        eta_txt += f" (incl. ~{_fmt_eta(per * est_rev)} reverse)"
+
+                    # update_job commits and therefore commits pending recommendation writes too.
+                    # Reserve the last 5% of the bar for the reverse-update pass (step 6b).
+                    upd(
+                        processed_articles=int(0.40 * n + 0.55 * n * done / total_targets),
+                        message=(
+                            f"STAGE:RERANK|Precomputed {done}/{total_targets} "
+                            f"({per:.1f}s/article, {eta_txt})"
+                        ),
+                    )
         db.commit()
         _stage_ms["rerank_ms"] = round((time.time() - t0) * 1000, 1)
         _stage_ms["rerank_articles"] = total_targets
         _stage_ms["algorithm"] = config.ENGINE_PROFILE
         _stage_ms["shortlist_limit"] = n_cand
         _stage_ms["forward_pairs"] = forward_pairs
+        _stage_ms["forward_http_requests"] = forward_http_requests
+        _stage_ms["forward_avg_pairs_per_request"] = (
+            round(forward_pairs / forward_http_requests, 2) if forward_http_requests else 0.0)
         if _stage_ms["rerank_ms"] > 0:
             _stage_ms["forward_pairs_per_second"] = round(1000 * forward_pairs / _stage_ms["rerank_ms"], 2)
         _stage_ms["rerank_failed"] = failed
@@ -816,6 +1016,7 @@ def run_ingestion_pipeline(
             _stage_ms["rerank_ms_per_article"] = round(
                 _stage_ms["rerank_ms"] / max(total_targets, 1), 2
             )
+        _record_worker_timing(_stage_ms, reranker)
 
         # 6b. Reverse pass: let the new articles flow into the lists of the EXISTING
         #     articles they are close to (skipped during a full rebuild).
@@ -846,14 +1047,19 @@ def run_ingestion_pipeline(
             refreshed_infos, reused_pairs, scored_pairs = _reverse_push_cached(
                 db, new_or_changed_positions, candidate_map, full_records, full_emb, bm25,
                 reranker, max_views, max_date, new_id_set, id_to_pos,
-                progress_cb=_rev_progress,
+                progress_cb=_rev_progress, stats=_stage_ms,
             )
             _stage_ms["reverse_reused_pairs"] = reused_pairs
             _stage_ms["reverse_scored_pairs"] = scored_pairs
+            # A cancel requested while reverse writes were queued must be seen
+            # before publication, so the whole job still rolls back atomically.
+            if data_connection is not None:
+                job_cancel.check(control, job_id)
             db.commit()
             _stage_ms["reverse_ms"] = round((time.perf_counter() - t_rev) * 1000, 1)
             _stage_ms["reverse_articles"] = len(refreshed_infos)
             _stage_ms["reverse_strategy"] = reverse_strategy
+            _record_worker_timing(_stage_ms, reranker, prefix="job_", fetch_worker_stats=True)
 
             count = len(refreshed_infos)
             upd(refreshed_articles=count)

@@ -66,6 +66,12 @@ def record_live_query(
             "boosts_ms": timings.get("boosts_ms", 0.0),
             "mmr_ms": timings.get("mmr_ms", 0.0),
             "calibration_ms": timings.get("calibration_ms", 0.0),
+            "entity_ms": timings.get("entity_ms", 0.0),
+            "l2_ms": timings.get("l2_ms", 0.0),
+            "entity_status": timings.get("entity_status"),
+            "l2_status": timings.get("l2_status"),
+            "l2_mode": timings.get("l2_mode"),
+            "entity_adjustments": timings.get("entity_adjustments"),
             "throughput_rps": timings.get("throughput_rps", 0.0),
         }
         _live_queries_buffer.append(entry)
@@ -138,12 +144,23 @@ def live_stats():
         idx = min(int(math.ceil(p * n)) - 1, n - 1)
         return round(durations[max(0, idx)], 2)
 
-    # Average stage timings
-    stages = ["prep_ms", "bm25_ms", "dense_ms", "rerank_ms", "blend_ms", "boosts_ms", "mmr_ms", "calibration_ms"]
+    # Average stage timings. Concurrency-safe stages (entity_ranking, experimental_ranker)
+    # are reported independently and are NOT summed into a single wall-clock figure.
+    stages = ["prep_ms", "bm25_ms", "dense_ms", "rerank_ms", "blend_ms", "boosts_ms",
+              "mmr_ms", "calibration_ms", "entity_ms", "l2_ms"]
     avg_stages = {}
     for stg in stages:
         vals = [q.get(stg, 0.0) for q in buf if q.get(stg) is not None]
         avg_stages[stg] = round(sum(vals) / len(vals), 2) if vals else 0.0
+
+    # Feature activation counts so the UI can distinguish off / shadow / active.
+    entity_modes = {}
+    l2_modes = {}
+    for q in buf:
+        ent = q.get("entity_status") or "disabled"
+        entity_modes[ent] = entity_modes.get(ent, 0) + 1
+        l2 = q.get("l2_mode") or "off"
+        l2_modes[l2] = l2_modes.get(l2, 0) + 1
 
     return {
         "total_requests": total_reqs,
@@ -158,6 +175,9 @@ def live_stats():
             "avg_ms": round(sum(durations) / n, 2),
         },
         "stage_breakdown_avg_ms": avg_stages,
+        "parallel_stage_note": "entity_ms and l2_ms run sequentially inside total_ms when enabled; reported separately for visibility and must not be summed on top of total_ms.",
+        "entity_mode_counts": entity_modes,
+        "l2_mode_counts": l2_modes,
         "recent_queries": list(reversed(buf[-25:])),
     }
 

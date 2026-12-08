@@ -22,7 +22,13 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 import config
-from .connection import ensure_live_story_search, ensure_precompute_candidate_cache, resolve_schema, set_search_path
+from .connection import (
+    ensure_article_columns,
+    ensure_live_story_search,
+    ensure_precompute_candidate_cache,
+    resolve_schema,
+    set_search_path,
+)
 from .models import Article, Dataset
 
 
@@ -203,6 +209,7 @@ class DatasetRepository:
                 """))
             db.execute(text(f"ALTER TABLE {schema_name}.articles ADD PRIMARY KEY (id)"))
             db.execute(text(f"ALTER TABLE {schema_name}.ingestion_jobs ADD PRIMARY KEY (id)"))
+            ensure_article_columns(db, schema_name)
 
             # Common compact indexes. Cached datasets do not need corpus-sized
             # HNSW/GIN indexes because their live fallback uses the in-memory engine.
@@ -220,6 +227,8 @@ class DatasetRepository:
                 db.execute(text(f"CREATE INDEX articles_to_tsvector_idx ON {schema_name}.articles USING gin (to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '')))"))
                 db.execute(text(f"CREATE INDEX articles_story_ids_idx ON {schema_name}.articles USING gin (story_identifiers)"))
                 ensure_live_story_search(db, schema_name)
+                from .entities import ensure_entity_table
+                ensure_entity_table(db, schema_name)
                 db.execute(text(f"CREATE TABLE {schema_name}.article_links (source_article_id VARCHAR(100) NOT NULL, target_article_id VARCHAR(100) NOT NULL, created_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (source_article_id, target_article_id))"))
                 db.execute(text(f"CREATE INDEX article_links_target_idx ON {schema_name}.article_links (target_article_id, source_article_id)"))
             else:

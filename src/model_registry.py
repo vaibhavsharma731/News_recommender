@@ -71,6 +71,8 @@ class RemoteEmbedderClient:
         self._local_fallback = None
         self.last_used_remote = True
         self._remote_broken = False
+        self._session = requests.Session()
+        self._session.headers.update(_remote_headers(content_type=True))
 
     def _get_local(self):
         if self._local_fallback is None:
@@ -102,16 +104,22 @@ class RemoteEmbedderClient:
             for i in range(0, len(batch), chunk_size):
                 sub_batch = batch[i:i + chunk_size]
                 payload = json.dumps({"texts": sub_batch}).encode("utf-8")
-                req = urllib.request.Request(
-                    f"{self.base_url}/embed",
-                    data=payload,
-                    headers=_remote_headers(content_type=True)
-                )
-                with urllib.request.urlopen(req, timeout=30) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                    if data.get("device"):
-                        self.remote_device = data["device"]
-                    results.extend(data["vectors"])
+                data = None
+                for attempt in range(3):
+                    try:
+                        resp = self._session.post(f"{self.base_url}/embed", data=payload, timeout=60)
+                        resp.raise_for_status()
+                        data = resp.json()
+                        break
+                    except requests.RequestException as exc:
+                        if isinstance(exc, requests.HTTPError) and exc.response is not None and exc.response.status_code < 500 and exc.response.status_code != 429:
+                            raise
+                        if attempt == 2:
+                            raise
+                        time.sleep(attempt + 1)
+                if data.get("device"):
+                    self.remote_device = data["device"]
+                results.extend(data["vectors"])
 
             arr = np.asarray(results, dtype=np.float32)
             # Verify dimension to ensure remote worker is not returning incompatible vectors
@@ -153,12 +161,40 @@ class RemoteCrossEncoderClient:
         self._remote_broken = False
         self._session = requests.Session()
         self._session.headers.update(_remote_headers(content_type=True))
+        self._session = requests.Session()
+        self._session.headers.update(_remote_headers(content_type=True))
         self._timing = {"requests": 0, "roundtrip_ms": 0.0, "server_ms": 0.0}
 
     def _get_local(self):
         if self._local_fallback is None:
             self._local_fallback = _local_reranker(self.model_name, self.fallback_device)
         return self._local_fallback
+
+    def timing(self) -> dict:
+        """Measured HTTP/worker timing for monitoring (never fabricated)."""
+        t = dict(self._timing)
+        requests = max(int(t.get("requests", 0)), 1)
+        pairs = int(t.get("pairs", 0))
+        roundtrip = float(t.get("roundtrip_ms", 0.0))
+        server = float(t.get("server_ms", 0.0))
+        return {
+            "http_requests": int(t.get("requests", 0)),
+            "http_pairs": pairs,
+            "avg_pairs_per_request": round(pairs / requests, 2) if pairs else 0.0,
+            "http_roundtrip_ms": round(roundtrip, 1),
+            "worker_inference_ms": round(server, 1),
+            "network_overhead_ms": round(max(0.0, roundtrip - server), 1),
+        }
+
+    def fetch_stats(self, timeout: float = 3.0) -> dict:
+        """Best-effort worker /stats snapshot; returns {} when unavailable."""
+        try:
+            resp = self._session.get(f"{self.base_url}/stats", timeout=timeout)
+            resp.raise_for_status()
+            data = resp.json()
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
 
     def predict(self, pairs, batch_size: int = 32, show_progress_bar: bool = False, activation_fn=None, **kwargs) -> np.ndarray:
         if not pairs:
@@ -176,10 +212,14 @@ class RemoteCrossEncoderClient:
 
         try:
             results = []
-            chunk_size = 128
+            # HTTP request size is deliberately separate from the worker's GPU
+            # inference microbatch: one large request amortises the round trip,
+            # while the worker still runs small, OOM-safe forward passes.
+            chunk_size = max(1, int(getattr(config, "PRECOMPUTE_HTTP_PAIRS", 1024)))
+            microbatch = max(1, int(getattr(config, "PRECOMPUTE_GPU_MICROBATCH", 128)))
             for i in range(0, len(pairs), chunk_size):
                 sub_pairs = pairs[i:i + chunk_size]
-                payload = json.dumps({"pairs": sub_pairs}).encode("utf-8")
+                payload = json.dumps({"pairs": sub_pairs, "microbatch": microbatch}).encode("utf-8")
                 for attempt in range(3):
                     try:
                         started = time.perf_counter()
@@ -200,6 +240,7 @@ class RemoteCrossEncoderClient:
                     self.remote_device = data["device"]
                 timing = self._timing
                 timing["requests"] += 1
+                timing["pairs"] = timing.get("pairs", 0) + len(sub_pairs)
                 timing["roundtrip_ms"] += (time.perf_counter() - started) * 1000
                 timing["server_ms"] += float(data.get("server_ms") or 0)
                 if timing["requests"] % 25 == 0:
@@ -304,6 +345,9 @@ class ServerModels:
             self._state = "off"
             config.REMOTE_MODEL_URL = normalized
             config.PRECOMPUTE_MODEL_URL = normalized
+            # Render starts with NEWSREC_NEURAL=0 because it has no local torch.
+            # A verified remote worker can safely activate the Precompute route.
+            config.USE_NEURAL_MODELS = True
             _runtime_remote_strict = True
         with _lock:
             _cache.clear()
@@ -415,6 +459,15 @@ def get_embedder(model_name=None, role="precompute"):
     if role == "precompute" and name == config.EMBEDDING_MODEL and server_models.embedder is not None:
         return server_models.embedder
     url = config.PRECOMPUTE_MODEL_URL if role == "precompute" else config.LIVE_MODEL_URL
+    if role == "live" and url:
+        def live_remote():
+            health = _remote_health(url)
+            if not health:
+                raise ConnectionError("The Live Kaggle worker is offline; local CPU fallback is disabled.")
+            client = RemoteEmbedderClient(url, name, strict_remote=True)
+            client.remote_device = health.get("device")
+            return client
+        return _get(("embed", role, name, url), live_remote)
     return _get(("embed", role, name, url), lambda: _build_embedder(name, url))
 
 

@@ -584,8 +584,7 @@ const Tabs = (() => {
         diversify,
         section: searchFilters.section || null,
         subsection: searchFilters.subsection || null,
-        dateFrom: searchFilters.dateFrom || null,
-        dateTo: searchFilters.dateTo || null,
+        year: Number(searchFilters.year) || null,
         resultSort: searchFilters.sort || 'relevance',
       });
       if (token !== searchVersion) return;

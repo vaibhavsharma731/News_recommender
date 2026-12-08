@@ -169,26 +169,46 @@ const EvidenceDrawer = (() => {
     if (bm25Norm !== null) {
       push01('Lexical / BM25', bm25Norm, bm25Rank != null && bm25Rank < 900 ? `BM25 rank #${Math.round(bm25Rank)}` : '');
     } else if (bm25Abs !== null) {
+      if (Array.isArray(ev.retrieval_branches) && ev.retrieval_branches.length) {
+        rows.push({
+          label: 'Matched Retrieval Branches',
+          sub: 'PostgreSQL candidate sources',
+          text: ev.retrieval_branches.join(', '),
+        });
+      }
       if (Array.isArray(ev.shared_story_terms)) {
         rows.push({
-          label: 'Shared story terms',
-          sub: ev.shared_story_terms.join(', '),
+          label: 'Shared Distinctive Keywords',
+          sub: ev.shared_story_terms.length ? ev.shared_story_terms.join(', ') : 'None',
           text: String(ev.shared_story_terms.length),
+          na: ev.shared_story_terms.length === 0,
         });
       }
       if (ev.qualification_keywords?.length) {
-        rows.push({ label: 'Shared headline and summary keywords',
+        rows.push({ label: 'Shared Headline & Summary Keywords',
           sub: ev.qualification_keywords.join(', '), text: String(ev.qualification_keywords.length) });
       }
       rows.push({
-        label: 'Focused lexical query',
-        sub: 'PostgreSQL cover-density score (ts_rank_cd)',
+        label: 'Raw Lexical Score',
+        sub: ev.lexical_method ? `Method: ${ev.lexical_method}` : 'PostgreSQL cover-density score (ts_rank_cd)',
         text: ev.focused_query_run === false ? 'Skipped' : bm25Abs.toFixed(4),
         na: ev.focused_query_run === false,
       });
+      const lexNorm = asNum(sb.lexical_normalized);
+      if (lexNorm !== null) {
+        push01('Normalized Lexical Score', lexNorm, 'Bounded [0–1] lexical strength');
+      }
+      const lexContrib = asNum(sb.lexical_contribution);
+      if (lexContrib !== null) {
+        rows.push({
+          label: 'Actual Lexical Contribution',
+          sub: 'Net lexical contribution to story relevance',
+          text: `${lexContrib >= 0 ? '+' : ''}${lexContrib.toFixed(4)}`,
+        });
+      }
       const rawBm25 = asNum(ev.bm25_raw);
       if (rawBm25 !== null) {
-        rows.push({ label: 'Candidate BM25', sub: 'Raw score used to order lexical candidates',
+        rows.push({ label: 'Candidate BM25', sub: 'Raw corpus BM25 score',
           text: rawBm25.toFixed(4) });
       }
     } else {
@@ -244,14 +264,91 @@ const EvidenceDrawer = (() => {
       rows.push({ label: 'Calibration', sub: calBand === 'RAW' ? 'Uncalibrated score mode' : '', text: 'Not applied', na: true });
     }
 
-    // MMR & diversity
+    // Original Hybrid Relevance (before experimental adjustments)
+    const baseScore = asNum(ev.baseline_score);
+    if (baseScore !== null) {
+      rows.push({ label: 'Baseline Hybrid Score', sub: 'Pre-experimental score', text: baseScore.toFixed(4) });
+    }
+
+    // Level 1 Entity Intelligence
+    const entAdj = ev.entity_adjustment;
+    if (entAdj && typeof entAdj === 'object') {
+      const sharedEnts = Array.isArray(ev.shared_entities) ? ev.shared_entities : (Array.isArray(entAdj.shared) ? entAdj.shared : []);
+      const conflictLabels = Array.isArray(ev.conflicting_entity_labels) ? ev.conflicting_entity_labels : (Array.isArray(entAdj.conflicting_labels) ? entAdj.conflicting_labels : []);
+      if (sharedEnts.length) {
+        rows.push({ label: 'Shared Entities (L1)', sub: sharedEnts.join(', '), text: String(sharedEnts.length) });
+      }
+      if (conflictLabels.length) {
+        rows.push({ label: 'Conflicting Entity Labels (L1)', sub: conflictLabels.join(', '), text: String(conflictLabels.length) });
+      }
+      const entMult = asNum(entAdj.multiplier);
+      if (entAdj.applied && entMult !== null) {
+        rows.push({
+          label: 'Level 1 Entity Adjustment',
+          sub: `${sharedEnts.length} shared · ${conflictLabels.length} conflicting`,
+          text: `×${entMult.toFixed(4)}`,
+        });
+      } else {
+        const statusMap = {
+          disabled: 'Disabled',
+          unavailable: 'Unavailable',
+          failed: 'Failed',
+          no_source_entities: 'Skipped (no source entities)',
+          no_candidates: 'Skipped',
+          active: 'Skipped (no entity delta)',
+        };
+        const reasonText = statusMap[entAdj.reason] || (entAdj.reason ? `Skipped (${entAdj.reason})` : 'Disabled');
+        rows.push({ label: 'Level 1 Entity Adjustment', sub: entAdj.reason || '', text: reasonText, na: true });
+      }
+    }
+
+    // Level 2 Experimental Ranker (XGBoost)
+    const l2 = ev.experimental_ranker;
+    if (l2 && typeof l2 === 'object') {
+      const statusTextMap = {
+        disabled: 'Disabled',
+        off: 'Disabled',
+        not_ready: 'Unavailable',
+        incompatible_features: 'Unavailable (feature parity)',
+        unavailable: 'Unavailable',
+        no_source_entities: 'Skipped (no source entities)',
+        no_candidates: 'Skipped',
+        shadow: 'Shadow mode (no reorder)',
+        active: `Active (${Math.round((l2.influence || 0) * 100)}% blend)`,
+      };
+      if (l2.probabilities && typeof l2.probabilities === 'object') {
+        const probSummary = Object.entries(l2.probabilities)
+          .map(([k, v]) => `${k}: ${(Number(v) * 100).toFixed(1)}%`)
+          .join(' · ');
+        const utilText = l2.utility != null ? `utility ${Number(l2.utility).toFixed(4)}` : (l2.predicted_class || 'Scored');
+        rows.push({
+          label: l2.mode === 'shadow' ? 'Level 2 Shadow Prediction' : 'Level 2 Relationship Ranker',
+          sub: `${probSummary} (Uncalibrated research output)`,
+          text: `${statusTextMap[l2.mode] || l2.status} · ${utilText}`,
+        });
+      } else {
+        rows.push({
+          label: 'Level 2 Relationship Ranker',
+          sub: l2.reason || '',
+          text: statusTextMap[l2.status] || statusTextMap[l2.mode] || 'Disabled',
+          na: true,
+        });
+      }
+    }
+
+    // Rank before & after experimental adjustments + MMR & diversity
     if (finalRank != null) {
-      const shifted = rawRank != null && rawRank !== finalRank;
-      const mmrSub = shifted
-        ? `Raw rank #${rawRank} → Final #${finalRank} (${finalRank < rawRank ? `promoted +${rawRank - finalRank}` : `shifted -${finalRank - rawRank}`})`
-        : 'Matches raw relevance order';
+      const expBaseRank = ev.baseline_rank ?? l2?.baseline_rank ?? null;
+      const parts = [];
+      if (expBaseRank != null && rawRank != null && expBaseRank !== rawRank) {
+        parts.push(`Baseline #${expBaseRank} → Adjusted #${rawRank}`);
+      }
+      if (rawRank != null && rawRank !== finalRank) {
+        parts.push(`MMR #${rawRank} → Final #${finalRank} (${finalRank < rawRank ? `promoted +${rawRank - finalRank}` : `shifted -${finalRank - rawRank}`})`);
+      }
+      const mmrSub = parts.length ? parts.join(' · ') : 'Matches baseline relevance order';
       const mmrText = mmrPenalty !== null ? `Penalty ${mmrPenalty.toFixed(4)}` : `#${finalRank}`;
-      rows.push({ label: 'MMR & Diversity', sub: mmrSub, text: mmrText });
+      rows.push({ label: 'Rank & MMR Diversity', sub: mmrSub, text: mmrText });
     }
 
     // Final ranking score

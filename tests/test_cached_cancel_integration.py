@@ -63,6 +63,11 @@ class CachedCancellationTests(unittest.TestCase):
                 assert self_device == "cpu", self_device
                 return [.8] * len(candidates)
 
+            def score_pair_batch(self, pairs, **kwargs):
+                self_device = job_cancel.device(job)
+                assert self_device == "cpu", self_device
+                return [.8] * len(pairs)
+
         original = ArticleRepository.replace_candidate_cache
         for stop_at in ("", "new", "old"):
             job = "qa_" + uuid4().hex

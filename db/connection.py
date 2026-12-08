@@ -319,6 +319,16 @@ _ADDED_COLUMNS = [
      "election identity conflict signal"),
     ("articles", "story_signal_version", "VARCHAR(32)",
      "story signal extraction version for resumable lexical backfill"),
+    ("articles", "entity_signal_version", "VARCHAR(64)",
+     "GLiNER entity extraction version for resumable entity backfill"),
+    ("articles", "entity_extraction_status", "VARCHAR(24)",
+     "pending | ok | no_entities | failed (empty is not a failure)"),
+    ("articles", "entity_count", "INTEGER DEFAULT 0",
+     "number of persisted GLiNER entities for this article"),
+    ("articles", "entity_error", "TEXT",
+     "last entity extraction error, never containing request bodies or credentials"),
+    ("articles", "entity_extracted_at", "TIMESTAMPTZ",
+     "when entities were last written for this article"),
     ("execution_records", "dataset_id", "VARCHAR(64) DEFAULT 'default'",
      "dataset this execution ran against"),
     ("datasets", "pipeline_type", "VARCHAR(32) DEFAULT 'cached'",
@@ -347,6 +357,22 @@ _ADDED_INDEXES = [
     ("ix_articles_story_ids", "ON articles USING gin (story_identifiers)"),
     ("ix_articles_story_terms", "ON articles USING gin (to_tsvector('simple', coalesce(story_terms_text, '')))"),
 ]
+
+
+def ensure_article_columns(session_or_conn, schema: str) -> None:
+    """Add late-arriving article columns to one dataset schema (idempotent).
+
+    ``CREATE TABLE ... LIKE public.articles`` only clones whatever public had at
+    that moment, so a schema created before a migration would miss the new
+    columns.  This keeps dataset creation independent of startup ordering.
+    """
+    safe = re.sub(r"[^a-zA-Z0-9_]", "", str(schema or ""))
+    if not safe:
+        raise ValueError("Invalid schema name")
+    for table, column, sql_type, _why in _ADDED_COLUMNS:
+        if table == "articles":
+            session_or_conn.execute(text(
+                f"ALTER TABLE {safe}.{table} ADD COLUMN IF NOT EXISTS {column} {sql_type}"))
 
 
 def ensure_precompute_candidate_cache(session_or_conn, schema: str) -> None:
@@ -610,6 +636,8 @@ def ensure_dataset_schemas() -> int:
                         )
                     """))
                     conn.execute(text(f"CREATE INDEX IF NOT EXISTS article_links_target_idx ON {safe}.article_links (target_article_id, source_article_id)"))
+                    from db.entities import ensure_entity_table
+                    ensure_entity_table(conn, safe)
 
             if "ingestion_jobs" in tables:
                 if pipeline_type == "cached":

@@ -1,0 +1,248 @@
+"""Live worker /process contract.
+
+BGE must receive the exact token-budgeted ``text_embed``; GLiNER must receive
+its separately prepared extraction text.  The worker module is executed with
+stubbed neural imports (no GPU, no Kaggle installs) so the real request
+handlers, batching and ordering logic are exercised end to end in-process.
+"""
+import json
+import sys
+import types
+from collections import Counter
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+import pytest
+from fastapi import HTTPException
+
+# Load heavy modules BEFORE any test patches os.path.exists (the worker's
+# cloudflared bootstrap check), otherwise torch's DLL discovery breaks.
+import torch  # noqa: F401
+import uvicorn  # noqa: F401
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKER = ROOT / "deploy" / "kaggle_live_worker.py"
+# Everything after this marker starts the HTTP server and the tunnel loop.
+MARKER = "threading.Thread(target=lambda: uvicorn.run"
+
+DIM = 384
+
+
+def _fake_vector(text):
+    v = np.zeros(DIM, dtype=np.float32)
+    for tok in str(text).lower().split():
+        v[sum(map(ord, tok)) % DIM] += 1.0
+    norm = float(np.linalg.norm(v))
+    return v / (norm or 1.0)
+
+
+class FakeSentenceTransformer:
+    def __init__(self, *args, **kwargs):
+        self.max_seq_length = 256
+        self.calls = []
+
+    def encode(self, texts, batch_size=32, normalize_embeddings=True,
+               show_progress_bar=False, **kwargs):
+        self.calls.append(list(texts))
+        return np.stack([_fake_vector(t) for t in texts])
+
+    def half(self):
+        return self
+
+    def float(self):
+        return self
+
+
+class FakeEntityModel:
+    def __init__(self):
+        self.calls = []
+
+    def batch_predict_entities(self, texts, labels, threshold=0.5, flat_ner=False,
+                               multi_label=False, batch_size=32):
+        self.calls.append(list(texts))
+        return [[{"text": (t.split() or ["x"])[0], "label": "person", "score": 0.9}]
+                for t in texts]
+
+
+@pytest.fixture(scope="module")
+def worker():
+    source = WORKER.read_text(encoding="utf-8").replace("\r\n", "\n")
+    assert MARKER in source, "worker layout changed; update the truncation marker"
+    prefix = source.split(MARKER)[0]
+
+    fake_st = types.ModuleType("sentence_transformers")
+    fake_st.SentenceTransformer = FakeSentenceTransformer
+    fake_st.CrossEncoder = object  # not used by the live worker
+
+    namespace = {"__name__": "kaggle_live_worker_test", "__file__": str(WORKER)}
+    with patch("subprocess.check_call"), \
+         patch("os.path.exists", return_value=True), \
+         patch.dict(sys.modules, {"sentence_transformers": fake_st}):
+        exec(compile(prefix, str(WORKER), "exec"), namespace)
+    namespace["entity_model"] = FakeEntityModel()
+    return namespace
+
+
+def _embedder(worker):
+    return worker["model"]
+
+
+def test_embed_and_process_produce_equivalent_bge_embeddings(worker):
+    texts = [
+        "Short headline",
+        "A very long headline about the Supreme Court " * 12,
+        "Body sentence one. Body sentence two. Body sentence three.",
+    ]
+    embed_resp = worker["embed"](worker["EmbedRequest"](texts=texts))
+    process_resp = worker["process"](worker["ProcessRequest"](
+        embedding_texts=texts,
+        entity_texts=["completely different entity text " * 8] * len(texts),
+        ids=["a", "b", "c"], embed=True, entities=True))
+    assert len(embed_resp["vectors"]) == len(process_resp["vectors"]) == 3
+    np.testing.assert_allclose(
+        np.asarray(embed_resp["vectors"]), np.asarray(process_resp["vectors"]),
+        rtol=0.0, atol=1e-6)
+
+
+def test_process_routes_each_stage_its_own_texts(worker):
+    worker["entity_model"].calls.clear()
+    _embedder(worker).calls.clear()
+    embed_texts = [f"EMBED {i} token-budgeted text" for i in range(4)]
+    entity_texts = [f"ENTITY {i} extraction text " * 3 for i in range(4)]
+    worker["process"](worker["ProcessRequest"](
+        embedding_texts=embed_texts, entity_texts=entity_texts,
+        ids=[str(i) for i in range(4)], embed=True, entities=True))
+    seen_embed = Counter(t for call in _embedder(worker).calls for t in call)
+    seen_entity = Counter(t for call in worker["entity_model"].calls for t in call)
+    assert seen_embed == Counter(embed_texts)
+    assert seen_entity == Counter(entity_texts)
+    assert not set(seen_embed) & set(seen_entity)
+
+
+def test_article_order_and_ids_are_preserved(worker):
+    texts = ["one", "a much longer second text", "third"]
+    ids = ["z", "y", "x"]
+    resp = worker["process"](worker["ProcessRequest"](
+        embedding_texts=texts, entity_texts=["e"] * 3, ids=ids, embed=True, entities=False))
+    assert resp["ids"] == ids
+    for i, text in enumerate(texts):
+        np.testing.assert_allclose(resp["vectors"][i], _fake_vector(text), atol=1e-6)
+
+
+def test_long_embedding_texts_are_passed_through_untruncated(worker):
+    _embedder(worker).calls.clear()
+    long_text = ("Headline " + "description sentence. " * 500)[:10000]
+    worker["process"](worker["ProcessRequest"](
+        embedding_texts=[long_text], entity_texts=["short"], embed=True, entities=True))
+    delivered = [t for call in _embedder(worker).calls for t in call]
+    assert delivered == [long_text]
+
+
+def test_extraction_text_includes_title_description_and_body_sentence():
+    from src.entities import extraction_text
+    title = "A very long headline " * 20
+    description = "Description sentence about the case."
+    body = "First body sentence. The crucial body sentence mentions Mumbai. Last one."
+    text = extraction_text(title, description, body)
+    assert text.startswith(title.strip()[:50])
+    assert description in text
+    assert "The crucial body sentence mentions Mumbai." in text
+
+
+def test_mismatched_ids_length_is_rejected(worker):
+    with pytest.raises(HTTPException) as exc:
+        worker["process"](worker["ProcessRequest"](
+            embedding_texts=["a", "b"], entity_texts=["x"], ids=["1"], embed=True, entities=True))
+    assert exc.value.status_code == 400
+    with pytest.raises(HTTPException) as exc:
+        worker["process"](worker["ProcessRequest"](
+            embedding_texts=["a"], entity_texts=["x", "y"], ids=["1", "2"], embed=True, entities=True))
+    assert exc.value.status_code == 400
+
+
+def test_legacy_single_texts_field_still_works(worker):
+    resp = worker["process"](worker["ProcessRequest"](
+        texts=["legacy text"], embed=True, entities=False))
+    np.testing.assert_allclose(resp["vectors"][0], _fake_vector("legacy text"), atol=1e-6)
+
+
+def test_worker_token_is_enforced(worker):
+    original = worker["TOKEN"]
+    worker["TOKEN"] = "secret-token"
+    try:
+        with pytest.raises(HTTPException) as exc:
+            worker["embed"](worker["EmbedRequest"](texts=["x"]), x_worker_token=None)
+        assert exc.value.status_code == 401
+        with pytest.raises(HTTPException) as exc:
+            worker["embed"](worker["EmbedRequest"](texts=["x"]), x_worker_token="wrong")
+        assert exc.value.status_code == 401
+        ok = worker["embed"](worker["EmbedRequest"](texts=["x"]), x_worker_token="secret-token")
+        assert len(ok["vectors"]) == 1
+    finally:
+        worker["TOKEN"] = original
+
+
+# ─── Backend client side ────────────────────────────────────────────────────
+
+@pytest.fixture
+def client():
+    from src.entities import GLiNERClient
+    return GLiNERClient("https://worker.example", cpu_fallback=False)
+
+
+def test_client_sends_independent_text_lists(client, monkeypatch):
+    captured = {}
+
+    def post(endpoint, payload, **kwargs):
+        captured["body"] = json.loads(payload)
+        body = captured["body"]
+        return {
+            "vectors": np.stack([_fake_vector(t) for t in body["embedding_texts"]]).tolist(),
+            "entities": [[] for _ in body["entity_texts"]],
+            "ids": body["ids"], "server_ms": 1.0,
+        }, 1.0
+
+    monkeypatch.setattr(client, "_post_with_retry", post)
+    embed_texts = ["exact text_embed one", "exact text_embed two"]
+    entity_texts = ["extraction text one", "extraction text two"]
+    out = client.process_batch(embedding_texts=embed_texts, entity_texts=entity_texts,
+                               ids=["a", "b"], embed=True, entities=True)
+    assert captured["body"]["embedding_texts"] == embed_texts
+    assert captured["body"]["entity_texts"] == entity_texts
+    assert "texts" not in captured["body"]
+    assert captured["body"]["ids"] == ["a", "b"]
+    assert out["vectors"].shape == (2, DIM)
+
+
+def test_client_rejects_partial_vector_batch(client, monkeypatch):
+    from src.entities import RemoteEntityWorkerError
+
+    def post(endpoint, payload, **kwargs):
+        body = json.loads(payload)
+        return {"vectors": [[0.0] * DIM], "entities": [[], []], "ids": body["ids"]}, 1.0
+
+    monkeypatch.setattr(client, "_post_with_retry", post)
+    with pytest.raises(RemoteEntityWorkerError):
+        client.process_batch(embedding_texts=["a", "b"], entity_texts=["c", "d"],
+                             ids=["1", "2"], embed=True, entities=True)
+
+
+def test_client_rejects_mismatched_ids(client, monkeypatch):
+    from src.entities import RemoteEntityWorkerError
+
+    def post(endpoint, payload, **kwargs):
+        body = json.loads(payload)
+        return {"vectors": np.zeros((2, DIM)).tolist(), "entities": [[], []],
+                "ids": list(reversed(body["ids"]))}, 1.0
+
+    monkeypatch.setattr(client, "_post_with_retry", post)
+    with pytest.raises(RemoteEntityWorkerError):
+        client.process_batch(embedding_texts=["a", "b"], entity_texts=["c", "d"],
+                             ids=["1", "2"], embed=True, entities=True)
+
+
+def test_client_rejects_mismatched_text_counts(client):
+    with pytest.raises(ValueError):
+        client.process_batch(embedding_texts=["a", "b"], entity_texts=["c"],
+                             embed=True, entities=True)

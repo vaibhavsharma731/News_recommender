@@ -310,6 +310,49 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Live feature summary chips (entity / experimental ranker) */
+.live-feature-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  background: var(--surface-paper);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+.live-feature-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  background: var(--surface-subtle, rgba(0, 0, 0, 0.04));
+  border: 1px solid var(--border-color);
+}
+.live-feature-chip.ok { color: var(--status-success, #1a7f4b); border-color: currentColor; }
+.live-feature-chip.off { opacity: 0.7; }
+.live-feature-note {
+  margin: 0;
+  flex: 1 1 100%;
+  font-size: 0.74rem;
+  color: var(--ink-muted, var(--ink-secondary));
+}
+.live-entity-admin {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border-color);
+}
+.live-inline-field { gap: 8px; }
+.select-input-sm { padding: 3px 8px; font-size: 0.78rem; }
+
 .live-timing-details {
   margin-top: 14px;
   border: 1px solid var(--border-color);

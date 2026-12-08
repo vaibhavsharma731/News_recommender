@@ -1,0 +1,1237 @@
+{
+ "3403846": {
+  "entities": [
+   [
+    0,
+    5,
+    "location",
+    "India"
+   ],
+   [
+    36,
+    39,
+    "organization",
+    "WTO"
+   ],
+   [
+    41,
+    46,
+    "person",
+    "Goyal"
+   ]
+  ],
+  "event": "Oppose non-trade agenda"
+ },
+ "3434096": {
+  "entities": [
+   [
+    0,
+    6,
+    "company",
+    "IndiGo"
+   ],
+   [
+    53,
+    65,
+    "product",
+    "Airbus A350s"
+   ]
+  ],
+  "event": "Consider wide-body order"
+ },
+ "3472809": {
+  "entities": [
+   [
+    12,
+    20,
+    "political party",
+    "Congress"
+   ],
+   [
+    33,
+    47,
+    "person",
+    "Ramniwas Rawat"
+   ],
+   [
+    54,
+    57,
+    "political party",
+    "BJP"
+   ],
+   [
+    29,
+    32,
+    "acronym",
+    "MLA"
+   ]
+  ],
+  "event": "Legislator changes party"
+ },
+ "3390338": {
+  "entities": [
+   [
+    0,
+    7,
+    "acronym",
+    "CUET PG"
+   ],
+   [
+    8,
+    12,
+    "date",
+    "2024"
+   ],
+   [
+    40,
+    45,
+    "date",
+    "today"
+   ]
+  ],
+  "event": "Postgraduate registration closes"
+ },
+ "3379470": {
+  "entities": [
+   [
+    7,
+    11,
+    "date",
+    "2024"
+   ],
+   [
+    13,
+    31,
+    "person",
+    "Nirmala Sitharaman"
+   ],
+   [
+    69,
+    82,
+    "person",
+    "Morarji Desai"
+   ],
+   [
+    130,
+    140,
+    "date",
+    "February 1"
+   ]
+  ],
+  "event": "Sixth budget presentation"
+ },
+ "3454850": {
+  "entities": [],
+  "event": "Agrivoltaics and rural development"
+ },
+ "3238476": {
+  "entities": [
+   [
+    12,
+    23,
+    "person",
+    "Salman Khan"
+   ],
+   [
+    26,
+    40,
+    "person",
+    "Chulbul Pandey"
+   ]
+  ],
+  "event": "Character anniversary retrospective"
+ },
+ "3393338": {
+  "entities": [
+   [
+    25,
+    30,
+    "location",
+    "India"
+   ]
+  ],
+  "event": "Manufacturing policy argument"
+ },
+ "3409224": {
+  "entities": [
+   [
+    12,
+    15,
+    "acronym",
+    "PAN"
+   ]
+  ],
+  "event": "PAN application guide"
+ },
+ "3303883": {
+  "entities": [
+   [
+    0,
+    6,
+    "event",
+    "Diwali"
+   ]
+  ],
+  "event": "Gold price comparison across festivals"
+ },
+ "3284412": {
+  "entities": [
+   [
+    95,
+    103,
+    "location",
+    "Pakistan"
+   ]
+  ],
+  "event": "Poliovirus resurgence explainer"
+ },
+ "3543002": {
+  "entities": [
+   [
+    0,
+    13,
+    "tournament",
+    "T20 World Cup"
+   ],
+   [
+    31,
+    41,
+    "sports team",
+    "Team India"
+   ],
+   [
+    52,
+    57,
+    "location",
+    "Delhi"
+   ]
+  ],
+  "event": "Champions return home"
+ },
+ "3427075": {
+  "entities": [
+   [
+    20,
+    23,
+    "organization",
+    "MHA"
+   ],
+   [
+    46,
+    78,
+    "organization",
+    "Jammu and Kashmir Peoples League"
+   ]
+  ],
+  "event": "Ban on four factions"
+ },
+ "3521324": {
+  "entities": [],
+  "event": "Excess exercise explainer"
+ },
+ "3421237": {
+  "entities": [
+   [
+    0,
+    12,
+    "organization",
+    "U.S. Embassy"
+   ],
+   [
+    23,
+    43,
+    "event",
+    "Super Saturday Drive"
+   ],
+   [
+    76,
+    84,
+    "person",
+    "Garcetti"
+   ]
+  ],
+  "event": "Visa interview drive"
+ },
+ "3470593": {
+  "entities": [],
+  "event": "Loan interest explainer"
+ },
+ "3290835": {
+  "entities": [
+   [
+    0,
+    33,
+    "event",
+    "Rajasthan Assembly Elections 2023"
+   ],
+   [
+    35,
+    38,
+    "political party",
+    "AAP"
+   ]
+  ],
+  "event": "Third candidate list"
+ },
+ "3413394": {
+  "entities": [],
+  "event": "Potential delay to small-firm tax relief"
+ },
+ "3347476": {
+  "entities": [
+   [
+    0,
+    5,
+    "company",
+    "Paytm"
+   ]
+  ],
+  "event": "Merchant payments retrospective"
+ },
+ "3250916": {
+  "entities": [
+   [
+    0,
+    14,
+    "person",
+    "Rupert Murdoch"
+   ],
+   [
+    41,
+    44,
+    "company",
+    "Fox"
+   ],
+   [
+    46,
+    55,
+    "company",
+    "News Corp"
+   ]
+  ],
+  "event": "Chairman steps down"
+ },
+ "10923086": {
+  "entities": [
+   [
+    0,
+    13,
+    "product",
+    "POCO X8 Power"
+   ]
+  ],
+  "event": "Smartphone battery feature"
+ },
+ "3550002": {
+  "entities": [],
+  "event": "Prospective debenture trustee relief"
+ },
+ "3366432": {
+  "entities": [],
+  "event": "CEO optimism survey"
+ },
+ "3305049": {
+  "entities": [
+   [
+    0,
+    7,
+    "location",
+    "Iceland"
+   ],
+   [
+    25,
+    36,
+    "location",
+    "blue lagoon"
+   ]
+  ],
+  "event": "Town evacuated over eruption risk"
+ },
+ "3092865": {
+  "entities": [
+   [
+    0,
+    20,
+    "person",
+    "Niranjan Hiranandani"
+   ],
+   [
+    37,
+    54,
+    "company",
+    "Hiranandani Group"
+   ]
+  ],
+  "event": "Business leader profile"
+ },
+ "3509175": {
+  "entities": [
+   [
+    0,
+    6,
+    "location",
+    "Nagpur"
+   ],
+   [
+    33,
+    37,
+    "date",
+    "2024"
+   ],
+   [
+    50,
+    53,
+    "political party",
+    "BJP"
+   ],
+   [
+    56,
+    76,
+    "person",
+    "Nitin Jairam Gadkari"
+   ],
+   [
+    87,
+    90,
+    "political party",
+    "INC"
+   ],
+   [
+    93,
+    105,
+    "person",
+    "Vikas Thakre"
+   ]
+  ],
+  "event": "Constituency result"
+ },
+ "3571516": {
+  "entities": [],
+  "event": "Capital gains indexation analysis"
+ },
+ "3450386": {
+  "entities": [
+   [
+    0,
+    17,
+    "company",
+    "Johnson & Johnson"
+   ],
+   [
+    42,
+    47,
+    "organization",
+    "USFDA"
+   ]
+  ],
+  "event": "Bone cancer drug approval"
+ },
+ "3425193": {
+  "entities": [],
+  "event": "Market cycle explainer"
+ },
+ "3288879": {
+  "entities": [
+   [
+    51,
+    63,
+    "date",
+    "April-August"
+   ],
+   [
+    26,
+    28,
+    "location",
+    "US"
+   ]
+  ],
+  "event": "Mango export growth"
+ },
+ "3346910": {
+  "entities": [
+   [
+    0,
+    12,
+    "product",
+    "Vande Bharat"
+   ],
+   [
+    18,
+    23,
+    "location",
+    "Delhi"
+   ],
+   [
+    27,
+    34,
+    "location",
+    "Ayodhya"
+   ]
+  ],
+  "event": "Train route details"
+ },
+ "3265187": {
+  "entities": [
+   [
+    34,
+    37,
+    "acronym",
+    "AEC"
+   ]
+  ],
+  "event": "Career advancement advice"
+ },
+ "3560661": {
+  "entities": [
+   [
+    0,
+    23,
+    "work",
+    "Economic Survey 2023-24"
+   ]
+  ],
+  "event": "Aviation credit growth"
+ },
+ "3413910": {
+  "entities": [
+   [
+    28,
+    33,
+    "location",
+    "India"
+   ]
+  ],
+  "event": "Wind energy argument"
+ },
+ "3238195": {
+  "entities": [
+   [
+    5,
+    17,
+    "person",
+    "Ram Madhvani"
+   ],
+   [
+    20,
+    34,
+    "work",
+    "Aarya Season 3"
+   ],
+   [
+    38,
+    50,
+    "person",
+    "Richie Mehta"
+   ],
+   [
+    53,
+    73,
+    "work",
+    "Delhi Crime Season 3"
+   ],
+   [
+    106,
+    109,
+    "acronym",
+    "OTT"
+   ]
+  ],
+  "event": "Upcoming streaming releases"
+ },
+ "3551059": {
+  "entities": [
+   [
+    3,
+    9,
+    "location",
+    "Russia"
+   ],
+   [
+    21,
+    26,
+    "location",
+    "India"
+   ],
+   [
+    76,
+    81,
+    "location",
+    "China"
+   ],
+   [
+    109,
+    111,
+    "location",
+    "US"
+   ]
+  ],
+  "event": "Diplomatic strategy analysis"
+ },
+ "3433588": {
+  "entities": [
+   [
+    21,
+    25,
+    "location",
+    "Gaza"
+   ]
+  ],
+  "event": "Oil falls on ceasefire speculation"
+ },
+ "3285949": {
+  "entities": [
+   [
+    7,
+    19,
+    "person",
+    "Heman Bekele"
+   ],
+   [
+    26,
+    33,
+    "location",
+    "America"
+   ]
+  ],
+  "event": "Scientist invents cancer-treating soap"
+ },
+ "3265460": {
+  "entities": [
+   [
+    0,
+    18,
+    "tournament",
+    "ICC World Cup 2023"
+   ],
+   [
+    20,
+    30,
+    "sports team",
+    "Bangladesh"
+   ],
+   [
+    35,
+    46,
+    "sports team",
+    "Afghanistan"
+   ],
+   [
+    81,
+    92,
+    "location",
+    "Dharamshala"
+   ]
+  ],
+  "event": "Match preview"
+ },
+ "3501749": {
+  "entities": [
+   [
+    31,
+    36,
+    "location",
+    "Delhi"
+   ]
+  ],
+  "event": "Hospital fire kills babies"
+ },
+ "3487462": {
+  "entities": [
+   [
+    0,
+    25,
+    "event",
+    "Cannes Film Festival 2024"
+   ]
+  ],
+  "event": "Festival attendance preview"
+ },
+ "3531857": {
+  "entities": [
+   [
+    14,
+    46,
+    "government scheme",
+    "Fast-Track Immigration programme"
+   ]
+  ],
+  "event": "Traveller programme explainer"
+ },
+ "3243293": {
+  "entities": [
+   [
+    80,
+    95,
+    "person",
+    "Karishma Trehan"
+   ]
+  ],
+  "event": "Interior design commentary"
+ },
+ "3490976": {
+  "entities": [
+   [
+    0,
+    6,
+    "company",
+    "Porter"
+   ]
+  ],
+  "event": "Unicorn valuation"
+ },
+ "3322478": {
+  "entities": [
+   [
+    15,
+    18,
+    "acronym",
+    "UPI"
+   ],
+   [
+    24,
+    29,
+    "company",
+    "Paytm"
+   ],
+   [
+    72,
+    77,
+    "location",
+    "India"
+   ]
+  ],
+  "event": "Credit cards via UPI"
+ },
+ "3246581": {
+  "entities": [],
+  "event": "Asian market opening"
+ },
+ "3506446": {
+  "entities": [],
+  "event": "Possible wheat duty cut"
+ },
+ "3436457": {
+  "entities": [
+   [
+    0,
+    9,
+    "person",
+    "Netanyahu"
+   ],
+   [
+    26,
+    36,
+    "location",
+    "Washington"
+   ],
+   [
+    48,
+    62,
+    "organization",
+    "United Nations"
+   ],
+   [
+    86,
+    90,
+    "location",
+    "Gaza"
+   ]
+  ],
+  "event": "Trip cancelled over ceasefire call"
+ },
+ "3393065": {
+  "entities": [
+   [
+    0,
+    20,
+    "event",
+    "Valentine's Day 2024"
+   ]
+  ],
+  "event": "Gift guide"
+ },
+ "3509495": {
+  "entities": [
+   [
+    0,
+    14,
+    "location",
+    "Andhra Pradesh"
+   ],
+   [
+    46,
+    50,
+    "date",
+    "2024"
+   ]
+  ],
+  "event": "Assembly election winners"
+ },
+ "3489422": {
+  "entities": [
+   [
+    53,
+    58,
+    "acronym",
+    "S.A.T"
+   ],
+   [
+    66,
+    68,
+    "location",
+    "US"
+   ]
+  ],
+  "event": "Undergraduate testing policy"
+ },
+ "3443850": {
+  "entities": [
+   [
+    69,
+    75,
+    "organization",
+    "Lancet"
+   ]
+  ],
+  "event": "Study of vaccination access"
+ },
+ "3540669": {
+  "entities": [
+   [
+    15,
+    19,
+    "acronym",
+    "MSME"
+   ]
+  ],
+  "event": "Insurance advice"
+ },
+ "3540836": {
+  "entities": [
+   [
+    27,
+    39,
+    "date",
+    "June quarter"
+   ]
+  ],
+  "event": "Project intent falls"
+ },
+ "3344328": {
+  "entities": [
+   [
+    0,
+    19,
+    "company",
+    "JCBL Agri Solutions"
+   ],
+   [
+    68,
+    88,
+    "event",
+    "Kisan Agri Show 2023"
+   ]
+  ],
+  "event": "Farm implements unveiled"
+ },
+ "3471125": {
+  "entities": [
+   [
+    16,
+    20,
+    "acronym",
+    "STEM"
+   ]
+  ],
+  "event": "Youth entrepreneurship education"
+ },
+ "3561919": {
+  "entities": [
+   [
+    92,
+    107,
+    "work",
+    "Economic Survey"
+   ]
+  ],
+  "event": "Aviation investment needs"
+ },
+ "3372341": {
+  "entities": [
+   [
+    45,
+    49,
+    "date",
+    "2024"
+   ]
+  ],
+  "event": "Beauty technology forecast"
+ },
+ "3235356": {
+  "entities": [
+   [
+    21,
+    34,
+    "person",
+    "Sophie Turner"
+   ],
+   [
+    35,
+    44,
+    "person",
+    "Joe Jonas"
+   ]
+  ],
+  "event": "Joint divorce statement"
+ },
+ "3254320": {
+  "entities": [
+   [
+    10,
+    18,
+    "location",
+    "Pakistan"
+   ],
+   [
+    27,
+    34,
+    "location",
+    "Kashmir"
+   ]
+  ],
+  "event": "Commentary on Kashmir narrative"
+ },
+ "3493871": {
+  "entities": [],
+  "event": "Silver price movement"
+ },
+ "3287375": {
+  "entities": [],
+  "event": "Spider found in ear"
+ },
+ "3285143": {
+  "entities": [
+   [
+    0,
+    17,
+    "person",
+    "Bishen Singh Bedi"
+   ]
+  ],
+  "event": "Cricketer retrospective"
+ },
+ "3281640": {
+  "entities": [
+   [
+    0,
+    5,
+    "location",
+    "Osian"
+   ],
+   [
+    6,
+    15,
+    "location",
+    "Rajasthan"
+   ],
+   [
+    47,
+    51,
+    "date",
+    "2023"
+   ]
+  ],
+  "event": "Constituency election schedule"
+ },
+ "3427098": {
+  "entities": [
+   [
+    0,
+    20,
+    "product",
+    "Garena Free Fire Max"
+   ],
+   [
+    38,
+    46,
+    "date",
+    "March 16"
+   ]
+  ],
+  "event": "Redeem codes guide"
+ },
+ "3440147": {
+  "entities": [
+   [
+    0,
+    13,
+    "government scheme",
+    "Passport Seva"
+   ]
+  ],
+  "event": "Portal outage"
+ },
+ "3301093": {
+  "entities": [
+   [
+    0,
+    5,
+    "location",
+    "Delhi"
+   ]
+  ],
+  "event": "Insurance and air pollution"
+ },
+ "3497161": {
+  "entities": [
+   [
+    35,
+    40,
+    "company",
+    "APRIL"
+   ],
+   [
+    47,
+    54,
+    "company",
+    "Origami"
+   ]
+  ],
+  "event": "Hygiene business funding"
+ },
+ "3312285": {
+  "entities": [
+   [
+    0,
+    8,
+    "product",
+    "Paytm QR"
+   ],
+   [
+    36,
+    41,
+    "location",
+    "India"
+   ]
+  ],
+  "event": "Merchant payments promotion"
+ },
+ "3260072": {
+  "entities": [
+   [
+    19,
+    25,
+    "location",
+    "Russia"
+   ],
+   [
+    36,
+    40,
+    "date",
+    "Sept"
+   ]
+  ],
+  "event": "Crude import growth"
+ },
+ "3428802": {
+  "entities": [
+   [
+    23,
+    29,
+    "organization",
+    "US Fed"
+   ],
+   [
+    31,
+    44,
+    "organization",
+    "Bank of Japan"
+   ],
+   [
+    46,
+    61,
+    "organization",
+    "Bank of England"
+   ]
+  ],
+  "event": "Pending rate decisions"
+ },
+ "3264561": {
+  "entities": [
+   [
+    16,
+    39,
+    "organization",
+    "Syrian Military College"
+   ]
+  ],
+  "event": "Fatal drone attack"
+ },
+ "3283913": {
+  "entities": [
+   [
+    5,
+    17,
+    "person",
+    "Bhanu Chopra"
+   ],
+   [
+    71,
+    76,
+    "location",
+    "Delhi"
+   ]
+  ],
+  "event": "Businessperson property profile"
+ },
+ "3490675": {
+  "entities": [
+   [
+    17,
+    25,
+    "location",
+    "Srinagar"
+   ]
+  ],
+  "event": "Constituency analysis"
+ },
+ "3234144": {
+  "entities": [
+   [
+    0,
+    2,
+    "acronym",
+    "AI"
+   ],
+   [
+    49,
+    53,
+    "acronym",
+    "NGOs"
+   ]
+  ],
+  "event": "Healthcare data use"
+ },
+ "3293998": {
+  "entities": [
+   [
+    0,
+    15,
+    "government scheme",
+    "Travel for LiFE"
+   ]
+  ],
+  "event": "Tourism initiative"
+ },
+ "3571115": {
+  "entities": [],
+  "event": "Economic resilience analysis"
+ },
+ "3375163": {
+  "entities": [
+   [
+    0,
+    9,
+    "company",
+    "JSW Steel"
+   ],
+   [
+    10,
+    12,
+    "date",
+    "Q3"
+   ]
+  ],
+  "event": "Quarterly steel results"
+ },
+ "3407650": {
+  "entities": [
+   [
+    13,
+    22,
+    "location",
+    "Rajasthan"
+   ],
+   [
+    23,
+    34,
+    "person",
+    "Diya Kumari"
+   ]
+  ],
+  "event": "Anganwadi conversion approval"
+ },
+ "3381618": {
+  "entities": [
+   [
+    22,
+    26,
+    "person",
+    "Modi"
+   ],
+   [
+    71,
+    80,
+    "organization",
+    "Lok Sabha"
+   ]
+  ],
+  "event": "Pre-election budget choices"
+ },
+ "3516771": {
+  "entities": [
+   [
+    15,
+    46,
+    "government scheme",
+    "Swachh Bharat Mission (Grameen)"
+   ],
+   [
+    81,
+    88,
+    "location",
+    "Gujarat"
+   ]
+  ],
+  "event": "Rural sanitation scheme"
+ },
+ "3239392": {
+  "entities": [
+   [
+    0,
+    5,
+    "work",
+    "Jawan"
+   ],
+   [
+    35,
+    40,
+    "person",
+    "Atlee"
+   ]
+  ],
+  "event": "Film box office milestone"
+ },
+ "3457329": {
+  "entities": [
+   [
+    0,
+    2,
+    "location",
+    "US"
+   ]
+  ],
+  "event": "Commentary on biological activities"
+ },
+ "3366682": {
+  "entities": [
+   [
+    43,
+    50,
+    "location",
+    "Red Sea"
+   ]
+  ],
+  "event": "Oil price decline"
+ }
+}

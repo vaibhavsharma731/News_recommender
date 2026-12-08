@@ -31,7 +31,6 @@
   <link rel="stylesheet" href="/css/evaluator.css" />
   <link rel="stylesheet" href="/css/monitoring.css" />
   <link rel="stylesheet" href="/css/admin.css" />
-  <link rel="stylesheet" href="/css/compare.css" />
   <link rel="stylesheet" href="/css/archive.css" />
 </head>
 
@@ -90,7 +89,6 @@
           <button type="button" class="wb-nav-tab active" id="nav-btn-overview" data-wb-section="overview">Home</button>
           <button type="button" class="wb-nav-tab" id="role-btn-reader" data-wb-section="reader">Recommend</button>
           <button type="button" class="wb-nav-tab" id="nav-btn-search" data-wb-section="search">Search</button>
-          <button type="button" class="wb-nav-tab" id="nav-btn-compare" data-wb-section="compare">Compare</button>
           <button type="button" class="wb-nav-tab" id="role-btn-editor" data-wb-section="editor">Data</button>
           <button type="button" class="wb-nav-tab" id="role-btn-monitor" data-wb-section="monitor">Monitor</button>
         </div>
@@ -117,8 +115,7 @@
           <div class="home-launcher-card">
             <div class="home-launcher-head">
               <h1>What would you like to explore?</h1>
-              <p>Search archive stories by topic, inspect saved recommendations, run live hybrid retrieval, or compare
-                ranking behavior side by side.</p>
+              <p>Search archive stories by topic, inspect saved recommendations, and run live hybrid retrieval.</p>
             </div>
 
             <form id="home-search-form" class="home-search-bar" role="search">
@@ -142,11 +139,6 @@
                 <span class="home-shortcut-title">Find related articles</span>
                 <span class="home-shortcut-sub">Run live PostgreSQL hybrid retrieval over recent and full archive
                   corpora.</span>
-              </button>
-              <button type="button" id="ov-btn-compare" class="home-shortcut-btn">
-                <span class="home-shortcut-title">Compare engines</span>
-                <span class="home-shortcut-sub">Benchmark rankings and signal overlap across two datasets or
-                  methods.</span>
               </button>
               <button type="button" id="ov-btn-data" class="home-shortcut-btn">
                 <span class="home-shortcut-title">Manage the archive</span>
@@ -231,11 +223,11 @@
         </div>
       </section>
 
-      <!-- ═══ 2. RECOMMEND / SEARCH / COMPARE WORKSTATIONS ══════════════════ -->
+      <!-- ═══ 2. RECOMMEND / SEARCH WORKSTATIONS ══════════════════ -->
       <section id="reader-view" class="role-view hidden" data-tab="similar" aria-label="Recommend workstation">
         <!-- Recommend Split-Pane Workspace -->
         <div class="recommend-workstation" id="recommend-workstation">
-          <!-- Task-Specific Scrollable Article Browser (Hidden in Search/Compare or when collapsed) -->
+          <!-- Task-Specific Scrollable Article Browser (Hidden in Search or when collapsed) -->
           <aside class="wb-article-browser" id="wb-article-browser" aria-label="Article Browser">
             <div class="wb-browser-header">
               <div class="wb-browser-title-group">
@@ -270,9 +262,6 @@
                 </button>
                 <button id="tab-btn-hybrid-lab" class="tab-btn" data-tab="hybrid-lab" role="tab" type="button">
                   Live recommendations
-                </button>
-                <button id="tab-btn-compare" class="tab-btn" data-tab="compare" role="tab" type="button" hidden>
-                  Compare
                 </button>
                 <button id="tab-btn-search" class="tab-btn" data-tab="search" role="tab" type="button" hidden>
                   Search
@@ -427,13 +416,45 @@
                 </div>
 
                 <details class="live-advanced-settings">
-                  <summary>Advanced ranking settings (MMR diversity, signal boosts, confidence calibration)</summary>
+                  <summary>Advanced ranking settings (MMR diversity, signal boosts, confidence calibration, entity &amp; experimental ranker)</summary>
                   <fieldset class="live-options">
                     <legend>Live scoring flags</legend>
                     <label><input type="checkbox" id="live-boosts" checked /> Taxonomy &amp; freshness boosts</label>
                     <label><input type="checkbox" id="live-mmr" checked /> MMR diversity</label>
                     <label><input type="checkbox" id="live-calibration" checked /> Confidence calibration</label>
+                    <label class="live-inline-field">Retrieval mode
+                      <select id="live-retrieval-mode" class="select-input select-input-sm">
+                        <option value="hybrid" selected>Hybrid (dense + GIN)</option>
+                        <option value="dense_only">Dense only</option>
+                        <option value="lexical_only">Lexical only</option>
+                      </select>
+                    </label>
                   </fieldset>
+                  <fieldset class="live-options">
+                    <legend>Entity intelligence (GLiNER, Live only)</legend>
+                    <label><input type="checkbox" id="live-entity-ranking" /> Rank with shared entities</label>
+                    <label class="live-count-control" for="live-entity-strength">
+                      <span>Entity influence</span>
+                      <input id="live-entity-strength" type="range" min="0" max="100" value="100" />
+                      <output id="live-entity-strength-value">100%</output>
+                    </label>
+                    <p id="live-entity-status" class="live-feature-note">Entity data is read-only on requests; extraction runs at ingestion.</p>
+                  </fieldset>
+                  <fieldset class="live-options">
+                    <legend>Experimental 5-class ranker (research only)</legend>
+                    <label><input type="checkbox" id="live-l2-enabled" /> Enable experimental ranker</label>
+                    <label class="live-count-control" for="live-l2-influence">
+                      <span>Model influence</span>
+                      <input id="live-l2-influence" type="range" min="0" max="30" value="10" />
+                      <output id="live-l2-influence-value">10%</output>
+                    </label>
+                    <label><input type="checkbox" id="live-l2-shadow" checked /> Shadow mode (evaluate, never reorder)</label>
+                    <p id="live-l2-status" class="live-feature-note">Uncalibrated research output; not verified editorial labels.</p>
+                  </fieldset>
+                  <div class="live-entity-admin">
+                    <button type="button" id="live-entity-backfill" class="btn btn-secondary btn-sm">Backfill entities</button>
+                    <span id="live-entity-backfill-status" class="live-feature-note">Extraction runs remotely; embeddings and indexes are reused.</span>
+                  </div>
                 </details>
               </section>
 
@@ -441,6 +462,8 @@
                 <span class="live-exec-summary-item">Dataset: <strong id="live-summary-dataset">—</strong></span>
                 <span class="live-exec-summary-item">Mode: <strong id="live-summary-mode">Live hybrid</strong></span>
               </div>
+
+              <div class="live-feature-summary hidden" id="live-feature-summary"></div>
 
               <details class="live-timing-details" id="live-timing-details" hidden>
                 <summary>Query time <strong id="live-duration">—</strong><span>Stage details</span></summary>
@@ -581,131 +604,6 @@
               <div id="randomizer-feed" class="randomizer-feed"></div>
             </div>
           </details>
-        </div>
-
-        <!-- ── Top-Level Section: Compare Workstation ── -->
-        <div class="tab-panel" id="tab-compare">
-          <div
-            style="display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--border-color);">
-            <div>
-              <h1 style="font-family:var(--font-heading);font-size:1.5rem;font-weight:700;">Compare</h1>
-              <p style="font-size:0.875rem;color:var(--ink-secondary);margin-top:2px;">Evaluate ranking positions, rank
-                deltas, execution latency, and evidence side by side for any source article.</p>
-            </div>
-            <div id="compare-latency-badge" class="compare-latency-badge hidden">
-              <span id="compare-latency-text">—</span>
-            </div>
-          </div>
-
-          <!-- Source Article Selection -->
-          <div class="search-panel" style="margin-bottom:14px;">
-            <label style="display:block;font-size:0.78rem;font-weight:600;color:var(--ink-secondary);margin-bottom:6px;"
-              for="compare-story-input">
-              Source article
-            </label>
-            <div class="story-finder-box" style="margin:0 0 10px;max-width:none;">
-              <div class="story-finder-input-wrap">
-                <span class="story-finder-icon" aria-hidden="true">⌕</span>
-                <input id="compare-story-input" type="search" autocomplete="off"
-                  placeholder="Type a headline or paste an article ID to benchmark System A vs System B…" />
-                <button id="compare-story-clear" class="story-finder-clear hidden" type="button"
-                  title="Clear">×</button>
-              </div>
-              <div id="compare-story-dropdown" class="story-finder-dropdown hidden"></div>
-            </div>
-            <details>
-              <summary style="cursor:pointer;font-size:0.78rem;font-weight:600;color:var(--ink-secondary);">Filter
-                source lookup</summary>
-              <div id="compare-discovery-filters" style="margin-top:8px;"></div>
-            </details>
-          </div>
-
-          <div id="compare-source-box" class="compare-source-box hidden">
-            <span class="source-label">Selected article</span>
-            <h2 id="compare-source-title"
-              style="font-family:var(--font-heading);font-size:1.12rem;font-weight:700;margin:4px 0;">—</h2>
-            <div id="compare-source-meta" style="font-size:0.8rem;color:var(--ink-secondary);">—</div>
-          </div>
-
-          <!-- Aligned System A vs System B Selectors -->
-          <div class="compare-selectors-grid">
-            <div class="compare-selector-card">
-              <div class="compare-selector-head">
-                <span class="compare-system-label">System A</span>
-              </div>
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-                <label style="display:grid;gap:4px;font-size:0.74rem;font-weight:600;color:var(--ink-secondary);">
-                  <span>Dataset</span>
-                  <select id="compare-dataset-a" class="select-input"></select>
-                </label>
-                <label style="display:grid;gap:4px;font-size:0.74rem;font-weight:600;color:var(--ink-secondary);">
-                  <span>Method</span>
-                  <select id="compare-algo-a" class="select-input">
-                    <option value="hybrid+rerank">Hybrid + Rerank</option>
-                    <option value="hybrid">Hybrid (V2)</option>
-                    <option value="tfidf">Lexical (BM25 / TF-IDF)</option>
-                    <option value="dense">Dense Vector</option>
-                  </select>
-                </label>
-              </div>
-            </div>
-
-            <div class="compare-vs-divider" aria-hidden="true">vs</div>
-
-            <div class="compare-selector-card system-b">
-              <div class="compare-selector-head">
-                <span class="compare-system-label">System B</span>
-              </div>
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-                <label style="display:grid;gap:4px;font-size:0.74rem;font-weight:600;color:var(--ink-secondary);">
-                  <span>Dataset</span>
-                  <select id="compare-dataset-b" class="select-input"></select>
-                </label>
-                <label style="display:grid;gap:4px;font-size:0.74rem;font-weight:600;color:var(--ink-secondary);">
-                  <span>Method</span>
-                  <select id="compare-algo-b" class="select-input">
-                    <option value="dense">Dense Vector</option>
-                    <option value="tfidf">Lexical (BM25 / TF-IDF)</option>
-                    <option value="hybrid">Hybrid (V2)</option>
-                    <option value="hybrid+rerank">Hybrid + Rerank</option>
-                  </select>
-                </label>
-              </div>
-            </div>
-          </div>
-
-          <div style="display:flex;justify-content:flex-end;margin-bottom:16px;">
-            <button id="compare-run-btn" class="btn btn-primary" type="button">Run Comparison</button>
-          </div>
-
-          <!-- Unified Structured Comparison Table -->
-          <div id="compare-table-wrap" class="compare-table-wrap hidden"></div>
-
-          <!-- Detailed Side-by-Side Output Panes -->
-          <div id="compare-columns" class="compare-dual-grid hidden">
-            <div class="compare-pane">
-              <div class="compare-pane-header">
-                <span id="compare-header-a">System A</span>
-                <span id="compare-latency-a"
-                  style="font-family:var(--font-mono);font-size:0.74rem;color:var(--ink-secondary);">—</span>
-              </div>
-              <div id="compare-results-a" class="compare-results-list"></div>
-            </div>
-            <div class="compare-pane">
-              <div class="compare-pane-header">
-                <span id="compare-header-b">System B</span>
-                <span id="compare-latency-b"
-                  style="font-family:var(--font-mono);font-size:0.74rem;color:var(--ink-secondary);">—</span>
-              </div>
-              <div id="compare-results-b" class="compare-results-list"></div>
-            </div>
-          </div>
-
-          <div id="compare-empty" class="empty-state">
-            <h3>Select a source article to compare</h3>
-            <p>Choose an article above and configure System A and System B to compare candidate rankings and signal
-              evidence.</p>
-          </div>
         </div>
       </section>
 
@@ -1867,7 +1765,6 @@
   <script src="/js/editor.js"></script>
   <script src="/js/monitoring.js"></script>
   <script src="/js/admin.js"></script>
-  <script src="/js/compare.js"></script>
   <script src="/js/archive_navigator.js"></script>
   <script src="/js/app.js"></script>
 </body>

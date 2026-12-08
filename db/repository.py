@@ -640,7 +640,7 @@ class ArticleRepository:
                               if eval_q and focus_lexical else "0")
         rows = db.execute(text(f"""
             SELECT id,title,description,section,subsection,date,url,image,page_views,unique_users,
-                   linked_ids,is_live,vector_send(embedding) AS embedding,story_identifiers,story_terms,story_election_years,
+                   linked_ids,is_live,vector_send(embedding) AS embedding,story_identifiers,story_terms,story_election_years,story_events,
                    {lexical_projection} AS exact_lexical
             FROM articles WHERE id = ANY(:ids)
         """), {"ids": ids, "lex_q": eval_q, "lexical_ids": lexical_ids, "eval_mult": eval_mult}).fetchall()
@@ -670,6 +670,7 @@ class ArticleRepository:
                               if r.embedding is not None else None),
                 "story_identifiers": r.story_identifiers or [], "story_terms_list": r.story_terms or [],
                 "story_election_years": r.story_election_years or [],
+                "story_events": r.story_events or [],
             })
             # Keyword/identifier/link candidates also have stored vectors. A zero
             # score here used to incorrectly reject everything outside HNSW's top k.

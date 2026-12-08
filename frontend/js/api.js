@@ -277,6 +277,12 @@ const Api = (() => {
     candidateStrategy = 'quota',
     freshLiveRun = false,
     year = null,
+    retrievalMode = null,
+    useEntityRanking = null,
+    entityStrength = 1.0,
+    useExperimentalRanker = null,
+    experimentalInfluence = null,
+    experimentalShadow = null,
   } = {}) {
     const ds = dataset || (typeof State !== 'undefined' ? State.get().activeDataset : 'default') || 'default';
     return _fetch('/recommend', {
@@ -299,6 +305,12 @@ const Api = (() => {
         candidate_strategy: candidateStrategy,
         year: year || null,
         fresh_live_run: freshLiveRun,
+        retrieval_mode: retrievalMode || null,
+        use_entity_ranking: useEntityRanking,
+        entity_strength: entityStrength,
+        use_experimental_ranker: useExperimentalRanker,
+        experimental_influence: experimentalInfluence,
+        experimental_shadow: experimentalShadow,
       }),
     });
   }
@@ -421,6 +433,36 @@ const Api = (() => {
       method: 'POST',
       body: JSON.stringify({ dataset, batch_size: batchSize, recompute_all: recomputeAll }),
     });
+  }
+
+  /** Live feature capabilities: entity switches, experimental ranker readiness, extraction stats */
+  async function liveFeatures(dataset = 'default') {
+    const ds = dataset || (typeof State !== 'undefined' ? State.get().activeDataset : 'default') || 'default';
+    return _fetch(`/live/features?dataset=${encodeURIComponent(ds)}`);
+  }
+
+  /** Resumable entity-only backfill (reuses embeddings; no index rebuild) */
+  async function startEntityBackfill({ dataset = 'default', batchSize = 64, limit = null, force = false, retryFailed = true } = {}) {
+    return _fetch('/db/entities/backfill', {
+      method: 'POST',
+      body: JSON.stringify({
+        dataset,
+        batch_size: batchSize,
+        limit: limit || null,
+        force,
+        retry_failed: retryFailed,
+      }),
+    });
+  }
+
+  async function entityStats(dataset = 'default') {
+    const ds = dataset || (typeof State !== 'undefined' ? State.get().activeDataset : 'default') || 'default';
+    return _fetch(`/db/entities/stats?dataset=${encodeURIComponent(ds)}`);
+  }
+
+  async function pauseEntityBackfill(jobId, dataset = 'default') {
+    const ds = dataset || (typeof State !== 'undefined' ? State.get().activeDataset : 'default') || 'default';
+    return _fetch(`/db/entities/backfill/${encodeURIComponent(jobId)}/pause?dataset=${encodeURIComponent(ds)}`, { method: 'POST' });
   }
 
   /** Dataset Management Endpoints */
@@ -552,6 +594,10 @@ const Api = (() => {
     addManualLiveArticle,
     uploadLiveCsv,
     preprocessLive,
+    liveFeatures,
+    startEntityBackfill,
+    entityStats,
+    pauseEntityBackfill,
     listDatasets,
     getDataset,
     createDataset,

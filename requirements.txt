@@ -13,3 +13,5 @@ python-multipart
 psutil
 boto3>=1.44.19
 requests>=2.32,<3
+# Experimental 5-class ranker artifact (imported verbatim; inference only).
+xgboost==3.1.3

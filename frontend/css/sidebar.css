@@ -15,8 +15,8 @@
   display: none;
 }
 
-/* Hide split-pane Recommend chrome when Search or Compare primary routes are active */
-#reader-view:is([data-tab="search"], [data-tab="compare"]) .recommend-workstation {
+/* Hide split-pane Recommend chrome when Search primary route is active */
+#reader-view[data-tab="search"] .recommend-workstation {
   display: none !important;
 }
 

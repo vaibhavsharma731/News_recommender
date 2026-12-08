@@ -285,6 +285,8 @@ const Monitoring = (() => {
           boosts_ms: 'News Boosts',
           mmr_ms: 'MMR Diversity',
           calibration_ms: 'Platt Calibration',
+          entity_ms: 'Entity Adjustment',
+          l2_ms: 'Experimental Ranker',
         };
         for (const [k, v] of Object.entries(stats.stage_breakdown_avg_ms)) {
           if (v > 0) {
@@ -293,6 +295,20 @@ const Monitoring = (() => {
             chip.innerHTML = `${labels[k] || k}: <strong style="color:var(--ink-primary);margin-left:4px;">${v} ms</strong>`;
             dom.liveStageTags.appendChild(chip);
           }
+        }
+        const entCounts = stats.entity_mode_counts || {};
+        const l2Counts = stats.l2_mode_counts || {};
+        if (Object.keys(entCounts).length) {
+          const chip = document.createElement('span');
+          chip.className = 'status-badge';
+          chip.innerHTML = `Entity modes: <strong style="color:var(--ink-primary);margin-left:4px;">${Object.entries(entCounts).map(([k, c]) => `${k}×${c}`).join(', ')}</strong>`;
+          dom.liveStageTags.appendChild(chip);
+        }
+        if (Object.keys(l2Counts).length) {
+          const chip = document.createElement('span');
+          chip.className = 'status-badge';
+          chip.innerHTML = `L2 modes: <strong style="color:var(--ink-primary);margin-left:4px;">${Object.entries(l2Counts).map(([k, c]) => `${k}×${c}`).join(', ')}</strong>`;
+          dom.liveStageTags.appendChild(chip);
         }
       }
     } catch (e) {

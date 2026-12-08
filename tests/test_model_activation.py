@@ -7,10 +7,12 @@ import time
 from unittest.mock import Mock
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 import config
 from api.server import app
+from api.model_routes import require_live_models, require_models
 from src import model_registry as registry
 
 
@@ -226,3 +228,48 @@ def test_v2_worker_verification_checks_reranker_compatibility_and_rerank(monkeyp
         "https://worker.example/embed",
         "https://worker.example/rerank",
     ]
+
+
+def test_live_ingestion_gate_uses_live_worker_with_neural_off(monkeypatch):
+    monkeypatch.setattr(config, "USE_NEURAL_MODELS", False)
+    monkeypatch.setattr(config, "PRECOMPUTE_MODEL_URL", "")
+    monkeypatch.setattr(config, "LIVE_MODEL_URL", "https://live.example")
+    require_live_models()
+    with pytest.raises(HTTPException) as exc:
+        require_models()
+    assert exc.value.status_code == 409
+    monkeypatch.setattr(config, "LIVE_MODEL_URL", "")
+    with pytest.raises(HTTPException, match="Connect the Live Kaggle worker"):
+        require_live_models()
+
+
+def test_precompute_worker_activates_csv_gate_on_render(monkeypatch):
+    monkeypatch.setattr(config, "USE_NEURAL_MODELS", False)
+    monkeypatch.setattr(config, "PRECOMPUTE_MODEL_URL", "")
+    monkeypatch.setattr(config, "REMOTE_MODEL_URL", "")
+    monkeypatch.setattr(registry, "server_models", registry.ServerModels())
+    monkeypatch.setattr(registry, "verify_remote_worker", lambda *_args, **_kwargs: {"device": "cuda"})
+    monkeypatch.setattr(registry, "_build_embedder", Mock(return_value=Mock()))
+    with pytest.raises(HTTPException) as exc:
+        require_models()
+    assert exc.value.status_code == 409
+    registry.server_models.configure_remote("https://precompute.example")
+    deadline = time.monotonic() + 5
+    while registry.server_models.status()["state"] == "loading" and time.monotonic() < deadline:
+        time.sleep(.01)
+    assert config.USE_NEURAL_MODELS is True
+    assert registry.server_models.status()["state"] == "ready"
+    require_models()
+
+
+def test_live_embedder_never_uses_render_cpu_fallback(monkeypatch):
+    monkeypatch.setattr(config, "LIVE_MODEL_URL", "https://live.example")
+    monkeypatch.setattr(registry, "_cache", {})
+    monkeypatch.setattr(registry, "_remote_health", lambda _: {"status": "ok", "device": "cuda:0"})
+    monkeypatch.setattr(registry, "_local_embedder", Mock(side_effect=AssertionError("CPU fallback used")))
+    embedder = registry.get_embedder(role="live")
+    assert isinstance(embedder, registry.RemoteEmbedderClient)
+    assert embedder.strict_remote is True
+    monkeypatch.setattr(embedder._session, "post", Mock(side_effect=OSError("worker stopped")))
+    with pytest.raises(RuntimeError, match="CPU fallback is disabled"):
+        embedder.encode(["story"])

@@ -12,17 +12,13 @@ function createDiscoveryFilters(container, onChange = () => {}, options = {}) {
   container.innerHTML = `
     <label>Section<select class="select-input discovery-section"><option value="">All sections</option></select></label>
     <label>Subsection<select class="select-input discovery-subsection"><option value="">All subsections</option></select></label>
-    ${options.yearOnly ? '<label>Publication year<select class="select-input discovery-year"><option value="">All years</option></select></label>' : `
-    <label>Published from<input type="date" class="select-input discovery-from"></label>
-    <label>Published to<input type="date" class="select-input discovery-to"></label>`}
+    <label>Publication year<select class="select-input discovery-year"><option value="">All years</option></select></label>
     <label>Order<select class="select-input discovery-sort"></select></label>
     <button type="button" class="btn btn-secondary discovery-clear">Clear filters</button>
     <p class="discovery-validation" role="alert"></p>`;
 
   const section = container.querySelector('.discovery-section');
   const subsection = container.querySelector('.discovery-subsection');
-  const from = container.querySelector('.discovery-from');
-  const to = container.querySelector('.discovery-to');
   const year = container.querySelector('.discovery-year');
   const sort = container.querySelector('.discovery-sort');
   const clear = container.querySelector('.discovery-clear');
@@ -37,17 +33,14 @@ function createDiscoveryFilters(container, onChange = () => {}, options = {}) {
   const state = () => ({
     section: section.value,
     subsection: subsection.value,
-    year: year?.value,
-    dateFrom: from?.value,
-    dateTo: to?.value,
+    year: year.value,
     sort: sort.value,
   });
 
   function valid() {
-    const invalid = Boolean(from?.value && to.value && from.value > to.value);
-    validation.textContent = invalid ? 'The start date must be on or before the end date.' : '';
-    container.classList.toggle('has-error', invalid);
-    return !invalid;
+    validation.textContent = '';
+    container.classList.remove('has-error');
+    return true;
   }
 
   function replaceOptions(select, label, values, selected = '') {
@@ -63,20 +56,17 @@ function createDiscoveryFilters(container, onChange = () => {}, options = {}) {
   }
 
   function emit() {
-    if (year || valid()) onChange(state());
+    if (valid()) onChange(state());
   }
 
   section.addEventListener('change', () => { updateSubsections(''); emit(); });
   subsection.addEventListener('change', emit);
-  year?.addEventListener('change', emit);
-  from?.addEventListener('change', emit);
-  to?.addEventListener('change', emit);
+  year.addEventListener('change', emit);
   sort.addEventListener('change', emit);
   clear.addEventListener('click', () => {
     section.value = '';
     updateSubsections('');
-    if (from) from.value = to.value = '';
-    if (year) year.value = '';
+    year.value = '';
     sort.value = defaultSort;
     emit();
   });
@@ -86,17 +76,13 @@ function createDiscoveryFilters(container, onChange = () => {}, options = {}) {
     const token = ++facetRequest;
     validation.textContent = '';
     container.classList.remove('has-error');
-    const previous = preserve ? state() : {section: '', subsection: '', dateFrom: '', dateTo: '', sort: defaultSort};
-    for (const control of [section, subsection]) control.disabled = true;
+    const previous = preserve ? state() : {section: '', subsection: '', year: '', sort: defaultSort};
+    for (const control of [section, subsection, year]) control.disabled = true;
     if (!preserve) {
-      if (from) from.value = to.value = '';
-      if (year) year.value = '';
+      year.value = '';
       sort.value = defaultSort;
     }
-    if (year) {
-      replaceOptions(year, 'All years', []);
-      year.disabled = true;
-    }
+    replaceOptions(year, 'All years', []);
     replaceOptions(section, dataset ? 'Loading sections…' : 'All sections', []);
     replaceOptions(subsection, 'All subsections', []);
     facets = {sections: [], subsections: [], section_subsections: {}};
@@ -106,14 +92,12 @@ function createDiscoveryFilters(container, onChange = () => {}, options = {}) {
     }
     try {
       const [data, archive] = await Promise.all([
-        Api.sections('', dataset), year ? Api.articleYears('', dataset) : null,
+        Api.sections('', dataset), Api.articleYears('', dataset),
       ]);
       if (token !== facetRequest || dataset !== id) return;
-      if (year) {
-        if (archive.error) throw new Error(archive.error);
-        replaceOptions(year, 'All years', archive.years.map(String), previous.year);
-        year.disabled = false;
-      }
+      if (archive.error) throw new Error(archive.error);
+      replaceOptions(year, 'All years', archive.years.map(String), previous.year);
+      year.disabled = false;
       facets = data;
       replaceOptions(section, 'All sections', data.sections || [], previous.section);
       updateSubsections(previous.subsection);
@@ -124,7 +108,7 @@ function createDiscoveryFilters(container, onChange = () => {}, options = {}) {
       }
     } finally {
       if (token === facetRequest) {
-        section.disabled = subsection.disabled = false;
+        section.disabled = subsection.disabled = year.disabled = false;
         if (notify) emit();
       }
     }
@@ -137,8 +121,9 @@ function createDiscoveryFilters(container, onChange = () => {}, options = {}) {
     } else if (Object.hasOwn(values, 'subsection')) {
       subsection.value = values.subsection;
     }
-    if (from && Object.hasOwn(values, 'dateFrom')) from.value = values.dateFrom || '';
-    if (from && Object.hasOwn(values, 'dateTo')) to.value = values.dateTo || '';
+    if (Object.hasOwn(values, 'year')) {
+      year.value = [...year.options].some(option => option.value === String(values.year || '')) ? String(values.year || '') : '';
+    }
     if (Object.hasOwn(values, 'sort')) sort.value = values.sort || defaultSort;
     if (notify) emit();
   }

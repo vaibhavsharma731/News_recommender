@@ -159,9 +159,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (currentRole === 'search' || (currentRole === 'reader' && tab === 'search')) {
       return { title: 'Search', label: 'Search DB', sourceSelect: document.getElementById('search-dataset-select'), showDataset: true };
     }
-    if (currentRole === 'compare' || (currentRole === 'reader' && tab === 'compare')) {
-      return { title: 'Compare', label: 'System A', sourceSelect: document.getElementById('compare-dataset-a'), showDataset: true };
-    }
     if (currentRole === 'reader') {
       if (tab === 'hybrid-lab') {
         return { title: 'Recommend · Live', label: 'Live DB', sourceSelect: liveSelectTab, showDataset: true };
@@ -508,9 +505,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (typeof Monitoring !== 'undefined' && typeof Monitoring.init === 'function') {
         Monitoring.init().catch(e => console.warn('Monitoring init skipped:', e.message));
       }
-      if (typeof Compare !== 'undefined' && typeof Compare.init === 'function') {
-        Compare.init();
-      }
       if (typeof AdminControl !== 'undefined') AdminControl.init();
       refreshOverview();
     }, 50);
@@ -534,7 +528,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     window.checkReaderDatabaseState = refreshReaderStatus;
 
     async function setAppRole(role) {
-      const normalized = ['overview', 'reader', 'search', 'compare', 'editor', 'monitor', 'admin'].includes(role)
+      const normalized = ['overview', 'reader', 'search', 'editor', 'monitor', 'admin'].includes(role)
         ? role
         : 'overview';
       currentRole = normalized;
@@ -542,7 +536,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       const isOverview = normalized === 'overview';
       const isReader = normalized === 'reader';
       const isSearch = normalized === 'search';
-      const isCompare = normalized === 'compare';
       const isEditor = normalized === 'editor';
       const isMonitor = normalized === 'monitor';
       const isAdmin = normalized === 'admin';
@@ -554,7 +547,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       overviewView?.classList.toggle('hidden', !isOverview);
       editorView?.classList.toggle('hidden', !isEditor);
-      readerView?.classList.toggle('hidden', !(isReader || isSearch || isCompare));
+      readerView?.classList.toggle('hidden', !(isReader || isSearch));
       monitorView?.classList.toggle('hidden', !isMonitor);
       adminView?.classList.toggle('hidden', !isAdmin);
 
@@ -573,12 +566,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         refreshOverview();
       } else if (isEditor) {
         Editor.refreshDbHealth();
-      } else if (isCompare) {
-        Tabs.switchTab('compare');
       } else if (isSearch) {
         Tabs.switchTab('search');
       } else if (isReader) {
-        if (State.get().activeTab === 'compare' || State.get().activeTab === 'search') {
+        if (State.get().activeTab === 'search') {
           Tabs.switchTab('similar');
         }
         refreshReaderStatus().catch(e => console.warn(e.message));
@@ -630,7 +621,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       setAppRole('reader');
       Tabs.switchTab('hybrid-lab');
     });
-    document.getElementById('ov-btn-compare')?.addEventListener('click', () => setAppRole('compare'));
     document.getElementById('ov-btn-data')?.addEventListener('click', () => setAppRole('editor'));
     document.getElementById('ov-goto-discover')?.addEventListener('click', () => setAppRole('reader'));
     document.getElementById('ov-goto-perf')?.addEventListener('click', () => setAppRole('monitor'));

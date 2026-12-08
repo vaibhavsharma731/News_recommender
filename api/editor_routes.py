@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 
 import config
-from api.model_routes import require_models
+from api.model_routes import require_live_models, require_models
 import time
 from db.connection import active_engine, cached_engine, get_db, check_db_health, init_db, resolve_schema, set_search_path
 from db.models import Article, IngestionJob
@@ -89,7 +89,8 @@ class _LiveProgress:
         "PARSE": (0.00, 0.08),
         "CLEAN": (0.08, 0.45),
         "STORAGE": (0.45, 0.60),
-        "EMBED": (0.60, 1.00),
+        "EMBED": (0.60, 0.85),
+        "ENTITY": (0.85, 1.00),
     }
 
     def __init__(self, job_id: str, dataset_id: str, t_start: float):
@@ -443,7 +444,7 @@ def _run_live_preprocessing_worker(dataset_id: str, job_id: str, batch_size: int
         db.close()
 
 
-@router.post("/preprocess-live", dependencies=[Depends(require_models)])
+@router.post("/preprocess-live", dependencies=[Depends(require_live_models)])
 def preprocess_live(payload: LivePreprocessPayload, db: Session = Depends(get_db)):
     """
     Pipeline B: Fast Live Preprocessing
@@ -506,7 +507,11 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
         except Exception as mon_err:
             print(f"[Live CSV Monitoring] {mon_err}")
 
-        # 1. PARSE — chunked read so the row count visibly climbs on a 132 MB file.
+        # 1. STREAMED PARSE -> CLEAN -> UPSERT -> EMBED/EXTRACT in bounded 5,000-row chunks.
+        #    Avoids holding the full raw CSV + cleaned DataFrame in RAM, eliminates
+        #    duplicate story-signal extraction, skips unchanged articles, and uses
+        #    /process on dual-GPU workers so BGE (cuda:0) and GLiNER (cuda:1) overlap.
+        import concurrent.futures
         est_rows = 0
         try:
             with open(csv_source, "rb") as fh:
@@ -515,91 +520,250 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
             pass
         if est_rows:
             progress.set(base_total=est_rows)
-        frames = []
-        rows_read = 0
+
+        total_clean = 0
+        processed_emb = 0
+        ent_done = 0
+        ent_failed = 0
+        ent_entities = 0
+        reused_emb = 0
+        reused_ent = 0
+        http_batch = max(16, int(batch_size or getattr(config, "LIVE_HTTP_BATCH_SIZE", 64)))
+        embed_micro = 128
+        entity_micro = max(1, int(getattr(config, "ENTITY_MICROBATCH_SIZE", 32)))
+
+        embedder = get_embedder(role="live")
+        extractor = None
+        if config.LIVE_ENTITY_EXTRACTION_ENABLED:
+            from db.entities import bulk_replace_entities_batch
+            from src.entities import (
+                EntityExtractionCancelled,
+                RemoteEntityWorkerError,
+                extraction_text,
+                get_entity_extractor,
+            )
+            extractor = get_entity_extractor(role="live")
+
+        def _cancel_guard():
+            _check_cancel(job_id)
+
         for chunk_df in pd.read_csv(csv_source, low_memory=False, chunksize=5000):
             _check_cancel(job_id)
-            frames.append(chunk_df)
-            rows_read += len(chunk_df)
-            progress.set(
-                done=rows_read, total=est_rows or None,
-                detail=f"Reading CSV — {rows_read:,} / {est_rows:,} rows",
-            )
-        raw_df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
-        del frames
-        _check_cancel(job_id)
+            progress.set(stage="CLEAN", detail=f"Cleaning chunk ({total_clean:,} done)...")
+            clean_df = clean_dataframe_live(chunk_df)
+            del chunk_df
+            if clean_df.empty:
+                continue
+            chunk_n = len(clean_df)
+            total_clean += chunk_n
 
-        # 2. CLEAN — the authoritative cleaner reports sub-progress via callback.
-        def on_clean(done, total, label):
-            _check_cancel(job_id)
-            progress.set(done=done, total=total, detail=f"{label} — {done:,} / {total:,}")
+            # Convert once via to_dict('records') and preserve story_signals so
+            # bulk_upsert_articles_fast does not recompute extract_story_signals().
+            records = clean_df.to_dict("records")
+            del clean_df
+            rows_to_insert = []
+            for r in records:
+                dt = r.get("date")
+                rows_to_insert.append({
+                    "id": str(r["id"]),
+                    "title": str(r["title"]),
+                    "description": str(r["description"]),
+                    "body": str(r["body"]),
+                    "section": str(r["section"]),
+                    "subsection": str(r["subsection"]),
+                    "date": dt.to_pydatetime() if pd.notna(dt) else None,
+                    "url": str(r["url"]),
+                    "image": str(r["image"]),
+                    "is_live": bool(r["is_live"]),
+                    "premium": bool(r.get("premium", False)),
+                    "page_views": int(r["page_views"]),
+                    "unique_users": int(r["unique_users"]),
+                    "linked_ids": json_ids(r["linked_ids"]),
+                    "text_embed": str(r["text_embed"]),
+                    "text_bm25": str(r["text_bm25"]),
+                    "text_rerank": str(r["text_rerank"]),
+                    "embed_token_count": int(r.get("embed_token_count", 0)),
+                    "rerank_token_count": int(r.get("rerank_token_count", 0)),
+                    "is_truncated": bool(r.get("is_truncated", False)),
+                    "recipe_version": str(r.get("recipe_version", config.TEXT_RECIPE_VERSION)),
+                    "story_identifiers": list(r.get("story_identifiers") or []),
+                    "story_terms": list(r.get("story_terms") or []),
+                    "story_terms_text": str(r.get("story_terms_text") or ""),
+                    "story_events": list(r.get("story_events") or []),
+                    "story_election_years": list(r.get("story_election_years") or []),
+                    "story_signal_version": str(r.get("story_signal_version") or ""),
+                })
 
-        progress.set(stage="CLEAN", done=0, total=len(raw_df), detail="Preparing text...")
-        clean_df = clean_dataframe_live(raw_df, progress_callback=on_clean)
-        total_clean = len(clean_df)
-        progress.set(base_total=total_clean)
-        del raw_df
-        _check_cancel(job_id)
+            # Fingerprint check BEFORE upsert so unchanged text_embed + up-to-date
+            # embeddings/entities are skipped without redundant neural work.
+            chunk_ids = [r["id"] for r in rows_to_insert]
+            existing_fp = {}
+            for fp_row in db.execute(text("""
+                SELECT id, text_embed, (embedding IS NOT NULL) AS has_emb,
+                       entity_signal_version, entity_extraction_status
+                FROM articles WHERE id = ANY(:ids)
+            """), {"ids": chunk_ids}).mappings().all():
+                existing_fp[str(fp_row["id"])] = fp_row
 
-        # 3. STORAGE — report every 500-row upsert chunk (and during row build).
-        progress.set(
-            stage="STORAGE", done=0, total=total_clean,
-            detail=f"Preparing 0 / {total_clean:,} rows for storage",
-        )
-        rows_to_insert = []
-        for idx, (_, r) in enumerate(clean_df.iterrows(), start=1):
-            rows_to_insert.append({
-                "id": str(r["id"]),
-                "title": str(r["title"]),
-                "description": str(r["description"]),
-                "body": str(r["body"]),
-                "section": str(r["section"]),
-                "subsection": str(r["subsection"]),
-                "date": r["date"].to_pydatetime() if pd.notna(r["date"]) else None,
-                "url": str(r["url"]),
-                "image": str(r["image"]),
-                "is_live": bool(r["is_live"]),
-                "premium": bool(r.get("premium", False)),
-                "page_views": int(r["page_views"]),
-                "unique_users": int(r["unique_users"]),
-                "linked_ids": json_ids(r["linked_ids"]),
-                "text_embed": str(r["text_embed"]),
-                "text_bm25": str(r["text_bm25"]),
-                "text_rerank": str(r["text_rerank"]),
-                "embed_token_count": int(r.get("embed_token_count", 0)),
-                "rerank_token_count": int(r.get("rerank_token_count", 0)),
-                "is_truncated": bool(r.get("is_truncated", False)),
-                "recipe_version": str(r.get("recipe_version", config.TEXT_RECIPE_VERSION)),
-            })
-            if idx % 5000 == 0:
-                progress.set(done=idx, detail=f"Preparing {idx:,} / {total_clean:,} rows for storage")
+            for chunk_start in range(0, len(rows_to_insert), 500):
+                _check_cancel(job_id)
+                ArticleRepository.bulk_upsert_articles_fast(db, rows_to_insert[chunk_start:chunk_start + 500])
 
-        for chunk_start in range(0, len(rows_to_insert), 500):
-            _check_cancel(job_id)
-            ArticleRepository.bulk_upsert_articles_fast(db, rows_to_insert[chunk_start:chunk_start + 500])
-            done = min(chunk_start + 500, len(rows_to_insert))
-            progress.set(done=done, detail=f"Upserting {done:,} / {len(rows_to_insert):,} articles into PostgreSQL")
+            both_rows = []
+            emb_only_rows = []
+            ent_only_rows = []
+            ent_ver = config.ENTITY_EXTRACTION_VERSION
+            for r in rows_to_insert:
+                fp = existing_fp.get(r["id"])
+                same_text = bool(fp and fp["text_embed"] == r["text_embed"])
+                need_emb = not (same_text and fp and fp["has_emb"])
+                need_ent = bool(
+                    config.LIVE_ENTITY_EXTRACTION_ENABLED
+                    and not (
+                        same_text
+                        and fp
+                        and fp["entity_signal_version"] == ent_ver
+                        and fp["entity_extraction_status"] in {"ok", "no_entities"}
+                    )
+                )
+                if not need_emb:
+                    reused_emb += 1
+                if config.LIVE_ENTITY_EXTRACTION_ENABLED and not need_ent:
+                    reused_ent += 1
+                if need_emb and need_ent:
+                    both_rows.append(r)
+                elif need_emb:
+                    emb_only_rows.append(r)
+                elif need_ent:
+                    ent_only_rows.append(r)
 
-        # 4. EMBED — keep the exact "Embedded N / M" wording the UI also parses.
-        progress.set(
-            stage="EMBED", done=0, total=total_clean,
-            detail="Loading BGE embedding model...",
-        )
-        embedder = get_embedder(role="live")
-        progress.set(detail=f"Generating embeddings — 0 / {total_clean} articles (0.0%)")
-        processed_count = 0
-        for i in range(0, total_clean, batch_size):
-            _check_cancel(job_id)
-            chunk = clean_df.iloc[i:i + batch_size]
-            texts = chunk["text_embed"].tolist()
-            ids = [str(x) for x in chunk["id"].tolist()]
-            vecs = embedder.encode(texts, batch_size=len(texts), normalize_embeddings=True)
-            ArticleRepository.bulk_set_embeddings(db, ids, vecs)
-            processed_count += len(chunk)
-            progress.set(
-                done=processed_count,
-                detail=f"Embedded {processed_count} / {total_clean} articles ({round(processed_count / max(total_clean, 1) * 100, 1)}%)",
-            )
+            # A. Combined /process batches when both BGE and GLiNER are needed and
+            #    the remote Live worker URL is configured (overlaps HTTP + DB write).
+            if both_rows:
+                if extractor is not None and extractor.base_url and not extractor._remote_broken:
+                    progress.set(stage="EMBED", detail=f"Dual-GPU /process ({processed_emb:,} embedded, {ent_done:,} entities)...")
+                    batches = [both_rows[i:i + http_batch] for i in range(0, len(both_rows), http_batch)]
+
+                    def _call_process(batch_items):
+                        b_ids = [x["id"] for x in batch_items]
+                        # BGE must receive the exact token-budgeted text_embed;
+                        # GLiNER gets its separately prepared extraction text.
+                        # Both lists are ordered like b_ids.
+                        embed_texts = [x["text_embed"] for x in batch_items]
+                        ent_texts = [extraction_text(x["title"], x["description"], x["body"])
+                                     for x in batch_items]
+                        return batch_items, b_ids, extractor.process_batch(
+                            embedding_texts=embed_texts,
+                            entity_texts=ent_texts,
+                            embed=True,
+                            entities=True,
+                            embed_batch_size=embed_micro,
+                            entity_batch_size=entity_micro,
+                            ids=b_ids,
+                            cancel_check=_cancel_guard,
+                        )
+
+                    try:
+                        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as io_pool:
+                            future = io_pool.submit(_call_process, batches[0])
+                            for next_idx in range(1, len(batches) + 1):
+                                _check_cancel(job_id)
+                                batch_items, b_ids, res = future.result()
+                                if next_idx < len(batches):
+                                    future = io_pool.submit(_call_process, batches[next_idx])
+                                ArticleRepository.bulk_set_embeddings(db, b_ids, res["vectors"])
+                                ent_map = dict(zip(b_ids, res["entities"]))
+                                written, _ = bulk_replace_entities_batch(db, ent_map)
+                                db.commit()
+                                processed_emb += len(b_ids)
+                                ent_done += len(b_ids)
+                                ent_entities += written
+                                progress.set(
+                                    done=processed_emb,
+                                    detail=f"Embedded {processed_emb} / {total_clean} · entities {ent_done} ({ent_entities})",
+                                )
+                    except (EntityExtractionCancelled, InterruptedError):
+                        raise
+                    except RemoteEntityWorkerError as exc:
+                        # Worker downtime: fall back only if explicitly enabled; otherwise
+                        # embed via embedder and mark remaining entities failed for resume.
+                        for rem in batches:
+                            # Already-processed batches are tracked by processed_emb; process
+                            # any remaining rows sequentially via embed_only + ent_only.
+                            pass
+                        rem_start = max(0, sum(1 for _ in ()) )
+                        # Determine which IDs in both_rows still lack embeddings/entities:
+                        pending_emb = [x for x in both_rows if db.execute(
+                            text("SELECT embedding IS NULL FROM articles WHERE id = :id"), {"id": x["id"]}
+                        ).scalar()]
+                        pending_ent = [x for x in both_rows if db.execute(
+                            text("SELECT entity_signal_version IS DISTINCT FROM :v FROM articles WHERE id = :id"),
+                            {"id": x["id"], "v": ent_ver},
+                        ).scalar()]
+                        emb_only_rows.extend(pending_emb)
+                        if extractor.cpu_fallback:
+                            ent_only_rows.extend(pending_ent)
+                        elif pending_ent:
+                            ov = {x["id"]: ("failed", type(exc).__name__) for x in pending_ent}
+                            _, fc = bulk_replace_entities_batch(db, {x["id"]: [] for x in pending_ent}, status_overrides=ov)
+                            db.commit()
+                            ent_failed += fc
+                            ent_done += len(pending_ent)
+                else:
+                    emb_only_rows.extend(both_rows)
+                    if extractor is not None:
+                        ent_only_rows.extend(both_rows)
+
+            # B. Embedding-only stage
+            if emb_only_rows:
+                progress.set(stage="EMBED", detail=f"Generating embeddings — {processed_emb} / {total_clean} articles")
+                for i in range(0, len(emb_only_rows), http_batch):
+                    _check_cancel(job_id)
+                    sub = emb_only_rows[i:i + http_batch]
+                    texts = [x["text_embed"] for x in sub]
+                    ids = [x["id"] for x in sub]
+                    vecs = embedder.encode(texts, batch_size=len(texts), normalize_embeddings=True)
+                    ArticleRepository.bulk_set_embeddings(db, ids, vecs)
+                    processed_emb += len(sub)
+                    progress.set(
+                        done=processed_emb,
+                        detail=f"Embedded {processed_emb} / {total_clean} articles ({round(processed_emb / max(total_clean, 1) * 100, 1)}%)",
+                    )
+
+            # C. Entity-only stage
+            if ent_only_rows and extractor is not None:
+                progress.set(stage="ENTITY", detail=f"Extracting entities — {ent_done} / {total_clean} articles")
+                for i in range(0, len(ent_only_rows), http_batch):
+                    _check_cancel(job_id)
+                    sub = ent_only_rows[i:i + http_batch]
+                    ids = [x["id"] for x in sub]
+                    texts = [extraction_text(x["title"], x["description"], x["body"]) for x in sub]
+                    try:
+                        batch_entities = extractor.extract(
+                            texts, batch_size=http_batch, microbatch_size=entity_micro,
+                            ids=ids, cancel_check=_cancel_guard,
+                        )
+                    except (EntityExtractionCancelled, InterruptedError):
+                        raise
+                    except Exception as exc:
+                        ov = {aid: ("failed", type(exc).__name__) for aid in ids}
+                        _, fc = bulk_replace_entities_batch(db, {aid: [] for aid in ids}, status_overrides=ov)
+                        db.commit()
+                        ent_failed += fc
+                    else:
+                        written, _ = bulk_replace_entities_batch(db, dict(zip(ids, batch_entities)))
+                        db.commit()
+                        ent_entities += written
+                    ent_done += len(ids)
+                    progress.set(
+                        done=ent_done,
+                        detail=f"Extracted entities {ent_done} / {total_clean} articles ({ent_entities} entities)",
+                    )
+
+        entity_note = ""
+        if config.LIVE_ENTITY_EXTRACTION_ENABLED:
+            entity_note = (f" · entities {ent_entities} ({ent_failed} failed)"
+                           if ent_failed else f" · entities {ent_entities}")
 
         # Stop the heartbeat before writing the terminal row so it cannot be
         # overwritten by a late beat.
@@ -609,14 +773,26 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
 
         if exec_record_id:
             from db.pipeline import _finish_monitoring
+            ext_stats = dict(extractor.stats) if extractor is not None else {}
             _finish_monitoring(
                 db, exec_record_id, resource_monitor, "completed",
-                t_start, total_clean, 0, {"embed_total_ms": elapsed * 1000, "throughput_art_per_sec": throughput}
+                t_start, total_clean, ent_failed, {
+                    "embed_total_ms": elapsed * 1000,
+                    "throughput_art_per_sec": throughput,
+                    "reused_embeddings": reused_emb,
+                    "reused_entities": reused_ent,
+                    "http_batch_size": http_batch,
+                    "entity_microbatch_size": entity_micro,
+                    "worker_calls": ext_stats.get("calls", 0),
+                    "process_calls": ext_stats.get("process_calls", 0),
+                    "worker_retries": ext_stats.get("retries", 0),
+                    "worker_failed_batches": ext_stats.get("failed_batches", 0),
+                },
             )
 
         ArticleRepository.update_job(
             db, job_id, status="completed", processed_articles=total_clean,
-            message=f"STAGE:COMPLETE|Successfully ingested and embedded {total_clean} articles in {elapsed}s ({throughput} art/s). Ready for live search."
+            message=f"STAGE:COMPLETE|Successfully ingested and embedded {total_clean} articles in {elapsed}s ({throughput} art/s){entity_note}. Ready for live search."
         )
 
         _reload_live_engine(dataset_id=dataset_id)
@@ -624,6 +800,13 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
     except Exception as e:
         progress.stop()
         print(f"[Live CSV Ingestion Error] {e}")
+        # Committed batches remain in the database after a failure/cancel, so
+        # cached live responses for this dataset must not survive them.
+        try:
+            from api.server import invalidate_dataset_runtime
+            invalidate_dataset_runtime(dataset_id)
+        except Exception:
+            pass
         ArticleRepository.update_job(
             db, job_id, status="failed", message=f"Live CSV ingestion failed: {e}", error=str(e)
         )
@@ -638,7 +821,301 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
         db.close()
 
 
-@router.post("/upload-live-csv", dependencies=[Depends(require_models)])
+class EntityBackfillPayload(BaseModel):
+    dataset: Optional[str] = Field("default", description="Live dataset to backfill")
+    batch_size: Optional[int] = Field(64, ge=8, le=256, description="Articles per extraction batch")
+    limit: Optional[int] = Field(None, ge=1, description="Cap articles processed this run (resumable)")
+    force: bool = Field(False, description="Re-extract even rows already on the current version")
+    retry_failed: bool = Field(True, description="Include rows whose last extraction failed")
+    version: Optional[str] = Field(None, description="Override the extraction version (advanced)")
+
+
+def _run_entity_backfill_worker(dataset_id: str, job_id: str, batch_size: int,
+                                limit: Optional[int], force: bool, retry_failed: bool,
+                                version: str):
+    """Resumable entity-only backfill.
+
+    Reuses the stored embeddings and never rebuilds HNSW/GIN.  Row locks are
+    released before each remote inference call, so no DB transaction is held
+    across the network.  A pause/cancel leaves version-mismatched rows in place
+    and the next run resumes automatically.
+    """
+    from db.connection import SessionLocal
+    from db.entities import (
+        bulk_replace_entities_batch,
+        entity_backfill_candidates,
+        entity_count_candidates,
+        mark_entities_pending,
+    )
+    from src.entities import (
+        EntityExtractionCancelled,
+        RemoteEntityWorkerError,
+        extraction_text,
+        get_entity_extractor,
+    )
+
+    db = SessionLocal()
+    t_start = time.time()
+    resource_monitor = None
+    exec_record_id = None
+    processed = 0
+    failed = 0
+    entities_written = 0
+    target = 0
+    schema = resolve_schema(db, dataset_id)
+    set_search_path(db, schema)
+    progress = _LiveProgress(job_id, dataset_id, t_start)
+
+    try:
+        progress.set(stage="ENTITY", done=0, total=1,
+                     detail="Preparing entity backfill (reusing stored embeddings)...")
+        progress.start()
+        ArticleRepository.update_job(db, job_id, status="processing")
+        try:
+            from monitoring.resource_monitor import BackgroundResourceMonitor
+            resource_monitor = BackgroundResourceMonitor(interval_s=0.5)
+            resource_monitor.start()
+            exec_rec = MonitoringRepository.create_record(
+                db,
+                job_type="live_entity_backfill",
+                pipeline_version=config.get_pipeline_version(),
+                job_id=job_id,
+                dataset_id=dataset_id,
+                metadata={"batch_size": batch_size, "limit": limit, "force": force,
+                          "retry_failed": retry_failed, "entity_version": version,
+                          "schema": schema},
+            )
+            exec_record_id = exec_rec.id
+        except Exception as mon_err:
+            print(f"[Entity Backfill Monitoring] {mon_err}")
+
+        target = entity_count_candidates(
+            db, version=version, force=force, retry_failed=retry_failed)
+        if limit:
+            target = min(target, int(limit))
+        ArticleRepository.update_job(
+            db, job_id, total_articles=target, processed_articles=0,
+            message=(f"STAGE:ENTITY|Backfilling entities for {target} articles "
+                     f"(version {version})..."),
+        )
+        if target == 0:
+            progress.stop()
+            ArticleRepository.update_job(
+                db, job_id, status="completed",
+                message="STAGE:COMPLETE|All articles already have entities on this version.",
+            )
+            if exec_record_id:
+                from db.pipeline import _finish_monitoring
+                _finish_monitoring(db, exec_record_id, resource_monitor, "completed",
+                                   t_start, 0, 0, {})
+            return
+
+        extractor = get_entity_extractor(role="live")
+        seen: set[str] = set()
+        while processed < target:
+            _check_cancel(job_id)
+            want = max(1, min(batch_size, target - processed))
+            ids = [
+                i for i in entity_backfill_candidates(
+                    db, version=version, limit=want, force=force,
+                    retry_failed=retry_failed)
+                if i not in seen
+            ]
+            db.commit()  # release the FOR UPDATE locks before any remote call
+            if not ids:
+                break
+            seen.update(ids)
+            mark_entities_pending(db, ids, version)
+            db.commit()
+
+            rows = db.execute(
+                text("SELECT id, title, description, body FROM articles "
+                     "WHERE id = ANY(:ids)"), {"ids": ids}
+            ).mappings().all()
+            id_order = [str(r["id"]) for r in rows]
+            texts = [extraction_text(r["title"], r["description"], r["body"] or "")
+                     for r in rows]
+            try:
+                batch_entities = extractor.extract(
+                    texts,
+                    batch_size=max(1, len(texts)),
+                    microbatch_size=config.ENTITY_MICROBATCH_SIZE,
+                    ids=id_order,
+                    cancel_check=lambda: _check_cancel(job_id),
+                )
+            except (EntityExtractionCancelled, InterruptedError):
+                raise
+            except RemoteEntityWorkerError as exc:
+                # Worker went down; pause cleanly so the user can restart the worker and resume.
+                ov = {aid: ("failed", type(exc).__name__) for aid in id_order}
+                bulk_replace_entities_batch(db, {aid: [] for aid in id_order},
+                                            extraction_version=version, status_overrides=ov)
+                db.commit()
+                failed += len(id_order)
+                raise InterruptedError("Remote entity worker unavailable; paused for resumption.") from exc
+            except Exception as exc:  # noqa: BLE001 - per-batch failure, keep going
+                ov = {aid: ("failed", type(exc).__name__) for aid in id_order}
+                _, fc = bulk_replace_entities_batch(db, {aid: [] for aid in id_order},
+                                                    extraction_version=version, status_overrides=ov)
+                db.commit()
+                failed += fc
+            else:
+                written, _ = bulk_replace_entities_batch(
+                    db, dict(zip(id_order, batch_entities)), extraction_version=version)
+                db.commit()
+                entities_written += written
+            processed += len(id_order)
+            progress.set(
+                done=processed, total=target,
+                detail=(f"Extracted entities {processed} / {target} articles "
+                        f"({entities_written} entities, {failed} failed)"),
+            )
+
+        progress.stop()
+        try:
+            from api.server import invalidate_dataset_runtime
+            invalidate_dataset_runtime(dataset_id)
+        except Exception:
+            pass
+        elapsed = round(time.time() - t_start, 2)
+        throughput = round(processed / max(elapsed, 0.001), 1)
+        if exec_record_id:
+            from db.pipeline import _finish_monitoring
+            _finish_monitoring(
+                db, exec_record_id, resource_monitor, "completed",
+                t_start, processed, failed,
+                {"entity_total_ms": elapsed * 1000,
+                 "throughput_art_per_sec": throughput},
+            )
+        ArticleRepository.update_job(
+            db, job_id, status="completed", processed_articles=processed,
+            message=(f"STAGE:COMPLETE|Entity backfill finished: {processed} articles, "
+                     f"{entities_written} entities, {failed} failed in {elapsed}s "
+                     f"({throughput} art/s)."),
+        )
+
+    except (EntityExtractionCancelled, InterruptedError):
+        progress.stop()
+        if processed > 0:
+            try:
+                from api.server import invalidate_dataset_runtime
+                invalidate_dataset_runtime(dataset_id)
+            except Exception:
+                pass
+        ArticleRepository.update_job(
+            db, job_id, status="paused", processed_articles=processed,
+            message=(f"STAGE:PAUSED|Paused at {processed} / {target}. "
+                     "Re-run the backfill to resume from here."),
+        )
+        if exec_record_id:
+            try:
+                from db.pipeline import _finish_monitoring
+                _finish_monitoring(db, exec_record_id, resource_monitor, "partial",
+                                   t_start, processed, failed, {},
+                                   error_message="paused by user")
+            except Exception:
+                pass
+    except Exception as e:
+        progress.stop()
+        if processed > 0:
+            try:
+                from api.server import invalidate_dataset_runtime
+                invalidate_dataset_runtime(dataset_id)
+            except Exception:
+                pass
+        print(f"[Entity Backfill Error] {e}")
+        ArticleRepository.update_job(
+            db, job_id, status="failed", processed_articles=processed,
+            message=f"Entity backfill failed: {e}", error=str(e),
+        )
+        if exec_record_id:
+            try:
+                from db.pipeline import _finish_monitoring
+                _finish_monitoring(db, exec_record_id, resource_monitor, "failed",
+                                   t_start, processed, failed, {}, error_message=str(e))
+            except Exception:
+                pass
+    finally:
+        _clear_cancel(job_id)
+        db.close()
+
+
+@router.post("/entities/backfill")
+def start_entity_backfill(payload: EntityBackfillPayload, db: Session = Depends(get_db)):
+    """Start (or resume) a resumable, entity-only backfill for one live dataset."""
+    if not config.LIVE_ENTITY_EXTRACTION_ENABLED:
+        raise HTTPException(
+            status_code=409,
+            detail="Entity extraction is disabled. Set NEWSREC_LIVE_ENTITY_EXTRACT=1 to enable backfill.",
+        )
+    target_ds = (payload.dataset or "default").strip()
+    _require_live_dataset(db, target_ds)
+    _require_idle(db, dataset_id=target_ds)
+    schema = resolve_schema(db, target_ds)
+    set_search_path(db, schema)
+    version = payload.version or config.ENTITY_EXTRACTION_VERSION
+
+    from db.entities import entity_count_candidates
+    total = entity_count_candidates(
+        db, version=version, force=payload.force, retry_failed=payload.retry_failed)
+    if payload.limit:
+        total = min(total, int(payload.limit))
+
+    job_id = f"job_entity_{uuid.uuid4().hex[:6]}"
+    ArticleRepository.create_job(
+        db, job_id=job_id, filename=f"entity_backfill_{target_ds}",
+        total_articles=total, pipeline_type="live",
+    )
+    _clear_cancel(job_id)
+    threading.Thread(
+        target=copy_context().run,
+        args=(_run_entity_backfill_worker, target_ds, job_id,
+              payload.batch_size or 64, payload.limit, payload.force,
+              payload.retry_failed, version),
+        daemon=True,
+    ).start()
+    return {
+        "job_id": job_id,
+        "dataset": target_ds,
+        "status": "processing",
+        "pipeline_type": "live",
+        "entity_version": version,
+        "candidates": total,
+        "message": (f"Started resumable entity backfill for {total} articles in "
+                    f"'{target_ds}' (reuses embeddings; no index rebuild)."),
+    }
+
+
+@router.get("/entities/stats")
+def entity_storage_stats(dataset: Optional[str] = Query("default"), db: Session = Depends(get_db)):
+    """Per-dataset entity coverage, split by ok / no_entities / failed / pending."""
+    _require_live_dataset(db, dataset or "default")
+    schema = resolve_schema(db, dataset or "default")
+    set_search_path(db, schema)
+    from db.entities import entity_stats
+    try:
+        stats = entity_stats(db)
+    except Exception as exc:  # noqa: BLE001 - table may not exist yet on an old schema
+        raise HTTPException(status_code=503, detail=f"Entity storage unavailable: {type(exc).__name__}")
+    return {
+        "dataset": dataset or "default",
+        "schema": schema,
+        "extraction_version": config.ENTITY_EXTRACTION_VERSION,
+        "extraction_enabled": config.LIVE_ENTITY_EXTRACTION_ENABLED,
+        "ranking_enabled": config.LIVE_ENTITY_RANKING_ENABLED,
+        **stats,
+    }
+
+
+@router.post("/entities/backfill/{job_id}/pause")
+def pause_entity_backfill(job_id: str, dataset: Optional[str] = Query("default")):
+    """Cooperatively pause a running backfill; the job row becomes resumable."""
+    _request_cancel(job_id)
+    return {"status": "ok", "job_id": job_id,
+            "message": "Pause requested; re-run the backfill to resume."}
+
+
+@router.post("/upload-live-csv", dependencies=[Depends(require_live_models)])
 async def upload_live_csv(
     file: UploadFile = File(...),
     dataset: Optional[str] = Query("default"),
@@ -1170,7 +1647,7 @@ class ManualLiveArticlePayload(BaseModel):
     dataset: Optional[str] = Field("default", description="Target dataset")
 
 
-@router.post("/articles/manual-live", dependencies=[Depends(require_models)])
+@router.post("/articles/manual-live", dependencies=[Depends(require_live_models)])
 def add_manual_live_article(payload: ManualLiveArticlePayload, db: Session = Depends(get_db)):
     """
     Pipeline B: Fast Single Article Live Ingestion.

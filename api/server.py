@@ -326,7 +326,18 @@ class RecommendRequest(BaseModel):
     result_sort: Literal["relevance", "newest", "oldest"] = "relevance"
     model_version: Optional[str] = "384d"
     candidate_strategy: Optional[str] = "quota"
+    # UI-facing retrieval mode.  Mapped to candidate_strategy so older clients keep
+    # working; an explicit candidate_strategy always wins when both are supplied.
+    retrieval_mode: Optional[Literal["hybrid", "dense_only", "lexical_only"]] = None
     as_of: Optional[datetime] = None
+    # Live entity intelligence (article path only).  ``None`` means "use the
+    # deployment default", so an old request is byte-identical to the baseline.
+    use_entity_ranking: Optional[bool] = None
+    entity_strength: float = Field(1.0, ge=0.0, le=1.0)
+    # Experimental 5-class relationship ranker (research-only, default OFF).
+    use_experimental_ranker: Optional[bool] = None
+    experimental_influence: Optional[float] = Field(None, ge=0.0, le=config.LIVE_L2_MAX_INFLUENCE)
+    experimental_shadow: Optional[bool] = None
 
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -572,6 +583,45 @@ def status(pipeline: str = Query("384d"), dataset: str = Query("default")):
     }
 
 
+@app.get("/api/live/features")
+def live_features(dataset: str = Query("default")):
+    """Capabilities for the Live Lab: entity switches, ranker readiness, extraction stats."""
+    from src.experimental_ranker import get_ranker
+    from src.entities import get_entity_extractor
+
+    ranker = get_ranker()
+    payload = {
+        "entity": {
+            "extraction_enabled": config.LIVE_ENTITY_EXTRACTION_ENABLED,
+            "ranking_enabled": config.LIVE_ENTITY_RANKING_ENABLED,
+            "model": config.GLINER_MODEL,
+            "revision": config.GLINER_REVISION,
+            "threshold": config.GLINER_THRESHOLD,
+            "labels": list(config.GLINER_LABELS),
+            "extraction_version": config.ENTITY_EXTRACTION_VERSION,
+            "max_boost": config.LIVE_ENTITY_MAX_BOOST,
+            "max_penalty": config.LIVE_ENTITY_MAX_PENALTY,
+            "client": get_entity_extractor().status(),
+        },
+        "experimental_ranker": ranker.status(),
+        "workers": {
+            "live_configured": bool(config.LIVE_MODEL_URL),
+            "precompute_configured": bool(config.PRECOMPUTE_MODEL_URL),
+        },
+    }
+    if dataset and dataset != "default":
+        try:
+            with SessionLocal() as db:
+                identity = DatasetRepository.get_dataset_identity(db, dataset)
+                if identity and identity.get("pipeline_type") == "live":
+                    set_search_path(db, identity["schema_name"])
+                    from db.entities import entity_stats
+                    payload["entity_stats"] = entity_stats(db)
+        except Exception as exc:  # noqa: BLE001 - diagnostics must not fail the page
+            payload["entity_stats"] = {"error": type(exc).__name__}
+    return payload
+
+
 @app.get("/api/articles")
 def get_articles(
     page: int = Query(1, ge=1),
@@ -695,6 +745,44 @@ def get_article(article_id: str, pipeline: str = Query("384d"), dataset: str = Q
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _live_feature_settings(body: "RecommendRequest") -> dict:
+    """Resolve requested vs effective Live feature switches.
+
+    ``None`` on a request means "deployment default".  An explicit ``False`` is
+    always honoured, even when the deployment default is ON.
+    """
+    entity_requested = (config.LIVE_ENTITY_RANKING_ENABLED
+                        if body.use_entity_ranking is None else bool(body.use_entity_ranking))
+    l2_requested = (config.LIVE_L2_ENABLED
+                    if body.use_experimental_ranker is None else bool(body.use_experimental_ranker))
+    influence = (config.LIVE_L2_DEFAULT_INFLUENCE
+                 if body.experimental_influence is None else float(body.experimental_influence))
+    influence = max(0.0, min(float(config.LIVE_L2_MAX_INFLUENCE), influence))
+    shadow = (config.LIVE_L2_DEFAULT_SHADOW
+              if body.experimental_shadow is None else bool(body.experimental_shadow))
+    return {
+        "entity_requested": bool(entity_requested),
+        "entity_strength": max(0.0, min(1.0, float(body.entity_strength))),
+        "l2_requested": bool(l2_requested),
+        "l2_influence": influence,
+        "l2_shadow": bool(shadow),
+    }
+
+
+def _live_cache_feature_token(settings: dict) -> str:
+    """Stable cache identity for feature switches and model versions."""
+    l2_sha = ""
+    if settings["l2_requested"]:
+        from src.experimental_ranker import get_ranker
+        l2_sha = get_ranker().artifact_sha256 or "missing"
+    return repr((
+        config.ENTITY_EXTRACTION_VERSION,
+        settings["entity_requested"], round(settings["entity_strength"], 4),
+        settings["l2_requested"], round(settings["l2_influence"], 4), settings["l2_shadow"],
+        config.GLINER_MODEL, config.GLINER_REVISION, l2_sha,
+    ))
+
+
 def _compute_live_article_recommendations(db, body: RecommendRequest, source_art, started) -> dict:
     """No-model article-to-article live ranking: retrieval -> eligibility -> freshness -> MMR."""
     stages = {}
@@ -716,6 +804,9 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
     mark_stage("source_preparation")
     retrieval_start = time.perf_counter()
     requested_strategy = (body.candidate_strategy or "quota").lower()
+    if body.retrieval_mode and (body.candidate_strategy in (None, "quota")):
+        requested_strategy = {"hybrid": "quota", "dense_only": "dense_only",
+                              "lexical_only": "lexical_only"}[body.retrieval_mode]
     dense_only = requested_strategy == "dense_only"
     lexical_only = requested_strategy == "lexical_only"
     candidates = ArticleRepository.retrieve_live_story_candidates(
@@ -832,6 +923,192 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
             cand["final_score"] = cand["final_score"] * parts["domain_multiplier"] + parts["agreement_adjustment"]
         mark_stage("metadata_boosts")
 
+    # ── Live entity intelligence (read-only; never extracts on a request) ──
+    feature_settings = _live_feature_settings(body)
+    entity_runtime = {
+        "requested": feature_settings["entity_requested"],
+        "enabled": False,
+        "status": "disabled" if not feature_settings["entity_requested"] else "pending",
+        "source_entity_count": None,
+        "candidate_coverage": None,
+        "adjustments": 0,
+        "reason": None,
+    }
+    l2_runtime = {
+        "requested": feature_settings["l2_requested"],
+        "ready": False,
+        "status": "disabled" if not feature_settings["l2_requested"] else "pending",
+        "mode": "off",
+        "influence": feature_settings["l2_influence"],
+        "shadow": feature_settings["l2_shadow"],
+        "reason": None,
+        "artifact_sha256": None,
+        "features_ms": None,
+        "predict_ms": None,
+        "probs": None,
+        "utilities": None,
+    }
+    source_entities: list[dict] = []
+    entity_map: dict[str, list[dict]] = {}
+    entity_ms = 0.0
+    l2_ms = 0.0
+    need_entities = feature_settings["entity_requested"] or feature_settings["l2_requested"]
+    if need_entities and eligible:
+        t_entity = time.perf_counter()
+        try:
+            from db.entities import bulk_get_entities
+            entity_map = bulk_get_entities(
+                db, [str(source_art.id)] + [str(c["id"]) for c in eligible])
+            source_entities = entity_map.get(str(source_art.id), [])
+        except Exception as exc:  # noqa: BLE001 - storage is an optional feature
+            entity_runtime["status"] = "unavailable"
+            l2_runtime["status"] = "unavailable"
+            entity_runtime["reason"] = f"entity storage unavailable ({type(exc).__name__})"
+            l2_runtime["reason"] = entity_runtime["reason"]
+        entity_ms += (time.perf_counter() - t_entity) * 1000
+        if entity_map:
+            covered = sum(1 for c in eligible if entity_map.get(str(c["id"])))
+            entity_runtime["source_entity_count"] = len(source_entities)
+            entity_runtime["candidate_coverage"] = round(covered / max(1, len(eligible)), 4)
+
+    # Baseline ordering before any optional adjustment, retained for evidence.
+    baseline_order = sorted(range(len(eligible)), key=lambda i: (
+        eligible[i]["qualification"]["class"] == "broader_topic",
+        -eligible[i]["final_score"], eligible[i]["id"]))
+    baseline_rank = {int(i): r + 1 for r, i in enumerate(baseline_order)}
+    baseline_scores = {str(c["id"]): round(float(c["final_score"]), 6) for c in eligible}
+
+    if feature_settings["entity_requested"] and eligible:
+        from src.live_features import entity_adjustment
+        t_entity = time.perf_counter()
+        applied = 0
+        for cand in eligible:
+            if entity_map:
+                adj = entity_adjustment(
+                    source_entities, entity_map.get(str(cand["id"]), []),
+                    strength=feature_settings["entity_strength"])
+            else:
+                adj = {
+                    "applied": False, "multiplier": 1.0,
+                    "reason": entity_runtime["reason"] or "entity data missing",
+                    "shared": [], "shared_count": 0, "conflicting_labels": [],
+                }
+            cand["entity_adjustment"] = adj
+            if adj.get("applied"):
+                cand["final_score"] = float(cand["final_score"]) * float(adj["multiplier"])
+                applied += 1
+        entity_ms += (time.perf_counter() - t_entity) * 1000
+        entity_runtime["adjustments"] = applied
+        if entity_runtime["status"] != "unavailable":
+            if not source_entities:
+                entity_runtime["status"] = "no_source_entities"
+                entity_runtime["reason"] = (
+                    "Source article has no extracted entities; entity ranking stays off. "
+                    "Run the entity backfill to enable it.")
+            elif applied:
+                entity_runtime["status"] = "active"
+                entity_runtime["enabled"] = True
+            else:
+                entity_runtime["status"] = "no_overlap"
+                entity_runtime["reason"] = "No candidate shared an entity; scores are unchanged."
+    mark_stage("entity_ranking")
+
+    # ── Experimental 5-class relationship ranker (research-only, shadow-first) ──
+    if feature_settings["l2_requested"]:
+        from src.experimental_ranker import apply_shadow, blend_scores, get_ranker, predict_proba, utility
+        from src.live_features import build_feature_rows
+
+        ranker = get_ranker()
+        l2_runtime["ready"] = bool(ranker.ready)
+        l2_runtime["artifact_sha256"] = ranker.artifact_sha256 or None
+        l2_runtime["status"] = "ready" if ranker.ready else "not_ready"
+        l2_runtime["reason"] = ranker.reason or None
+        if ranker.ready and eligible and source_entities and entity_runtime["status"] != "unavailable":
+            from db.entities import bulk_get_entity_corpus_df
+            from db.live_bm25 import load_idf_lookup
+            from src.live_features import check_feature_parity, tokens as l2_tokens
+
+            t_l2 = time.perf_counter()
+            all_words: set[str] = l2_tokens(
+                f"{source.get('title') or ''}. {source.get('description') or ''}"
+            )
+            all_entity_keys: set[str] = {str(e.get("entity_key") or "") for e in source_entities}
+            for cand in eligible:
+                all_words |= l2_tokens(f"{cand.get('title') or ''}. {cand.get('description') or ''}")
+                for ent in entity_map.get(str(cand["id"]), []):
+                    all_entity_keys.add(str(ent.get("entity_key") or ""))
+            idf_lookup, bm25_corpus_n = load_idf_lookup(db, terms=all_words)
+            entity_df, entity_corpus_n = bulk_get_entity_corpus_df(db, sorted(all_entity_keys))
+            effective_corpus_n = bm25_corpus_n or entity_corpus_n
+            parity_ok, parity_reason = check_feature_parity(
+                eligible, idf_lookup=idf_lookup, entity_df=entity_df, corpus_n=effective_corpus_n
+            )
+            if not parity_ok:
+                l2_runtime["status"] = "incompatible_features"
+                l2_runtime["mode"] = "off"
+                l2_runtime["reason"] = parity_reason
+                l2_ms += (time.perf_counter() - t_l2) * 1000
+            else:
+                rows = build_feature_rows(
+                    source, eligible, source_entities,
+                    {str(c["id"]): entity_map.get(str(c["id"]), []) for c in eligible},
+                    columns=ranker.columns,
+                    idf_lookup=idf_lookup,
+                    entity_df=entity_df,
+                    corpus_n=effective_corpus_n,
+                )
+                features_ms = (time.perf_counter() - t_l2) * 1000
+                t_predict = time.perf_counter()
+                probs = predict_proba(rows, ranker)
+                predict_ms = (time.perf_counter() - t_predict) * 1000
+                l2_runtime["features_ms"] = round(features_ms, 3)
+                l2_runtime["predict_ms"] = round(predict_ms, 3)
+                if probs.size == 0:
+                    l2_runtime["status"] = "not_ready"
+                    l2_runtime["reason"] = "Ranker returned no probabilities; baseline used."
+                else:
+                    utilities = utility(probs)
+                    l2_runtime["probs"] = probs
+                    l2_runtime["utilities"] = utilities
+                    if feature_settings["l2_shadow"]:
+                        l2_runtime["mode"] = "shadow"
+                        l2_runtime["status"] = "shadow"
+                        l2_runtime["shadow_result"] = apply_shadow(
+                            np.asarray([c["final_score"] for c in eligible]), probs)
+                    elif feature_settings["l2_influence"] <= 0.0:
+                        l2_runtime["mode"] = "off"
+                        l2_runtime["status"] = "off"
+                        l2_runtime["reason"] = "Influence is 0%; baseline ordering is unchanged."
+                    else:
+                        base_scores = np.asarray(
+                            [float(c["final_score"]) for c in eligible], dtype=np.float32)
+                        blended, blend_info = blend_scores(
+                            base_scores, probs, feature_settings["l2_influence"])
+                        if blend_info.get("applied"):
+                            for i, cand in enumerate(eligible):
+                                cand["l2_utility"] = float(utilities[i])
+                                cand["l2_probabilities"] = [round(float(x), 6) for x in probs[i]]
+                                cand["l2_applied"] = True
+                                cand["final_score"] = float(blended[i])
+                            l2_runtime["mode"] = "active"
+                            l2_runtime["status"] = "active"
+                        else:
+                            l2_runtime["mode"] = "off"
+                            l2_runtime["status"] = "off"
+                l2_ms += (time.perf_counter() - t_l2) * 1000
+        elif ranker.ready:
+            if not eligible:
+                l2_runtime["status"] = "no_candidates"
+            elif not source_entities:
+                l2_runtime["status"] = "no_source_entities"
+                l2_runtime["reason"] = (
+                    "Source article has no extracted entities; experimental ranker stays off.")
+            elif entity_runtime["status"] == "unavailable":
+                l2_runtime["status"] = "unavailable"
+            else:
+                l2_runtime["status"] = "not_ready"
+    mark_stage("experimental_ranker")
+
     def presentation_order(i):
         cand = eligible[i]
         return cand["qualification"]["class"] == "broader_topic", -cand["final_score"], cand["id"]
@@ -860,16 +1137,50 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
         calibrator = ConfidenceCalibrator()
         for idx in order:
             cand = eligible[idx]
+            relevance_in = cand["relevance"]
+            if cand.get("entity_adjustment", {}).get("applied") or cand.get("l2_applied"):
+                relevance_in = min(0.99, float(cand["final_score"]))
             confidences[idx] = calibrator.calibrate(
-                cand["relevance"], agreement_count=min(2, len(cand["branches"])), max_signals=2)
+                relevance_in, agreement_count=min(2, len(cand["branches"])), max_signals=2)
         mark_stage("calibration")
 
     recs = []
     taxonomy_version = config.taxonomy_fingerprint()
+    l2_probs = l2_runtime.get("probs")
+    l2_utils = l2_runtime.get("utilities")
+    from src.experimental_ranker import CLASS_LABELS as L2_LABELS
     for rank, idx in enumerate(order, start=1):
-        cand = eligible[int(idx)]
+        idx = int(idx)
+        cand = eligible[idx]
         conf = confidences.get(idx, {})
         displayed = conf["calibrated_prob"] if body.calibrate else round(cand["final_score"], 4)
+        entity_adj = cand.get("entity_adjustment") or {
+            "applied": False, "multiplier": 1.0, "shared": [], "shared_count": 0,
+            "conflicting_labels": [], "reason": entity_runtime["status"],
+        }
+        l2_evidence = {
+            "requested": l2_runtime["requested"],
+            "ready": l2_runtime["ready"],
+            "status": l2_runtime["status"],
+            "mode": l2_runtime["mode"],
+            "influence": l2_runtime["influence"],
+            "shadow": l2_runtime["shadow"],
+            "reason": l2_runtime["reason"],
+            "artifact_sha256": l2_runtime["artifact_sha256"],
+            "features_ms": l2_runtime["features_ms"],
+            "predict_ms": l2_runtime["predict_ms"],
+        }
+        if l2_probs is not None and idx < len(l2_probs):
+            row_probs = [round(float(x), 6) for x in l2_probs[idx]]
+            l2_evidence.update({
+                "probabilities": dict(zip(L2_LABELS, row_probs)),
+                "probabilities_note": "Uncalibrated research output; not verified editorial labels.",
+                "utility": round(float(l2_utils[idx]), 6) if l2_utils is not None else None,
+                "predicted_class": L2_LABELS[int(np.argmax(l2_probs[idx]))],
+                "baseline_score": baseline_scores.get(str(cand["id"])),
+                "baseline_rank": baseline_rank.get(idx),
+                "adjusted_rank": raw_rank[idx],
+            })
         evidence = {
             "summary": cand["qualification"]["reason"],
             "qualification": cand["qualification"]["class"],
@@ -886,6 +1197,12 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
             "fusion_rrf": cand["rrf_score"],
             "retrieval_branches": cand["branches"],
             "freshness_reference_date": max_date.isoformat() if body.use_boosts else None,
+            "baseline_rank": baseline_rank.get(idx),
+            "baseline_score": baseline_scores.get(str(cand["id"])),
+            "entity_adjustment": entity_adj,
+            "shared_entities": entity_adj.get("shared", []),
+            "conflicting_entity_labels": entity_adj.get("conflicting_labels", []),
+            "experimental_ranker": l2_evidence,
             "score_breakdown": {
                 "dense_absolute": round(float(cand.get("dense_score") or 0.0), 4),
                 "lexical_absolute": round(float(cand.get("lexical_score") or 0.0), 4),
@@ -893,16 +1210,21 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
                 "lexical_contribution": round(float(cand.get("lexical_contribution") or 0.0), 4),
                 "identifier_overlap": round(float(cand.get("identifier_score") or 0.0), 4),
                 "story_relevance": round(cand["relevance"], 4),
+                "entity_multiplier": round(float(entity_adj.get("multiplier", 1.0)), 6),
+                "l2_utility": (round(float(cand["l2_utility"]), 6)
+                               if cand.get("l2_utility") is not None else None),
                 "freshness": round(cand["freshness"], 4),
                 "recency_multiplier": round(cand["freshness"], 4),
-                "final": round(cand["final_score"], 4),
+                "final": round(float(cand["final_score"]), 4),
             },
             "confidence": conf if body.calibrate else {"band": "RAW", "probability": displayed},
         }
         article = {k: cand.get(k) for k in ("id", "title", "description", "section", "subsection", "date", "url", "image")}
         recs.append({
-            "article": article, "score": displayed, "boosted_score": round(cand["final_score"], 4),
-            "rerank_score": 0.0, "rank": rank, "rank_raw": raw_rank[int(idx)],
+            "article": article, "score": displayed, "boosted_score": round(float(cand["final_score"]), 4),
+            "rerank_score": 0.0, "rank": rank, "rank_raw": raw_rank[idx],
+            "baseline_rank": baseline_rank.get(idx),
+            "entity": entity_adj, "l2": l2_evidence,
             "confidence_band": conf["band"] if body.calibrate else "RAW",
             "margin": conf.get("margin", 0.0), "agreement_count": min(2, len(cand["branches"])),
             "reason": json.dumps(evidence), "evidence": evidence,
@@ -930,6 +1252,19 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
     direct_count = sum(r["evidence"]["qualification"] in {"direct_development", "related_feature"} for r in recs)
     mark_stage("evidence_and_response")
     total_ms = (last - started) * 1000
+    entity_diagnostics = dict(entity_runtime)
+    entity_diagnostics["version"] = config.ENTITY_EXTRACTION_VERSION
+    l2_diagnostics = {k: v for k, v in l2_runtime.items()
+                      if k not in {"probs", "utilities", "shadow_result"}}
+    if l2_runtime.get("utilities") is not None and len(l2_runtime["utilities"]):
+        l2_diagnostics["utility_min"] = round(float(np.min(l2_runtime["utilities"])), 6)
+        l2_diagnostics["utility_max"] = round(float(np.max(l2_runtime["utilities"])), 6)
+    notes = ["Zero-model live article path; eligibility is applied before freshness."]
+    if entity_runtime["status"] != "disabled":
+        notes.append(f"Entity ranking: {entity_runtime['status']}.")
+    if l2_runtime["status"] != "disabled":
+        notes.append(f"Experimental ranker: {l2_runtime['status']} "
+                     "(uncalibrated research output; not verified editorial labels).")
     return {
         "algorithm": body.algorithm,
         "method": "live_story_hybrid", "effective_method": "live_story_hybrid",
@@ -939,11 +1274,30 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
         "device": "Database/CPU", "is_gpu": False, "source": "live", "dataset": body.dataset or "default",
         "source_article": source_display, "low_confidence": direct_count == 0,
         "best_relevance": recs[0]["boosted_score"] if recs else 0.0,
+        "requested_settings": {
+            "use_entity_ranking": body.use_entity_ranking,
+            "entity_strength": body.entity_strength,
+            "use_experimental_ranker": body.use_experimental_ranker,
+            "experimental_influence": body.experimental_influence,
+            "experimental_shadow": body.experimental_shadow,
+            "retrieval_mode": body.retrieval_mode,
+        },
+        "effective_settings": {
+            "use_entity_ranking": bool(entity_runtime["enabled"]),
+            "entity_status": entity_runtime["status"],
+            "entity_strength": feature_settings["entity_strength"],
+            "use_experimental_ranker": l2_runtime["mode"] in {"active", "shadow"},
+            "l2_status": l2_runtime["status"],
+            "l2_mode": l2_runtime["mode"],
+            "l2_influence": l2_runtime["influence"],
+            "l2_shadow": l2_runtime["shadow"],
+        },
         "timings": {"total_ms": round(total_ms, 2), "retrieval_ms": round(retrieval_ms, 2),
                     "query_embed_ms": 0.0, "dense_scan_ms": None, "rerank_ms": 0.0,
+                    "entity_ms": round(entity_ms, 3), "l2_ms": round(l2_ms, 3),
                     "candidate_count": len(candidates), "eligible_count": len(eligible),
                     "algorithm": body.algorithm, "source": "postgresql_live_story", "stages_ms": stages},
-        "notes": ["Zero-model live article path; eligibility is applied before freshness."],
+        "notes": notes,
         "retrieval_diagnostics": {
             "candidate_ids": [c["id"] for c in candidates],
             "eligible_ids": [c["id"] for c in eligible],
@@ -956,6 +1310,8 @@ def _compute_live_article_recommendations(db, body: RecommendRequest, source_art
             "vector_strategy": vector_strategies[0] if len(vector_strategies) == 1 else vector_strategies,
             "database_cache": getattr(app.state, "live_search_cache", {"state": "not_checked"}),
         },
+        "entity_diagnostics": entity_diagnostics,
+        "l2_diagnostics": l2_diagnostics,
         "recommendations": recs,
         **({"fallback": fallback} if fallback else {}),
     }
@@ -1233,15 +1589,18 @@ def recommend(body: RecommendRequest):
     pipeline_version = config.get_pipeline_version()
     _rec_cache.ensure_version(pipeline_version)
     _date_range(body.date_from, body.date_to, LIVE_PUBLICATION_ZONE if ds_info.get("pipeline_type") == "live" else timezone.utc)
+    feature_token = _live_cache_feature_token(_live_feature_settings(body)) if live_article else ""
     cache_key = repr((pipeline_version, body.dataset, body.article_id, body.query, body.section, body.subsection,
                       body.date_from, body.date_to, body.result_sort, effective_method,
                       body.top_k, body.diversify, body.use_boosts, body.calibrate,
                       body.candidate_strategy, body.model_version, body.year, body.algorithm,
-                      body.as_of.isoformat() if body.as_of else None))
+                      body.as_of.isoformat() if body.as_of else None,
+                      body.retrieval_mode, feature_token))
     cache_started = time.perf_counter()
     cached_payload = None if body.fresh_live_run else _rec_cache.get(cache_key)
     if cached_payload:
         cached_copy = dict(cached_payload)
+        prev_timings = cached_payload.get("timings") or {}
         cached_copy["notes"] = list(cached_copy.get("notes", [])) + ["⚡ Instant Cache Hit (< 1ms)"]
         cached_copy["timings"] = {
             "total_ms": round((time.perf_counter() - cache_started) * 1000, 3),
@@ -1249,6 +1608,11 @@ def recommend(body: RecommendRequest):
             "dense_scan_ms": 0.0, "dense_ms": 0.0, "retrieval_ms": 0.0,
             "rerank_ms": 0.0, "blend_ms": 0.0, "boosts_ms": 0.0,
             "mmr_ms": 0.0, "calibration_ms": 0.0,
+            "entity_ms": 0.0, "l2_ms": 0.0,
+            "entity_status": prev_timings.get("entity_status"),
+            "l2_status": prev_timings.get("l2_status"),
+            "l2_mode": prev_timings.get("l2_mode"),
+            "entity_adjustments": prev_timings.get("entity_adjustments"),
         }
         record_live_query(effective_method, 'search' if body.query else 'similar', cached_copy['timings'],
                           article_id=body.article_id, source='memory_cache')

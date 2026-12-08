@@ -332,21 +332,15 @@ class Reranker:
                 self._tokenizer = None
         return self._tokenizer
 
-    def score(self, query: str, documents: list, batch_size: int = 32) -> np.ndarray:
-        """Return a relevance probability (0-1) for each document.
+    def _predict_pairs(self, pairs: list, batch_size: int = 32) -> np.ndarray:
+        """One model call for an arbitrary list of (query, passage) pairs.
 
-        The query and each document must already be pre-budgeted before calling.
-        Use build_reranker_pairs() to prepare (query, passage) tuples.
-
-        ``ms-marco-MiniLM-L4-v2`` is a ``num_labels=1`` cross-encoder whose raw
-        logit outputs are converted to probabilities via sigmoid. Local
-        ``sentence_transformers.CrossEncoder`` calls receive ``activation_fn=identity``
-        and apply sigmoid once here; remote worker responses are validated via
-        ``_to_probability`` to prevent double-sigmoid compression.
+        Shared by ``score`` and ``score_pair_batch`` so both apply exactly the
+        same activation handling: identity on the model, one sigmoid for local
+        sentence-transformers, and ``_to_probability`` for remote workers.
         """
-        if not documents:
-            return np.array([])
-        pairs = [(query, doc) for doc in documents]
+        if not pairs:
+            return np.array([], dtype=np.float32)
         try:
             raw = np.asarray(
                 self.model.predict(
@@ -367,6 +361,22 @@ class Reranker:
             )
         return self._to_probability(raw)
 
+    def score(self, query: str, documents: list, batch_size: int = 32) -> np.ndarray:
+        """Return a relevance probability (0-1) for each document.
+
+        The query and each document must already be pre-budgeted before calling.
+        Use build_reranker_pairs() to prepare (query, passage) tuples.
+
+        ``ms-marco-MiniLM-L4-v2`` is a ``num_labels=1`` cross-encoder whose raw
+        logit outputs are converted to probabilities via sigmoid. Local
+        ``sentence_transformers.CrossEncoder`` calls receive ``activation_fn=identity``
+        and apply sigmoid once here; remote worker responses are validated via
+        ``_to_probability`` to prevent double-sigmoid compression.
+        """
+        if not documents:
+            return np.array([])
+        return self._predict_pairs([(query, doc) for doc in documents], batch_size=batch_size)
+
     @staticmethod
     def _to_probability(raw: np.ndarray) -> np.ndarray:
         """
@@ -382,6 +392,25 @@ class Reranker:
         if raw.min() >= 0.0 and raw.max() <= 1.0:
             return np.clip(raw, 0.0, 1.0)
         return 1.0 / (1.0 + np.exp(-np.clip(raw, -30.0, 30.0)))
+
+    def score_pair_batch(self, pairs: list, batch_size: int = 32) -> np.ndarray:
+        """Score arbitrary (query, passage) pairs in ONE model call.
+
+        Every pair goes through the same ``build_reranker_pairs`` budgeting as
+        ``score_pairs`` (article-to-article mode), so a pair scored here gets
+        exactly the same text and probability as it would in its own article's
+        call.  Used by the precompute pipeline to batch pairs across articles
+        instead of paying one HTTP round trip per source article.
+        """
+        if not pairs:
+            return np.array([], dtype=np.float32)
+        tok = self._get_tokenizer()
+        built = []
+        for a, b in pairs:
+            built.extend(build_reranker_pairs(str(a), [str(b)], is_search=False, tokenizer=tok))
+        res = self._predict_pairs(built, batch_size=batch_size)
+        self.last_used_remote = getattr(self.model, "last_used_remote", False)
+        return res
 
     def score_pairs(
         self,
