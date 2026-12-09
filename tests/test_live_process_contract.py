@@ -276,3 +276,47 @@ def test_explicit_cpu_backend_is_independent_of_precompute(monkeypatch):
     monkeypatch.setattr(model_registry, "_local_embedder", lambda name, device: (name, device))
     require_live_models()
     assert model_registry.get_embedder(role="live") == (config.EMBEDDING_MODEL, "cpu")
+
+
+def test_notebook_restart_closes_its_own_server(worker):
+    import ast
+    import socket
+    import urllib.request
+    from urllib.parse import urlsplit
+
+    notebook = json.loads(WORKER.with_suffix(".ipynb").read_text(encoding="utf8"))
+    source = "".join(notebook["cells"][1]["source"])
+    assert source == WORKER.read_text(encoding="utf8")
+    serve = next(n for n in ast.parse(source).body
+                 if isinstance(n, ast.FunctionDef) and n.name == "serve_live_worker")
+    ports = []
+
+    def interrupt_tunnel(origin, thread):
+        assert thread.is_alive()
+        with urllib.request.urlopen(origin + "/health", timeout=3) as response:
+            assert json.load(response)["worker_role"] == "live"
+        ports.append(urlsplit(origin).port)
+        raise KeyboardInterrupt()
+
+    namespace = {**worker, "run_tunnels": interrupt_tunnel}
+    exec(compile(ast.Module(body=[serve], type_ignores=[]), str(WORKER), "exec"), namespace)
+    for _ in range(2):
+        with pytest.raises(KeyboardInterrupt):
+            namespace["serve_live_worker"]()
+        with socket.socket() as probe:
+            assert probe.connect_ex(("127.0.0.1", ports[-1])) != 0
+
+
+def test_embed_waits_for_short_burst(worker, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    slots = threading.BoundedSemaphore(1)
+    slots.acquire()
+    monkeypatch.setitem(worker, "REQUEST_SLOT", slots)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(worker["embed"], worker["EmbedRequest"](texts=["probe"]))
+        slots.release()
+        assert len(future.result(timeout=5)["vectors"]) == 1
+    assert slots.acquire(blocking=False)
+    slots.release()

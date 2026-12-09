@@ -16,7 +16,7 @@ single-GPU or CPU runtime is supported with automatic serialisation.  Live
 ranking stays in PostgreSQL GIN/BM25; this worker never ranks and never touches
 the experimental XGBoost artifact.  Keep the final cell running.
 """
-import concurrent.futures, hmac, json, math, os, queue, re, subprocess, sys, threading, time, urllib.request
+import concurrent.futures, hmac, json, math, os, queue, re, socket, subprocess, sys, threading, time, urllib.request
 subprocess.check_call([sys.executable, "-m", "pip", "install", "-q",
                        "fastapi", "uvicorn", "sentence-transformers"])
 try:
@@ -296,6 +296,13 @@ def auth(value):
         raise HTTPException(401, "Invalid X-Worker-Token")
 
 
+def acquire_inference_slot():
+    # Allow short bursts to clear within the client's connection-check timeout.
+    if not REQUEST_SLOT.acquire(timeout=8):
+        STATS.bump(rejected_429=1)
+        raise HTTPException(429, "worker busy", headers={"Retry-After": "3"})
+
+
 def _limits(texts):
     if not texts:
         raise HTTPException(400, "texts must not be empty")
@@ -322,9 +329,7 @@ def health():
 def embed(req: EmbedRequest, x_worker_token: str | None = Header(None)):
     auth(x_worker_token)
     _limits(req.texts)
-    if not REQUEST_SLOT.acquire(blocking=False):
-        STATS.bump(rejected_429=1)
-        raise HTTPException(429, "worker busy")
+    acquire_inference_slot()
     try:
         started = time.perf_counter()
         vectors = encode_texts(req.texts, req.batch_size)
@@ -347,9 +352,7 @@ def extract(req: EntityRequest, x_worker_token: str | None = Header(None)):
     if not labels:
         raise HTTPException(400, "no valid labels")
     threshold = float(req.threshold if req.threshold is not None else ENTITY_DEFAULT_THRESHOLD)
-    if not REQUEST_SLOT.acquire(blocking=False):
-        STATS.bump(rejected_429=1)
-        raise HTTPException(429, "worker busy")
+    acquire_inference_slot()
     try:
         started = time.perf_counter()
         entities = extract_entities(req.texts, labels, threshold, req.batch_size)
@@ -384,9 +387,7 @@ def process(req: ProcessRequest, x_worker_token: str | None = Header(None)):
     labels = [str(x) for x in (req.labels or sorted(ENTITY_ALLOWED))]
     labels = [x for x in labels if x in ENTITY_ALLOWED]
     threshold = float(req.threshold if req.threshold is not None else ENTITY_DEFAULT_THRESHOLD)
-    if not REQUEST_SLOT.acquire(blocking=False):
-        STATS.bump(rejected_429=1)
-        raise HTTPException(429, "worker busy")
+    acquire_inference_slot()
     try:
         started = time.perf_counter()
         vectors = None
@@ -503,51 +504,81 @@ print("Warming up BGE and GLiNER before opening the live tunnel...", flush=True)
 _warmup_text = ["India reported market gains."]
 encode_texts(_warmup_text, 1)
 extract_entities(_warmup_text, ["location"], ENTITY_DEFAULT_THRESHOLD, 1)
-threading.Thread(target=lambda: uvicorn.run(app, host="127.0.0.1", port=8000, log_level="warning"), daemon=True).start()
-for _ in range(30):
-    try:
-        with urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=2) as response:
-            if response.status == 200:
-                break
-    except Exception:
-        time.sleep(0.5)
-else:
-    raise RuntimeError("Live worker failed to start")
 
-cloudflared = "/usr/local/bin/cloudflared"
-if not os.path.exists(cloudflared):
-    subprocess.check_call(["wget", "-q", "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64", "-O", cloudflared])
-    os.chmod(cloudflared, 0o755)
-url_pattern = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
-try:
-    while True:
-        proc = subprocess.Popen([cloudflared, "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:8000"],
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
-        lines = queue.Queue()
-        def drain():
-            for line in proc.stdout:
+def run_tunnels(origin, server_thread):
+    cloudflared = "/usr/local/bin/cloudflared"
+    if not os.path.exists(cloudflared):
+        subprocess.check_call(["wget", "-q", "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64", "-O", cloudflared])
+        os.chmod(cloudflared, 0o755)
+    url_pattern = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+
+    def drain(stream, lines):
+        try:
+            for line in stream:
                 lines.put(line)
+        finally:
             lines.put(None)
-        threading.Thread(target=drain, daemon=True).start()
-        last_beat = time.monotonic()
-        tunnel_url = None
-        while True:
+
+    while server_thread.is_alive():
+        proc = subprocess.Popen([cloudflared, "tunnel", "--no-autoupdate", "--url", origin],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+        try:
+            lines = queue.Queue()
+            threading.Thread(target=drain, args=(proc.stdout, lines), daemon=True).start()
+            last_beat = time.monotonic()
+            tunnel_url = None
+            while server_thread.is_alive():
+                try:
+                    line = lines.get(timeout=5)
+                except queue.Empty:
+                    line = ""
+                if line is None:
+                    break
+                if line and tunnel_url is None:
+                    match = url_pattern.search(line)
+                    if match:
+                        tunnel_url = match.group(0)
+                        print(f"LIVE_MODEL_URL={tunnel_url}", flush=True)
+                if time.monotonic() - last_beat >= 60:
+                    print(f"[Live worker] {tunnel_url or 'connecting'}", flush=True)
+                    last_beat = time.monotonic()
+        finally:
+            proc.terminate()
             try:
-                line = lines.get(timeout=5)
-            except queue.Empty:
-                line = ""
-            if line is None:
-                break
-            if line and tunnel_url is None:
-                match = url_pattern.search(line)
-                if match:
-                    tunnel_url = match.group(0)
-                    print(f"LIVE_MODEL_URL={tunnel_url}", flush=True)
-            if time.monotonic() - last_beat >= 60:
-                print(f"[Live worker] {tunnel_url or 'connecting'}", flush=True)
-                last_beat = time.monotonic()
-        proc.terminate()
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+            proc.stdout.close()
         time.sleep(3)
+    raise RuntimeError("Live worker HTTP server stopped")
+
+
+def serve_live_worker():
+    # Hold the port from allocation through startup so a previous kernel or
+    # another notebook cannot answer this run's readiness check.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        origin = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        thread.start()
+        try:
+            for _ in range(60):
+                if server.started:
+                    break
+                if not thread.is_alive():
+                    raise RuntimeError("Live worker HTTP server failed to start")
+                time.sleep(0.25)
+            else:
+                raise RuntimeError("Timed out starting live worker HTTP server")
+            run_tunnels(origin, thread)
+        finally:
+            server.should_exit = True
+            thread.join()
+
+
+try:
+    serve_live_worker()
 except KeyboardInterrupt:
-    proc.terminate()
     print("Live worker stopped.", flush=True)
