@@ -890,17 +890,19 @@ const Editor = (() => {
     }
   }
 
-  function renderLiveStages(card, stage, status = 'processing', empty = false) {
+  function renderLiveStages(card, stage, status = 'processing', empty = false, entityStatus = '') {
     const nodes = Array.from(card.querySelectorAll('[data-live-stage]'));
-    const current = nodes.findIndex(node => node.dataset.liveStage.split(' ').includes(stage));
+    const matchesStage = node => node.dataset.liveStage.split(' ').includes(stage);
+    const current = nodes.findIndex(matchesStage);
     nodes.forEach((node, index) => {
-      const skipped = empty && index > 0;
+      const entityLabel = node.dataset.liveStage.split(' ').includes('ENTITY') && entityStatus;
+      const skipped = (empty && index > 0) || Boolean(entityLabel);
       const done = !skipped && (status === 'completed' || index < current);
-      const active = status === 'processing' && index === current;
+      const active = status === 'processing' && matchesStage(node);
       node.classList.toggle('active', active);
       node.classList.toggle('done', done);
-      node.querySelector('.node-status').textContent = skipped ? 'Skipped' : done ? 'Done' :
-        active ? 'Running' : status === 'failed' && index === current ? 'Failed' : 'Waiting';
+      node.querySelector('.node-status').textContent = entityLabel || (skipped ? 'Skipped' : done ? 'Done' :
+        active ? 'Running' : status === 'failed' && matchesStage(node) ? 'Failed' : 'Waiting');
     });
   }
 
@@ -1230,7 +1232,8 @@ const Editor = (() => {
       run.stage = stage;
 
       renderLiveStages(ui.card, stage, job.status === 'pending' ? 'processing' : job.status,
-        kind === 'prep' && job.status === 'completed' && job.total_articles === 0);
+        kind === 'prep' && job.status === 'completed' && job.total_articles === 0,
+        kind === 'csv' && job.status === 'completed' ? (detail.includes('GLiNER skipped') ? 'Skipped' : detail.includes('GLiNER reused') ? 'Reused' : '') : '');
 
       const spinnerHtml = `<span class="spinner" style="width:14px;height:14px;border:2px solid var(--border-color);border-top-color:var(--accent-primary);border-radius:50%;animation:spin 0.8s linear infinite;display:inline-block;vertical-align:middle;margin-right:6px;"></span>`;
 

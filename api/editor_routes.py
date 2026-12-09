@@ -650,7 +650,8 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
             #    the remote Live worker URL is configured (overlaps HTTP + DB write).
             if both_rows:
                 if extractor is not None and extractor.base_url and not extractor._remote_broken:
-                    progress.set(stage="EMBED", detail=f"Dual-GPU /process ({processed_emb:,} embedded, {ent_done:,} entities)...")
+                    progress.set(stage="EMBED_ENTITY", detail=f"Generating embeddings and extracting GLiNER entities ({processed_emb:,} embedded, {ent_done:,} articles checked for entities)...")
+                    progress.flush()
                     batches = [both_rows[i:i + http_batch] for i in range(0, len(both_rows), http_batch)]
 
                     def _call_process(batch_items):
@@ -741,7 +742,8 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
 
             # C. Entity-only stage
             if ent_only_rows and extractor is not None:
-                progress.set(stage="ENTITY", detail=f"Extracting entities — {ent_done} / {total_clean} articles")
+                progress.set(stage="ENTITY", detail=f"Extracting GLiNER entities — {ent_done} / {total_clean} articles")
+                progress.flush()
                 for i in range(0, len(ent_only_rows), http_batch):
                     _check_cancel(job_id)
                     sub = ent_only_rows[i:i + http_batch]
@@ -771,10 +773,12 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
 
         if ent_failed:
             raise RuntimeError(f"GLiNER extraction failed for {ent_failed} articles. Run Live Preprocessing to retry.")
-        entity_note = ""
-        if config.LIVE_ENTITY_EXTRACTION_ENABLED:
-            entity_note = (f" · entities {ent_entities} ({ent_failed} failed)"
-                           if ent_failed else f" · entities {ent_entities}")
+        if ent_done:
+            entity_note = f". GLiNER extracted {ent_entities} entities across {ent_done} articles"
+        elif reused_ent and config.LIVE_ENTITY_EXTRACTION_ENABLED:
+            entity_note = f". GLiNER reused existing results for {reused_ent} articles"
+        else:
+            entity_note = ". GLiNER skipped"
 
         # Stop the heartbeat before writing the terminal row so it cannot be
         # overwritten by a late beat.
