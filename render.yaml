@@ -12,5 +12,7 @@ services:
         value: "0"
       - key: NEWSREC_WARM_LIVE_INDEXES
         value: "0"
+      - key: NEWSREC_LIVE_ENTITY_EXTRACT
+        value: "1"
       - key: DATABASE_URL
         sync: false

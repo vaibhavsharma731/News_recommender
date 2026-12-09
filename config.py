@@ -70,9 +70,8 @@ REMOTE_MODEL_TOKEN = os.getenv("REMOTE_MODEL_TOKEN", "").strip()
 # ─── Live entity intelligence (GLiNER, Live pipeline only) ──────────────────
 # Extraction and ranking are independent switches.  Turning ranking off never
 # deletes extracted entities; they remain available for evidence cards, audits
-# and a later re-enable.  Both default OFF so an untouched deployment is
-# byte-for-byte the previous baseline.
-LIVE_ENTITY_EXTRACTION_ENABLED = os.getenv("NEWSREC_LIVE_ENTITY_EXTRACT", "0") == "1"
+# and a later re-enable. Live ingestion extracts by default.
+LIVE_ENTITY_EXTRACTION_ENABLED = os.getenv("NEWSREC_LIVE_ENTITY_EXTRACT", "1") == "1"
 LIVE_ENTITY_RANKING_ENABLED = os.getenv("NEWSREC_LIVE_ENTITY_RANK", "0") == "1"
 GLINER_MODEL = os.getenv("NEWSREC_GLINER_MODEL", "urchade/gliner_small-v2.1")
 # Verified against the local HuggingFace cache; re-verify before changing.

@@ -1068,16 +1068,12 @@
                       id="live-csv-time-finish">—</span></span>
                 </div>
                 <div class="pipeline-diagram">
-                  <div class="pipeline-node" id="live-node-parse"><span class="node-title">Parse</span><span
-                      class="node-status">—</span></div>
-                  <div class="pipeline-node" id="live-node-clean"><span class="node-title">Normalize</span><span
-                      class="node-status">—</span></div>
-                  <div class="pipeline-node" id="live-node-embed"><span class="node-title">Embed</span><span
-                      class="node-status">—</span></div>
-                  <div class="pipeline-node" id="live-node-storage"><span class="node-title">PG Commit</span><span
-                      class="node-status">—</span></div>
+                  <div class="pipeline-node" data-live-stage="PARSE"><span class="node-title">Read CSV</span><span class="node-status">Waiting</span></div>
+                  <div class="pipeline-node" data-live-stage="CLEAN"><span class="node-title">Normalize</span><span class="node-status">Waiting</span></div>
+                  <div class="pipeline-node" data-live-stage="STORAGE"><span class="node-title">Store articles</span><span class="node-status">Waiting</span></div>
+                  <div class="pipeline-node" data-live-stage="EMBED ENTITY"><span class="node-title">Model processing</span><span class="node-status">Waiting</span></div>
                 </div>
-                <details>
+                <details open>
                   <summary
                     style="cursor:pointer;font-size:0.8rem;font-weight:600;color:var(--ink-secondary);margin-bottom:6px;">
                     Processing log</summary>
@@ -1222,7 +1218,13 @@
                     <span id="live-prep-time-finish-wrap" class="hidden">Finished: <span
                         id="live-prep-time-finish">—</span></span>
                   </div>
-                  <details style="margin-top:10px;">
+                  <div class="pipeline-diagram">
+                  <div class="pipeline-node" data-live-stage="SCAN"><span class="node-title">Find articles</span><span class="node-status">Waiting</span></div>
+                  <div class="pipeline-node" data-live-stage="EMBED"><span class="node-title">Generate embeddings</span><span class="node-status">Waiting</span></div>
+                  <div class="pipeline-node" data-live-stage="ENTITY"><span class="node-title">GLiNER entities</span><span class="node-status">Waiting</span></div>
+                  <div class="pipeline-node" data-live-stage="STORAGE"><span class="node-title">Save results</span><span class="node-status">Waiting</span></div>
+                </div>
+                <details open style="margin-top:10px;">
                     <summary style="cursor:pointer;font-size:0.8rem;font-weight:600;color:var(--ink-secondary);">
                       Processing log</summary>
                     <div id="live-prep-log-window" class="pipeline-log-window" style="margin-top:8px;"></div>

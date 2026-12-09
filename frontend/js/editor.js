@@ -167,13 +167,14 @@ const Editor = (() => {
     if (!ds) return;
     try {
       const data = await Api.recentJobs(ds, 'live');
-      const active = (data.jobs || []).find(j => j.status === 'pending' || j.status === 'processing');
+      const active = (data.jobs || []).find(j => j.id.startsWith('job_live_') &&
+        (j.status === 'pending' || j.status === 'processing'));
       if (!active) return;
       activeLiveJobId = active.id;
-      if (dom.liveCsvProgress) dom.liveCsvProgress.style.display = 'block';
+      const kind = active.id.startsWith('job_live_csv_') ? 'csv' : 'prep';
       const startedAt = active.created_at ? new Date(active.created_at).getTime() : Date.now();
-      startLiveJobMonitor(active.id, ds, 'csv', startedAt);
-      appendLiveLog(liveUi('csv'), `▶ Resumed monitoring of running job ${active.id} after page reload`);
+      startLiveJobMonitor(active.id, ds, kind, startedAt);
+      appendLiveLog(liveUi(kind), `▶ Resumed monitoring of running job ${active.id} after page reload`);
     } catch (e) {
       console.warn('Could not resume live job:', e);
     }
@@ -889,36 +890,18 @@ const Editor = (() => {
     }
   }
 
-  function resetLivePills() {
-    ['live-node-parse', 'live-node-clean', 'live-node-storage', 'live-node-embed'].forEach(id => {
-      const el = document.getElementById(id);
-      if (el) {
-        el.style.background = 'var(--surface-sunken)';
-        el.style.borderColor = 'var(--border-subtle)';
-        el.style.color = 'var(--text-muted)';
-        el.style.fontWeight = 'normal';
-      }
+  function renderLiveStages(card, stage, status = 'processing', empty = false) {
+    const nodes = Array.from(card.querySelectorAll('[data-live-stage]'));
+    const current = nodes.findIndex(node => node.dataset.liveStage.split(' ').includes(stage));
+    nodes.forEach((node, index) => {
+      const skipped = empty && index > 0;
+      const done = !skipped && (status === 'completed' || index < current);
+      const active = status === 'processing' && index === current;
+      node.classList.toggle('active', active);
+      node.classList.toggle('done', done);
+      node.querySelector('.node-status').textContent = skipped ? 'Skipped' : done ? 'Done' :
+        active ? 'Running' : status === 'failed' && index === current ? 'Failed' : 'Waiting';
     });
-  }
-
-  function setLivePillActive(id) {
-    const el = document.getElementById(id);
-    if (el) {
-      el.style.background = 'var(--accent-tint)';
-      el.style.borderColor = 'var(--accent-primary)';
-      el.style.color = 'var(--accent-primary)';
-      el.style.fontWeight = '700';
-    }
-  }
-
-  function setLivePillDone(id) {
-    const el = document.getElementById(id);
-    if (el) {
-      el.style.background = 'rgba(65, 101, 77, 0.1)';
-      el.style.borderColor = 'var(--status-success)';
-      el.style.color = 'var(--status-success)';
-      el.style.fontWeight = '600';
-    }
   }
 
   async function handleLiveCsvUpload() {
@@ -934,17 +917,16 @@ const Editor = (() => {
     if (dom.liveBatchSelect) dom.liveBatchSelect.value = String(batchSize);
     if (dom.liveUploadBtn) dom.liveUploadBtn.disabled = true;
 
-    if (dom.liveCsvProgress) dom.liveCsvProgress.style.display = 'block';
+    if (dom.liveCsvProgress) dom.liveCsvProgress.classList.remove('hidden');
     if (dom.liveCsvStatusText) {
       dom.liveCsvStatusText.innerHTML = `
         <span class="spinner" style="width:14px;height:14px;border:2px solid var(--border-color);border-top-color:var(--accent-primary);border-radius:50%;animation:spin 0.8s linear infinite;display:inline-block;"></span>
         Uploading &amp; validating <strong>${escHtml(selectedLiveFile.name)}</strong>...
       `;
     }
-    if (dom.liveCsvProgressFill) dom.liveCsvProgressFill.style.width = '5%';
-    if (dom.liveCsvProgressPct) dom.liveCsvProgressPct.textContent = '5%';
-    resetLivePills();
-    setLivePillActive('live-node-parse');
+    if (dom.liveCsvProgressFill) dom.liveCsvProgressFill.style.width = '0%';
+    if (dom.liveCsvProgressPct) dom.liveCsvProgressPct.textContent = '0%';
+    renderLiveStages(dom.liveCsvProgress, 'PARSE');
 
     showToast(`Uploading CSV to live dataset "${targetDs}"...`, 'info');
     try {
@@ -953,6 +935,7 @@ const Editor = (() => {
       showToast(`Fast live ingestion started: ${res.job_id}`, 'success');
       startLiveJobMonitor(res.job_id, targetDs, 'csv', jobStartedAt);
     } catch (err) {
+      renderLiveStages(dom.liveCsvProgress, 'PARSE', 'failed');
       showToast(`Live upload failed: ${err.message}`, 'error');
       if (dom.liveCsvStatusText) {
         dom.liveCsvStatusText.innerHTML = `<span style="color:#ef4444;">❌ Ingestion failed: ${escHtml(err.message)}</span>`;
@@ -1020,21 +1003,23 @@ const Editor = (() => {
 
     const batchSize = parseInt(dom.livePrepBatch?.value || '64', 10);
     const recomputeAll = !!dom.livePrepRecompute?.checked;
+    renderLiveStages(dom.livePrepProgress, 'SCAN');
 
     if (dom.startLivePrepBtn) {
       dom.startLivePrepBtn.disabled = true;
       dom.startLivePrepBtn.textContent = '⚡ Running Live Preprocessing...';
     }
-    if (dom.livePrepProgress) dom.livePrepProgress.style.display = 'block';
+    if (dom.livePrepProgress) dom.livePrepProgress.classList.remove('hidden');
     if (dom.livePrepStatusText) dom.livePrepStatusText.textContent = `Generating embeddings for dataset "${targetDs}"...`;
-    if (dom.livePrepProgressFill) dom.livePrepProgressFill.style.width = '20%';
-    if (dom.livePrepProgressPct) dom.livePrepProgressPct.textContent = '20%';
+    if (dom.livePrepProgressFill) dom.livePrepProgressFill.style.width = '0%';
+    if (dom.livePrepProgressPct) dom.livePrepProgressPct.textContent = '0%';
 
     try {
       const res = await Api.preprocessLive({ dataset: targetDs, batchSize, recomputeAll });
       showToast(`Started live preprocessing job: ${res.job_id}`, 'info');
       startLiveJobMonitor(res.job_id, targetDs, 'prep', jobStartedAt);
     } catch (err) {
+      renderLiveStages(dom.livePrepProgress, 'SCAN', 'failed');
       showToast(`Preprocessing error: ${err.message}`, 'error');
       if (dom.livePrepStatusText) dom.livePrepStatusText.textContent = `Error: ${err.message}`;
       if (dom.startLivePrepBtn) {
@@ -1182,7 +1167,9 @@ const Editor = (() => {
     if (liveTicker) clearInterval(liveTicker);
 
     const ui = liveUi(kind);
-    const other = liveUi(kind === 'csv' ? 'prep' : 'csv');
+    ui.card.classList.remove('hidden');
+    const initialStage = kind === 'prep' ? 'SCAN' : 'PARSE';
+    renderLiveStages(ui.card, initialStage);
     const run = {
       startedAt: startedAt || Date.now(),
       lastChangeAt: Date.now(),
@@ -1190,30 +1177,33 @@ const Editor = (() => {
       lastPct: -1,
       lastMsg: '',
       lastStatus: '',
-      stage: 'PARSE',
+      stage: initialStage,
       misses: 0,
       stuckReason: null,
     };
     liveRuns[jobId] = run;
 
     const startTime = new Date(run.startedAt).toLocaleTimeString();
-    [ui, other].forEach(u => {
-      if (u.start) u.start.textContent = startTime;
-      if (u.elapsed) u.elapsed.textContent = '0s';
-      if (u.finishWrap) u.finishWrap.style.display = 'none';
-      if (u.stuck) u.stuck.style.display = 'none';
-    });
+    if (ui.start) ui.start.textContent = startTime;
+    if (ui.elapsed) ui.elapsed.textContent = '0s';
+    if (ui.finishWrap) ui.finishWrap.classList.add('hidden');
+    if (ui.stuck) ui.stuck.style.display = 'none';
     if (ui.log) ui.log.innerHTML = '';
     setLiveStuck(run, ui, false);
     appendLiveLog(ui, `▶ Job ${jobId} started in "${dataset || dom.liveDsSelect?.value || 'default'}"`);
     startLiveTicker(jobId, kind);
 
+    let polling = false;
     livePollInterval = setInterval(async () => {
+      if (polling) return;
+      polling = true;
       let job;
       try {
         job = await Api.jobStatus(jobId, dataset);
+        if (liveRuns[jobId] !== run) return;
         run.misses = 0;
       } catch (err) {
+        if (liveRuns[jobId] !== run) return;
         // 404 means the job row is gone (server restart / cleared jobs).
         // Report it loudly instead of silently spinning forever.
         run.misses += 1;
@@ -1221,11 +1211,16 @@ const Editor = (() => {
           setLiveStuck(run, ui, true, `job status unavailable (${err.message}) — server may have restarted; click to reset`);
         }
         return;
+      } finally {
+        polling = false;
       }
 
-      const pct = liveProgress(job);
+      const pct = job.status === 'completed' ? 100 : Math.min(99, liveProgress(job));
+      const count = job.total_articles > 0
+        ? ` | ${Number(job.processed_articles || 0).toLocaleString()} / ${Number(job.total_articles).toLocaleString()} ${kind === 'prep' ? 'articles processed' : 'vectors ready'}`
+        : '';
       const rawMsg = job.message || '';
-      let stage = 'PARSE';
+      let stage = run.stage;
       let detail = rawMsg;
       if (rawMsg.startsWith('STAGE:')) {
         const parts = rawMsg.slice(6).split('|');
@@ -1234,36 +1229,18 @@ const Editor = (() => {
       }
       run.stage = stage;
 
-      // Update pills based on current pipeline stage
-      if (stage === 'PARSE') {
-        setLivePillActive('live-node-parse');
-      } else if (stage === 'CLEAN') {
-        setLivePillDone('live-node-parse');
-        setLivePillActive('live-node-clean');
-      } else if (stage === 'STORAGE') {
-        setLivePillDone('live-node-parse');
-        setLivePillDone('live-node-clean');
-        setLivePillActive('live-node-storage');
-      } else if (stage === 'EMBED') {
-        setLivePillDone('live-node-parse');
-        setLivePillDone('live-node-clean');
-        setLivePillDone('live-node-storage');
-        setLivePillActive('live-node-embed');
-      }
+      renderLiveStages(ui.card, stage, job.status === 'pending' ? 'processing' : job.status,
+        kind === 'prep' && job.status === 'completed' && job.total_articles === 0);
 
       const spinnerHtml = `<span class="spinner" style="width:14px;height:14px;border:2px solid var(--border-color);border-top-color:var(--accent-primary);border-radius:50%;animation:spin 0.8s linear infinite;display:inline-block;vertical-align:middle;margin-right:6px;"></span>`;
 
-      // Both live cards mirror the same job; only the active one owns the log.
-      [ui, other].forEach(u => {
-        if (u.fill) u.fill.style.width = `${pct}%`;
-        if (u.pct) u.pct.textContent = `${pct}%`;
-        const terminal = job.status === 'completed' || job.status === 'failed';
-        if (u.status && !terminal) {
-          u.status.innerHTML = `${spinnerHtml} <span>${escHtml(detail)}</span>`;
-        }
-      });
-
+      if (ui.fill) ui.fill.style.width = `${pct}%`;
+      if (ui.pct) ui.pct.textContent = `${pct}%`;
       const terminal = job.status === 'completed' || job.status === 'failed';
+      if (ui.status && !terminal) {
+        ui.status.innerHTML = `${spinnerHtml} <span>${escHtml(detail)}${count}</span>`;
+      }
+
       const statusChanged = job.status !== run.lastStatus;
       if (statusChanged) {
         run.lastStatus = job.status;
@@ -1289,17 +1266,14 @@ const Editor = (() => {
         activeLiveJobId = null;
 
         const finishedAt = new Date();
-        [ui, other].forEach(u => {
-          if (u.fill) u.fill.style.width = job.status === 'completed' ? '100%' : u.fill.style.width;
-          if (u.pct && job.status === 'completed') u.pct.textContent = '100%';
-          if (u.finishWrap) u.finishWrap.style.display = '';
-          if (u.finish) u.finish.textContent = finishedAt.toLocaleTimeString();
-          if (u.elapsed) u.elapsed.textContent = formatDuration((finishedAt - run.startedAt) / 1000);
-          if (u.stuck) u.stuck.style.display = 'none';
-        });
+        if (ui.fill) ui.fill.style.width = job.status === 'completed' ? '100%' : ui.fill.style.width;
+        if (ui.pct && job.status === 'completed') ui.pct.textContent = '100%';
+        if (ui.finishWrap) ui.finishWrap.classList.remove('hidden');
+        if (ui.finish) ui.finish.textContent = finishedAt.toLocaleTimeString();
+        if (ui.elapsed) ui.elapsed.textContent = formatDuration((finishedAt - run.startedAt) / 1000);
+        if (ui.stuck) ui.stuck.style.display = 'none';
 
         if (job.status === 'completed') {
-          ['live-node-parse', 'live-node-clean', 'live-node-storage', 'live-node-embed'].forEach(id => setLivePillDone(id));
 
           const durStr = formatDuration(job.duration_seconds);
           const whenStr = formatWhen(job.created_at);
@@ -1316,7 +1290,6 @@ const Editor = (() => {
           `;
 
           if (ui.status) ui.status.innerHTML = successHtml;
-          if (other.status) other.status.innerHTML = successHtml;
           appendLiveLog(ui, `🎉 Completed in ${formatDuration((finishedAt - run.startedAt) / 1000)} — ${detail}`);
 
           showToast(`Live upload & embedding completed in ${durStr}!`, 'success');
@@ -1334,7 +1307,6 @@ const Editor = (() => {
         } else {
           const failHtml = `<span style="color:#ef4444;">❌ Failed: ${escHtml(job.error || 'Job failed')}</span>`;
           if (ui.status) ui.status.innerHTML = failHtml;
-          if (other.status) other.status.innerHTML = failHtml;
           appendLiveLog(ui, `❌ FAILED — ${job.error || 'Job failed'}`);
 
           showToast(`Live job failed: ${job.error}`, 'error');
@@ -1447,6 +1419,7 @@ const Editor = (() => {
 
   function setLiveStuck(run, ui, stuck, reason) {
     if (!ui || !ui.stuck) return;
+    ui.stuck.classList.toggle('hidden', !stuck);
     ui.stuck.style.display = stuck ? 'inline-flex' : 'none';
     if (stuck && reason && run.stuckReason !== reason) {
       run.stuckReason = reason;
@@ -1494,7 +1467,7 @@ const Editor = (() => {
     ['csv', 'prep'].forEach(k => {
       const ui = liveUi(k);
       if (ui.stuck) ui.stuck.style.display = 'none';
-      if (ui.finishWrap) ui.finishWrap.style.display = 'none';
+      if (ui.finishWrap) ui.finishWrap.classList.add('hidden');
     });
   }
 
@@ -1503,8 +1476,8 @@ const Editor = (() => {
       const res = await Api.resetStuckJobs();
       stopLiveMonitors();
       showToast(`Cleared ${res.reset_count || 0} stuck jobs. You can retry the upload.`, 'success');
-      if (dom.liveCsvProgress) dom.liveCsvProgress.style.display = 'none';
-      if (dom.livePrepProgress) dom.livePrepProgress.style.display = 'none';
+      if (dom.liveCsvProgress) dom.liveCsvProgress.classList.add('hidden');
+      if (dom.livePrepProgress) dom.livePrepProgress.classList.add('hidden');
       if (dom.liveUploadBtn && selectedLiveFile) dom.liveUploadBtn.disabled = false;
       if (dom.startLivePrepBtn) {
         dom.startLivePrepBtn.disabled = false;

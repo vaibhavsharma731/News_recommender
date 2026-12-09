@@ -98,8 +98,8 @@ class Counters:
 STATS = Counters()
 CANCEL = threading.Event()
 REQUEST_SLOT = threading.BoundedSemaphore(max(1, MAX_CONCURRENT))
-EMBED_LOCK = threading.Lock()
-ENTITY_LOCK = EMBED_LOCK if SHARED_GPU else threading.Lock()
+EMBED_LOCK = threading.RLock()
+ENTITY_LOCK = EMBED_LOCK if SHARED_GPU else threading.RLock()
 BENCHMARK_LOCK = threading.Lock()
 LAST_BENCHMARK = {}
 

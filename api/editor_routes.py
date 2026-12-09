@@ -125,6 +125,8 @@ class _LiveProgress:
     def counts(self):
         """Weighted, monotonic (processed, total) pair for the progress bar."""
         with self._lock:
+            if self.job_id.startswith("job_live_csv_"):
+                return self.done, self.base_total
             frac = min(1.0, max(0.0, self.done / self.total)) if self.total else 0.0
             pct = self.w0 + (self.w1 - self.w0) * frac
             return round(pct * self.base_total), self.base_total
@@ -352,56 +354,57 @@ def _run_live_preprocessing_worker(dataset_id: str, job_id: str, batch_size: int
         except Exception as mon_err:
             print(f"[Live Preprocessing Monitoring] {mon_err}")
 
-        # Find candidate articles
-        query = db.query(Article)
+        from db.entities import bulk_replace_entities_batch
+        from src.entities import extraction_text, get_entity_extractor
+
+        ArticleRepository.update_job(db, job_id, status="processing", message="STAGE:SCAN|Checking embeddings and entity coverage...")
+        extract_entities = config.LIVE_ENTITY_EXTRACTION_ENABLED
+        version = config.ENTITY_EXTRACTION_VERSION
+        needs_embedding = Article.embedding.is_(None)
+        needs_entities = (Article.entity_signal_version.is_distinct_from(version)
+                          | Article.entity_extraction_status.is_(None)
+                          | Article.entity_extraction_status.notin_(("ok", "no_entities")))
+        candidates = db.query(Article.id, needs_embedding.label("embed"), needs_entities.label("entities"))
         if not recompute_all:
-            query = query.filter(Article.embedding.is_(None))
-        articles_to_process = query.all()
-        total = len(articles_to_process)
-
-        ArticleRepository.update_job(
-            db,
-            job_id,
-            total_articles=total,
-            processed_articles=0,
-            status="processing",
-            message=f"STAGE:EMBED|Found {total} articles needing live embedding in '{dataset_id}'...",
-        )
-
-        if total == 0:
-            ArticleRepository.update_job(
-                db,
-                job_id,
-                status="completed",
-                message=f"STAGE:COMPLETE|All articles in dataset '{dataset_id}' are already embedded and ready for live recommendations.",
-            )
-            return
-
-        embedder = get_embedder(role="live")
-        processed_count = 0
-
-        # Process in batches
+            missing_features = needs_embedding | needs_entities if extract_entities else needs_embedding
+            candidates = candidates.filter(missing_features)
+        work = candidates.order_by(Article.id).all()
+        total = len(work)
+        ArticleRepository.update_job(db, job_id, total_articles=total, processed_articles=0,
+                                     message=f"STAGE:SCAN|Found {total} articles to process.")
         for i in range(0, total, batch_size):
-            chunk = articles_to_process[i:i + batch_size]
-            texts = []
-            ids = []
-            for a in chunk:
-                t = a.text_embed
-                if not t:
-                    t = f"{a.title}. {a.description or ''} {a.body or ''}"[:config.EMBED_TOKEN_BUDGET * 4]
-                texts.append(t)
-                ids.append(a.id)
-
-            vecs = embedder.encode(texts, batch_size=len(texts), normalize_embeddings=True)
-            ArticleRepository.bulk_set_embeddings(db, ids, vecs)
-            processed_count += len(chunk)
-
-            ArticleRepository.update_job(
-                db,
-                job_id,
-                processed_articles=processed_count,
-                message=f"STAGE:EMBED|Embedded {processed_count} / {total} articles ({round(processed_count / total * 100, 1)}%)...",
-            )
+            _check_cancel(job_id)
+            batch = work[i:i + batch_size]
+            rows = db.query(Article.id, Article.title, Article.description, Article.body, Article.text_embed).filter(
+                Article.id.in_([item.id for item in batch])
+            ).all()
+            by_id = {row.id: row for row in rows}
+            embed_ids = [item.id for item in batch if item.id in by_id and (recompute_all or item.embed)]
+            entity_ids = [item.id for item in batch if item.id in by_id and (recompute_all or item.entities)]
+            if embed_ids:
+                ArticleRepository.update_job(db, job_id, message=f"STAGE:EMBED|Generating {len(embed_ids)} embeddings...")
+                texts = [by_id[aid].text_embed or
+                         f"{by_id[aid].title}. {by_id[aid].description or ''} {by_id[aid].body or ''}"[:config.EMBED_TOKEN_BUDGET * 4]
+                         for aid in embed_ids]
+                vectors = get_embedder(role="live").encode(texts, batch_size=len(texts), normalize_embeddings=True)
+                ArticleRepository.bulk_set_embeddings(db, embed_ids, vectors)
+            if extract_entities and entity_ids:
+                ArticleRepository.update_job(db, job_id, message=f"STAGE:ENTITY|Extracting GLiNER entities for {len(entity_ids)} articles...")
+                texts = [extraction_text(by_id[aid].title, by_id[aid].description, by_id[aid].body) for aid in entity_ids]
+                try:
+                    entities = get_entity_extractor(role="live").extract(
+                        texts, ids=entity_ids, batch_size=batch_size, cancel_check=lambda: _check_cancel(job_id))
+                except InterruptedError:
+                    raise
+                except Exception as exc:
+                    bulk_replace_entities_batch(db, {aid: [] for aid in entity_ids}, extraction_version=version,
+                                                status_overrides={aid: ("failed", type(exc).__name__) for aid in entity_ids})
+                    db.commit()
+                    raise
+                bulk_replace_entities_batch(db, dict(zip(entity_ids, entities)), extraction_version=version)
+            processed = i + len(batch)
+            ArticleRepository.update_job(db, job_id, processed_articles=processed,
+                                         message=f"STAGE:STORAGE|Saved results for {processed} / {total} articles.")
 
         elapsed = round(time.time() - t_start, 2)
         if exec_record_id:
@@ -416,13 +419,16 @@ def _run_live_preprocessing_worker(dataset_id: str, job_id: str, batch_size: int
             job_id,
             status="completed",
             processed_articles=total,
-            message=f"STAGE:COMPLETE|Successfully preprocessed {total} articles in {elapsed}s for live recommendations.",
+            message=(f"STAGE:COMPLETE|Successfully preprocessed {total} articles in {elapsed}s." if total else
+                     "STAGE:COMPLETE|All enabled live features are already up to date."),
         )
 
         # Reload engine for live search
-        _reload_live_engine(dataset_id=dataset_id)
+        if total:
+            _reload_live_engine(dataset_id=dataset_id)
 
     except Exception as e:
+        db.rollback()
         print(f"[Live Preprocessing Error] {e}")
         ArticleRepository.update_job(
             db,
@@ -605,6 +611,7 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
             """), {"ids": chunk_ids}).mappings().all():
                 existing_fp[str(fp_row["id"])] = fp_row
 
+            progress.set(stage="STORAGE", detail=f"Storing {chunk_n:,} cleaned articles...")
             for chunk_start in range(0, len(rows_to_insert), 500):
                 _check_cancel(job_id)
                 ArticleRepository.bulk_upsert_articles_fast(db, rows_to_insert[chunk_start:chunk_start + 500])
@@ -636,6 +643,8 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
                     emb_only_rows.append(r)
                 elif need_ent:
                     ent_only_rows.append(r)
+
+            progress.set(done=processed_emb + reused_emb)
 
             # A. Combined /process batches when both BGE and GLiNER are needed and
             #    the remote Live worker URL is configured (overlaps HTTP + DB write).
@@ -679,7 +688,7 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
                                 ent_done += len(b_ids)
                                 ent_entities += written
                                 progress.set(
-                                    done=processed_emb,
+                                    done=processed_emb + reused_emb,
                                     detail=f"Embedded {processed_emb} / {total_clean} · entities {ent_done} ({ent_entities})",
                                 )
                     except (EntityExtractionCancelled, InterruptedError):
@@ -726,7 +735,7 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
                     ArticleRepository.bulk_set_embeddings(db, ids, vecs)
                     processed_emb += len(sub)
                     progress.set(
-                        done=processed_emb,
+                        done=processed_emb + reused_emb,
                         detail=f"Embedded {processed_emb} / {total_clean} articles ({round(processed_emb / max(total_clean, 1) * 100, 1)}%)",
                     )
 
@@ -756,10 +765,12 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
                         ent_entities += written
                     ent_done += len(ids)
                     progress.set(
-                        done=ent_done,
+                        done=processed_emb + reused_emb,
                         detail=f"Extracted entities {ent_done} / {total_clean} articles ({ent_entities} entities)",
                     )
 
+        if ent_failed:
+            raise RuntimeError(f"GLiNER extraction failed for {ent_failed} articles. Run Live Preprocessing to retry.")
         entity_note = ""
         if config.LIVE_ENTITY_EXTRACTION_ENABLED:
             entity_note = (f" · entities {ent_entities} ({ent_failed} failed)"
@@ -791,7 +802,7 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
             )
 
         ArticleRepository.update_job(
-            db, job_id, status="completed", processed_articles=total_clean,
+            db, job_id, status="completed", processed_articles=total_clean, total_articles=total_clean,
             message=f"STAGE:COMPLETE|Successfully ingested and embedded {total_clean} articles in {elapsed}s ({throughput} art/s){entity_note}. Ready for live search."
         )
 

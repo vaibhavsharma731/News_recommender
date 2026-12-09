@@ -399,6 +399,23 @@
   border-color: rgba(65, 101, 77, 0.3);
 }
 
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-live-stage].active .node-status::before {
+    content: "";
+    display: inline-block;
+    width: 0.65em;
+    height: 0.65em;
+    margin-right: 0.4em;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+}
+
 /* Expandable Ingestion Logs */
 .cms-log-details {
   margin-top: 12px;

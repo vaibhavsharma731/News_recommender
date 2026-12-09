@@ -119,3 +119,46 @@ def test_live_preprocessing_pipeline_b(client, models_on, clone_source):
 
         # 7. Clean up
         DatasetRepository.delete_dataset(db, test_ds_id)
+
+def test_live_preprocessing_backfills_entities_without_reembedding(monkeypatch):
+    from uuid import uuid4
+    from unittest.mock import Mock
+    import config
+    from api import editor_routes
+    from db.repository import ArticleRepository
+    from src import entities
+
+    dataset_id = f"test_entity_prep_{uuid4().hex[:12]}"
+    extractor = Mock()
+    extractor.extract.side_effect = [
+        RuntimeError("worker offline"),
+        [[{"entity_key": "delhi", "surface": "Delhi", "label": "location", "score": 0.9}]],
+    ]
+    monkeypatch.setattr(config, "LIVE_ENTITY_EXTRACTION_ENABLED", True)
+    monkeypatch.setattr(entities, "get_entity_extractor", lambda **kwargs: extractor)
+    monkeypatch.setattr(editor_routes, "get_embedder", lambda **kwargs: pytest.fail("Unexpected embedding call"))
+    monkeypatch.setattr(editor_routes, "_reload_live_engine", lambda **kwargs: None)
+
+    with SessionLocal() as db:
+        ds = DatasetRepository.create_dataset(db, dataset_id=dataset_id, name="Entity preprocessing test", pipeline_type="live")
+        schema = ds["schema_name"]
+        try:
+            set_search_path(db, schema)
+            db.add(Article(id="example", title="Delhi station", embedding=[1.0] * config.EMBEDDING_DIM))
+            db.commit()
+            for status, entity_status in [("failed", "failed"), ("completed", "ok"), ("completed", "ok")]:
+                job_id = f"job_live_{uuid4().hex[:8]}"
+                ArticleRepository.create_job(db, job_id=job_id, filename="test", pipeline_type="live")
+                editor_routes._run_live_preprocessing_worker(dataset_id, job_id)
+                set_search_path(db, schema)
+                assert db.execute(text("SELECT status FROM ingestion_jobs WHERE id=:id"), {"id": job_id}).scalar_one() == status
+                assert db.execute(text("SELECT entity_extraction_status FROM articles")).scalar_one() == entity_status
+            assert extractor.extract.call_count == 2
+            assert db.execute(text("SELECT entity_key FROM article_entities")).scalar_one() == "delhi"
+            assert db.execute(text("SELECT entity_signal_version FROM articles")).scalar_one() == config.ENTITY_EXTRACTION_VERSION
+        finally:
+            db.rollback()
+            set_search_path(db, "public")
+            DatasetRepository.delete_dataset(db, dataset_id)
+            db.execute(text("DELETE FROM public.execution_records WHERE dataset_id=:id"), {"id": dataset_id})
+            db.commit()

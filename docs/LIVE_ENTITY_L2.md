@@ -7,7 +7,7 @@ database layout, models, notebook, ranking and cache semantics are untouched.
 
 | Piece | Where | Default |
 | --- | --- | --- |
-| GLiNER extraction (ingestion only) | `src/entities.py`, worker `/extract_entities` | OFF (`NEWSREC_LIVE_ENTITY_EXTRACT=1` enables) |
+| GLiNER extraction (ingestion only) | `src/entities.py`, worker `/extract_entities` | ON (`NEWSREC_LIVE_ENTITY_EXTRACT=0` disables) |
 | Entity ranking adjustment | `src/live_features.py::entity_adjustment` | OFF (`NEWSREC_LIVE_ENTITY_RANK=1` enables) |
 | Experimental 5-class ranker | `src/experimental_ranker.py`, `models/experimental_ranker/` | OFF (`NEWSREC_L2_ENABLED=1` enables), shadow-first |
 | Entity storage | `<dataset schema>.article_entities` + `articles.entity_*` columns | created lazily |
