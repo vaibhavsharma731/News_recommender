@@ -24,7 +24,7 @@ import uvicorn  # noqa: F401
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = ROOT / "deploy" / "kaggle_live_worker.py"
 # Everything after this marker starts the HTTP server and the tunnel loop.
-MARKER = "threading.Thread(target=lambda: uvicorn.run"
+MARKER = "# Verify real model inference before advertising a tunnel"
 
 DIM = 384
 
@@ -246,3 +246,33 @@ def test_client_rejects_mismatched_text_counts(client):
     with pytest.raises(ValueError):
         client.process_batch(embedding_texts=["a", "b"], entity_texts=["c"],
                              embed=True, entities=True)
+
+
+def test_busy_worker_recovers_on_retry(monkeypatch):
+    import requests
+    from unittest.mock import Mock
+    from src.entities import GLiNERClient
+
+    client = GLiNERClient("https://worker.example", cpu_fallback=False)
+    busy = requests.Response()
+    busy.status_code = 429
+    ready = Mock()
+    ready.json.return_value = {"entities": [[]]}
+    post = Mock(side_effect=[busy, busy, busy, ready])
+    monkeypatch.setattr(client, "_http", lambda: Mock(post=post))
+    monkeypatch.setattr("src.entities.time.sleep", lambda _: None)
+    assert client.extract(["sample"]) == [[]]
+    assert post.call_count == 4
+
+
+def test_explicit_cpu_backend_is_independent_of_precompute(monkeypatch):
+    import config
+    from api.model_routes import require_live_models
+    from src import model_registry
+
+    monkeypatch.setattr(config, "LIVE_CPU", True)
+    monkeypatch.setattr(config, "USE_NEURAL_MODELS", False)
+    monkeypatch.setattr(config, "PRECOMPUTE_MODEL_URL", "https://other.example")
+    monkeypatch.setattr(model_registry, "_local_embedder", lambda name, device: (name, device))
+    require_live_models()
+    assert model_registry.get_embedder(role="live") == (config.EMBEDDING_MODEL, "cpu")

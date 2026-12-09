@@ -133,7 +133,7 @@ async def lifespan(_app: FastAPI):
             config.REMOTE_MODEL_URL = saved_worker.rstrip("/")
             config.PRECOMPUTE_MODEL_URL = saved_worker.rstrip("/")
             config.USE_NEURAL_MODELS = True
-        if saved_live_worker:
+        if saved_live_worker and not config.LIVE_CPU:
             config.LIVE_MODEL_URL = saved_live_worker.rstrip("/")
     except Exception as e:
         print(f"[Startup] Saved worker URL could not be loaded: {e}")
@@ -1349,7 +1349,7 @@ def _compute_db_backed_recommendations(body: RecommendRequest, identity=None) ->
         raw_method = (body.method or "hybrid+rerank").lower().strip()
         effective_method = {"tfidf": "bm25", "dense": "semantic"}.get(raw_method, raw_method)
         live_dataset = (identity or {}).get("pipeline_type") == "live"
-        if live_dataset and body.query and effective_method == "hybrid+rerank" and config.LIVE_MODEL_URL:
+        if live_dataset and body.query and effective_method == "hybrid+rerank" and (config.LIVE_MODEL_URL or config.LIVE_CPU):
             # The Live notebook supplies embeddings and entities, without a cross-encoder.
             effective_method = "hybrid"
 

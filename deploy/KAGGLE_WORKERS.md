@@ -83,3 +83,12 @@ with backoff, and never logs credentials or full request bodies.
 - `NEWSREC_ENTITY_MICROBATCH` (default `32`): GLiNER GPU microbatch inside the worker.
 - `NEWSREC_LIVE_ENTITY_CPU_FALLBACK` (default `0`): Keep `0` in production so worker downtime pauses/marks batches for resumption instead of moving thousands of articles onto Render CPU.
 - `NEWSREC_LIVE_BM25` (default `0`): Set `1` if testing Level 2 experimental ranker (required for corpus BM25/IDF parity).
+
+### Render CPU for live inference
+
+On a Render instance sized to hold BGE and GLiNER in memory together, set
+`NEWSREC_LIVE_BACKEND=cpu`, use `bash deploy/install-render.sh` as the build
+command, and rebuild. This installs CPU PyTorch and the live model dependencies.
+The live pipeline ignores saved tunnel URLs in this mode. Precompute retains
+its own worker. Leave the variable unset on the local server to use its saved
+Live Kaggle URL. The default free Render blueprint keeps remote inference.

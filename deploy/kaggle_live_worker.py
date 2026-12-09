@@ -498,6 +498,11 @@ def reset_cancel(x_worker_token: str | None = Header(None)):
     return {"cancelled": False}
 
 
+# Verify real model inference before advertising a tunnel or accepting CSV batches.
+print("Warming up BGE and GLiNER before opening the live tunnel...", flush=True)
+_warmup_text = ["India reported market gains."]
+encode_texts(_warmup_text, 1)
+extract_entities(_warmup_text, ["location"], ENTITY_DEFAULT_THRESHOLD, 1)
 threading.Thread(target=lambda: uvicorn.run(app, host="127.0.0.1", port=8000, log_level="warning"), daemon=True).start()
 for _ in range(30):
     try:

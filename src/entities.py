@@ -240,7 +240,7 @@ class GLiNERClient:
                          cancel_check=None) -> tuple[dict, float]:
         import requests
         last_exc: Exception | None = None
-        for attempt in range(3):
+        for attempt in range(6):
             self._check_cancel(cancel_check)
             try:
                 started = time.perf_counter()
@@ -256,12 +256,22 @@ class GLiNERClient:
                 last_exc = exc
                 if 400 <= status < 500 and status != 429:
                     break
+            except requests.ReadTimeout as exc:
+                # The worker may still be computing; resubmission occupies another slot.
+                last_exc = exc
+                break
             except (requests.RequestException, ValueError) as exc:
                 last_exc = exc
-            if attempt < 2:
-                self.stats["retries"] += 1
-                time.sleep(attempt + 1)
-        raise RemoteEntityWorkerError(f"Remote worker {endpoint} failed: {type(last_exc).__name__}")
+            busy = getattr(getattr(last_exc, "response", None), "status_code", None) == 429
+            if attempt >= (5 if busy else 2):
+                break
+            self.stats["retries"] += 1
+            time.sleep(min(2 ** attempt, 8))
+        response = getattr(last_exc, "response", None)
+        reason = f"HTTP {response.status_code}" if response is not None else type(last_exc).__name__
+        if response is not None and response.status_code == 429:
+            reason += " (Kaggle worker busy)"
+        raise RemoteEntityWorkerError(f"Live worker {endpoint} failed: {reason}. Check the live notebook and retry.") from last_exc
 
     def _post(self, texts: Sequence[str], batch_size: int, *,
               ids: Sequence[str] | None = None, cancel_check=None) -> list[list[dict]]:
@@ -415,7 +425,7 @@ class GLiNERClient:
                     self.last_used_remote = False
                     raise RemoteEntityWorkerError(
                         f"Remote entity extraction failed after {len(raw)}/{len(items)} items "
-                        f"({type(exc).__name__}); CPU fallback is disabled."
+                        f"({exc}); CPU fallback is disabled."
                     ) from exc
                 print(
                     f"[Entity] Remote extraction unavailable ({type(exc).__name__}); "

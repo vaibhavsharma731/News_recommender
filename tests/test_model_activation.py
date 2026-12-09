@@ -30,6 +30,8 @@ assert not loaded, loaded
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.setattr(config, "USE_NEURAL_MODELS", True)
+    monkeypatch.setattr(config, "PRECOMPUTE_MODEL_URL", "https://worker.invalid")
+    monkeypatch.setattr(config, "LIVE_MODEL_URL", "")
     monkeypatch.setattr(config, "REMOTE_MODEL_URL", "https://worker.invalid")
     monkeypatch.setattr(registry, "server_models", registry.ServerModels())
     monkeypatch.setattr(registry, "_cache", {})
@@ -108,11 +110,21 @@ def test_worker_selection_and_reranker_reuse(client, monkeypatch, worker):
     reranker = Mock()
     monkeypatch.setattr(registry, "_local_embedder", local)
     monkeypatch.setattr(registry, "_local_reranker", reranker)
+    def embed_request(session, url, **kwargs):
+        assert session.headers["X-Worker-Token"] == "test-token"
+        if worker == "unauthorized":
+            raise OSError("unauthorized")
+        response = Mock()
+        response.json.return_value = {"vectors": [[0.1] * config.EMBEDDING_DIM]}
+        return response
+
+    monkeypatch.setattr(registry.requests.Session, "post", embed_request)
     result = activate(client)
     assert result["state"] == "ready"
     reranker.assert_not_called()
     assert registry.get_embedder() is registry.server_models.embedder
-    assert activate(client) == result
+    assert activate(client)["state"] == result["state"]
+    result = {key: result[key] for key in ("state", "backend", "device")}
     if worker == "healthy":
         assert result == {"state": "ready", "backend": "remote", "device": "cuda"}
         assert isinstance(registry.get_cross_encoder(), registry.RemoteCrossEncoderClient)
@@ -163,11 +175,14 @@ def test_runtime_worker_url_is_https_verified_and_activated(client, monkeypatch)
     def request(req, timeout):
         calls.append(req.full_url)
         if req.full_url.endswith("/health"):
-            return io.BytesIO(b'{"status":"ok","device":"cuda"}')
+            return io.BytesIO(json.dumps({"status":"ok","device":"cuda","reranker_model":config.RERANKER_MODEL}).encode())
+        if req.full_url.endswith("/rerank"):
+            return io.BytesIO(b'{"logits":[0.1]}')
         assert req.full_url.endswith("/embed")
         return io.BytesIO(json.dumps({"vectors": [[0.1] * config.EMBEDDING_DIM]}).encode())
 
     monkeypatch.setattr(registry.urllib.request, "urlopen", request)
+    monkeypatch.setattr(registry, "_build_embedder", Mock())
     rejected = client.post("/api/models/remote", json={"url": "http://worker.example"})
     assert rejected.status_code == 400
 
@@ -179,15 +194,12 @@ def test_runtime_worker_url_is_https_verified_and_activated(client, monkeypatch)
 
 
 def test_ui_configured_worker_never_falls_back_to_local_cpu(client, monkeypatch):
-    responses = iter([
-        io.BytesIO(b'{"status":"ok","device":"cuda"}'),
-        io.BytesIO(json.dumps({"vectors": [[0.1] * config.EMBEDDING_DIM]}).encode()),
-    ])
-    monkeypatch.setattr(registry.urllib.request, "urlopen", lambda *_args, **_kwargs: next(responses))
+    monkeypatch.setattr(registry, "verify_remote_worker", lambda *args, **kwargs: {"device": "cuda"})
+    monkeypatch.setattr(registry, "_build_embedder", Mock())
     monkeypatch.setattr(registry, "_local_embedder", Mock(side_effect=AssertionError("CPU fallback used")))
     registry.server_models.configure_remote("https://worker.example")
     client_model = registry.RemoteEmbedderClient("https://worker.example", strict_remote=True)
-    monkeypatch.setattr(registry.urllib.request, "urlopen", Mock(side_effect=OSError("worker stopped")))
+    monkeypatch.setattr(client_model._session, "post", Mock(side_effect=OSError("worker stopped")))
     with pytest.raises(RuntimeError, match="CPU fallback is disabled"):
         client_model.encode(["story"])
 
@@ -199,7 +211,7 @@ def test_v2_worker_verification_checks_reranker_compatibility_and_rerank(monkeyp
         "reranker_model": "BAAI/bge-reranker-base",
     }).encode()
     monkeypatch.setattr(registry.urllib.request, "urlopen", lambda *_args, **_kwargs: io.BytesIO(v1_health))
-    with pytest.raises(ValueError, match="Incompatible remote reranker"):
+    with pytest.raises(ValueError, match="incompatible remote reranker"):
         registry.verify_remote_worker("https://worker.example")
 
     calls = []

@@ -535,6 +535,8 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
         reused_emb = 0
         reused_ent = 0
         http_batch = max(16, int(batch_size or getattr(config, "LIVE_HTTP_BATCH_SIZE", 64)))
+        if config.LIVE_CPU:
+            http_batch = min(http_batch, 8)
         embed_micro = 128
         entity_micro = max(1, int(getattr(config, "ENTITY_MICROBATCH_SIZE", 32)))
 
@@ -694,31 +696,13 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
                                 )
                     except (EntityExtractionCancelled, InterruptedError):
                         raise
-                    except RemoteEntityWorkerError as exc:
-                        # Worker downtime: fall back only if explicitly enabled; otherwise
-                        # embed via embedder and mark remaining entities failed for resume.
-                        for rem in batches:
-                            # Already-processed batches are tracked by processed_emb; process
-                            # any remaining rows sequentially via embed_only + ent_only.
-                            pass
-                        rem_start = max(0, sum(1 for _ in ()) )
-                        # Determine which IDs in both_rows still lack embeddings/entities:
-                        pending_emb = [x for x in both_rows if db.execute(
-                            text("SELECT embedding IS NULL FROM articles WHERE id = :id"), {"id": x["id"]}
-                        ).scalar()]
-                        pending_ent = [x for x in both_rows if db.execute(
-                            text("SELECT entity_signal_version IS DISTINCT FROM :v FROM articles WHERE id = :id"),
-                            {"id": x["id"], "v": ent_ver},
-                        ).scalar()]
-                        emb_only_rows.extend(pending_emb)
-                        if extractor.cpu_fallback:
-                            ent_only_rows.extend(pending_ent)
-                        elif pending_ent:
-                            ov = {x["id"]: ("failed", type(exc).__name__) for x in pending_ent}
-                            _, fc = bulk_replace_entities_batch(db, {x["id"]: [] for x in pending_ent}, status_overrides=ov)
-                            db.commit()
-                            ent_failed += fc
-                            ent_done += len(pending_ent)
+                    except RemoteEntityWorkerError:
+                        if not extractor.cpu_fallback:
+                            raise
+                        # Only the tail after the last committed batch needs separate inference.
+                        for pending_batch in batches[next_idx - 1:]:
+                            emb_only_rows.extend(pending_batch)
+                            ent_only_rows.extend(pending_batch)
                 else:
                     emb_only_rows.extend(both_rows)
                     if extractor is not None:
@@ -755,6 +739,8 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
                             ids=ids, cancel_check=_cancel_guard,
                         )
                     except (EntityExtractionCancelled, InterruptedError):
+                        raise
+                    except RemoteEntityWorkerError:
                         raise
                     except Exception as exc:
                         ov = {aid: ("failed", type(exc).__name__) for aid in ids}

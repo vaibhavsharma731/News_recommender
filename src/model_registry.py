@@ -105,7 +105,7 @@ class RemoteEmbedderClient:
                 sub_batch = batch[i:i + chunk_size]
                 payload = json.dumps({"texts": sub_batch}).encode("utf-8")
                 data = None
-                for attempt in range(3):
+                for attempt in range(6):
                     try:
                         resp = self._session.post(f"{self.base_url}/embed", data=payload, timeout=60)
                         resp.raise_for_status()
@@ -114,9 +114,10 @@ class RemoteEmbedderClient:
                     except requests.RequestException as exc:
                         if isinstance(exc, requests.HTTPError) and exc.response is not None and exc.response.status_code < 500 and exc.response.status_code != 429:
                             raise
-                        if attempt == 2:
+                        busy = getattr(getattr(exc, "response", None), "status_code", None) == 429
+                        if isinstance(exc, requests.ReadTimeout) or attempt >= (5 if busy else 2):
                             raise
-                        time.sleep(attempt + 1)
+                        time.sleep(min(2 ** attempt, 8))
                 if data.get("device"):
                     self.remote_device = data["device"]
                 results.extend(data["vectors"])
@@ -132,10 +133,12 @@ class RemoteEmbedderClient:
             return arr[0] if is_single else arr
         except Exception as e:
             self.last_used_remote = False
-            self._remote_broken = True
+            self._remote_broken = not self.strict_remote
             if self.strict_remote:
+                response = getattr(e, "response", None)
+                reason = f"HTTP {response.status_code}" if response is not None else type(e).__name__
                 raise RuntimeError(
-                    "The configured remote embedding worker failed; local CPU fallback is disabled."
+                    f"Remote /embed failed ({reason}). Check the worker and retry. CPU fallback is disabled."
                 ) from e
             print(f"[ModelRegistry Warning] Remote embedder call failed ({e}). Switching to local model for the rest of this process.")
             return self._get_local().encode(
@@ -331,6 +334,8 @@ class ServerModels:
         global _runtime_remote_strict
         if role not in {"precompute", "live"}:
             raise ValueError("Worker role must be precompute or live.")
+        if role == "live" and config.LIVE_CPU:
+            raise ValueError("Live processing uses server CPU (NEWSREC_LIVE_BACKEND=cpu).")
         normalized = normalize_remote_url(url)
         health = verify_remote_worker(normalized, role=role)
         if role == "live":
@@ -456,12 +461,21 @@ def verify_remote_worker(url: str, role: str = "precompute") -> dict:
         if vector.shape != (1, config.EMBEDDING_DIM) or not np.isfinite(vector).all():
             raise ValueError("incompatible embedding response")
     except urllib.error.HTTPError as exc:
-        hint = "Match REMOTE_MODEL_TOKEN on this server to WORKER_TOKEN in Kaggle." if exc.code in (401, 403) else "Check the running notebook and retry."
+        hint = "Match REMOTE_MODEL_TOKEN on this server to WORKER_TOKEN in Kaggle." if exc.code in (401, 403) else "The Live worker is busy. Check its running batches and retry." if exc.code == 429 else "Check the running notebook and retry."
         raise ValueError(f"Kaggle /embed returned HTTP {exc.code}. {hint}") from exc
     except Exception as exc:
         raise ValueError(
             "The worker answered /health but failed the embedding check. Check its token and model."
         ) from exc
+    if role == "live" and config.LIVE_ENTITY_EXTRACTION_ENABLED:
+        from src.entities import GLiNERClient
+        probe = GLiNERClient(url, cpu_fallback=False)
+        try:
+            probe.process_batch(["India reported market gains."], ids=["connection-check"])
+        except Exception as exc:
+            raise ValueError(f"Live BGE and GLiNER connection check failed. {exc}") from exc
+        finally:
+            probe.close()
     if health.get("reranker_model"):
         rerank_payload = json.dumps({"pairs": [["NewsRec check", "NewsRec connection check"]]}).encode("utf-8")
         try:
@@ -485,6 +499,8 @@ def get_embedder(model_name=None, role="precompute"):
     if role == "precompute" and name == config.EMBEDDING_MODEL and server_models.embedder is not None:
         return server_models.embedder
     url = config.PRECOMPUTE_MODEL_URL if role == "precompute" else config.LIVE_MODEL_URL
+    if role == "live" and config.LIVE_CPU:
+        return _local_embedder(name, "cpu")
     if role == "live" and url:
         def live_remote():
             health = _remote_health(url)

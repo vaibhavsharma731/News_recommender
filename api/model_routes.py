@@ -48,7 +48,7 @@ def require_models():
 
 def require_live_models():
     """Live ingestion uses its own remote worker, independent of Precompute activation."""
-    if config.LIVE_MODEL_URL:
+    if config.LIVE_CPU or config.LIVE_MODEL_URL:
         return
     if config.USE_NEURAL_MODELS and not config.PRECOMPUTE_MODEL_URL:
         return require_models()  # local development with an explicitly activated model
