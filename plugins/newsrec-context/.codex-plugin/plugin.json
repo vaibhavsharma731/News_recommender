@@ -1,0 +1,11 @@
+{
+  "name": "newsrec-context",
+  "version": "1.1.0",
+  "description": "Find the code, configuration, tests and observed deployment state of the Indian Express news recommender.",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "NewsRec Context",
+    "shortDescription": "Navigate the Indian Express recommender",
+    "category": "Productivity"
+  }
+}

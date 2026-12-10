@@ -6,12 +6,40 @@
 document.addEventListener('DOMContentLoaded', async () => {
   await ConnectionManager.ready();
 
+  // Local backend: both stores live in the laptop PostgreSQL, so the Admin
+  // labels must not point at AWS RDS / Supabase.  Online keeps the cloud text.
+  function applyConnectionModeLabels() {
+    if (ConnectionManager.profile() !== 'local') return;
+    const set = (id, text) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+    set('datasets-storage-note', 'Datasets are stored in your local PostgreSQL.');
+    set('admin-storage-note', 'Local mode: this backend uses your laptop PostgreSQL. The AWS RDS and Supabase controls apply only to the cloud deployment.');
+    set('admin-create-note', 'Choose the pipeline. Both dataset types are created in your local PostgreSQL database.');
+    set('admin-create-cached', 'Precomputed · Local');
+    set('admin-create-live', 'Live · Local');
+    set('admin-create-cached-title', 'Create precomputed dataset locally');
+    set('admin-create-live-title', 'Create live dataset locally');
+    set('admin-create-cached-submit', 'Create locally');
+    set('admin-create-live-submit', 'Create locally');
+    set('admin-cached-storage-label', 'Precomputed · Local');
+    set('admin-live-storage-label', 'Live · Local');
+  }
+  applyConnectionModeLabels();
+
   const power = document.getElementById('model-power');
   const powerLabel = document.getElementById('model-power-label');
   const powerStatus = document.getElementById('model-power-status');
   let modelTimer;
   let modelRequest = 0;
   let currentRole = 'overview';
+  const editionDate = document.getElementById('desk-date');
+  const editionFormat = new Intl.DateTimeFormat('en-IN', {
+    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata',
+  });
+  const updateEdition = () => { editionDate.textContent = editionFormat.format(new Date()); };
+  updateEdition();
 
   function showModelState({state, backend, device}) {
     const remoteGpu = /cuda|gpu|tesla|nvidia/i.test(device || '');
@@ -34,9 +62,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (powerLabel) powerLabel.textContent = label;
     if (powerStatus) powerStatus.textContent = label;
     const ovModel = document.getElementById('ov-model-status');
-    const ovWorker = document.getElementById('ov-status-worker');
-    if (ovModel) ovModel.textContent = `Model: ${label}`;
-    if (ovWorker) ovWorker.textContent = state === 'ready' ? provider : label;
+    if (ovModel) ovModel.textContent = label;
     const searchMethodSel = document.getElementById('search-method-select');
     if (searchMethodSel && !searchMethodSel.dataset.userSet) {
       searchMethodSel.value = state === 'ready' ? 'hybrid+rerank' : 'tfidf';
@@ -150,7 +176,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (currentRole === 'overview') {
       const hasCached = Boolean(precompSelectTab?.value);
       return {
-        title: 'Home',
+        title: 'Overview',
         label: hasCached ? 'Saved DB' : 'Live DB',
         sourceSelect: hasCached ? precompSelectTab : liveSelectTab,
         showDataset: true,
@@ -175,7 +201,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       };
     }
     if (currentRole === 'monitor') {
-      return { title: 'Monitor', label: 'Dataset', sourceSelect: null, showDataset: false };
+      return { title: 'Monitoring', label: 'Dataset', sourceSelect: null, showDataset: false };
     }
     return { title: 'System settings', label: 'Dataset', sourceSelect: null, showDataset: false };
   }
@@ -366,33 +392,37 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // ─── 5. HOME WORKSPACE LAUNCHER & RECENT STORIES ────────────────────────────
+  let overviewRequest = 0;
   async function refreshOverview() {
+    const request = ++overviewRequest;
     try {
       const activeDs = State.get().activePrecompDataset || State.get().activeLiveDataset || '';
       const [dsRes, recRes, recentArtsRes] = await Promise.all([
-        Api.listDatasets().catch(() => ({ datasets: [] })),
-        Api.monitoringRecords({ page: 1, perPage: 5 }).catch(() => ({ records: [] })),
-        activeDs ? Api.articles({ dataset: activeDs, sort: 'newest', perPage: 6 }).catch(() => ({ articles: [] })) : Promise.resolve({ articles: [] }),
+        Api.listDatasets().catch(() => null),
+        Api.monitoringRecords({ page: 1, perPage: 5 }).catch(() => null),
+        activeDs ? Api.articles({ dataset: activeDs, sort: 'newest', perPage: 6 }).catch(() => null) : Promise.resolve({ articles: [] }),
       ]);
-      const datasets = dsRes.datasets || [];
+      if (request !== overviewRequest) return;
+      const datasets = dsRes?.datasets || [];
       const cached = datasets.filter(d => d.pipeline_type === 'cached');
       const live = datasets.filter(d => d.pipeline_type === 'live');
+      const unavailable = dsRes?.unavailable_stores || [];
+      const countsComplete = dsRes && !unavailable.length && datasets.every(d => !d.error && Number.isFinite(d.article_count));
       const totalArticles = datasets.reduce((sum, d) => sum + (Number(d.article_count) || 0), 0);
       const resolvedActive = activeDs || datasets[0]?.id || 'None';
 
       const setEl = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
-      setEl('ov-cached-count', String(cached.length));
-      setEl('ov-live-count', String(live.length));
-      setEl('ov-total-articles', totalArticles.toLocaleString());
-      setEl('ov-active-dataset-name', `Active: ${resolvedActive}`);
-      setEl('ov-db-status', 'Online');
-      setEl('ov-status-pg', 'DB: Connected');
+      setEl('ov-cached-count', dsRes && !unavailable.includes('cached') ? String(cached.length) : '—');
+      setEl('ov-live-count', dsRes && !unavailable.includes('live') ? String(live.length) : '—');
+      setEl('ov-total-articles', countsComplete ? totalArticles.toLocaleString() : '—');
+      setEl('ov-active-dataset-name', !dsRes ? 'Dataset registry unavailable' : countsComplete ? 'Across registered datasets' : 'Some dataset counts unavailable');
 
       const recentBox = document.getElementById('home-recent-articles-list');
-      const arts = recentArtsRes.articles || [];
+      const arts = recentArtsRes?.articles || [];
       if (recentBox) {
         if (!arts.length) {
-          recentBox.innerHTML = '<div class="home-recent-empty">No recent articles loaded yet.</div>';
+          const message = !recentArtsRes ? 'Recent articles are unavailable.' : activeDs ? 'No articles in this dataset yet.' : 'Select a dataset to see recent articles.';
+          recentBox.innerHTML = `<div class="home-recent-empty">${message}</div>`;
         } else {
           recentBox.replaceChildren();
           arts.forEach(art => {
@@ -422,10 +452,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       const tbody = document.getElementById('ov-recent-activity-body');
-      const records = recRes.records || [];
+      const records = recRes?.records || [];
       if (tbody) {
         if (!records.length) {
-          tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:var(--ink-muted);padding:14px;">No recent processing jobs recorded.</td></tr>';
+          tbody.innerHTML = `<tr><td colspan="4" class="home-recent-empty">${recRes ? 'No recent processing jobs recorded.' : 'Processing history is unavailable.'}</td></tr>`;
         } else {
           tbody.innerHTML = records.map(r => {
             const stClass = r.status === 'completed' ? 'status-completed' : (r.status === 'failed' ? 'status-failed' : 'status-running');
@@ -499,12 +529,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     const readerEmptyBanner = document.getElementById('reader-empty-banner');
     const btnEmptyGotoEditor = document.getElementById('btn-empty-goto-editor');
 
+    Monitoring.init();
     setTimeout(() => {
       Hero.init().catch(e => console.warn('Hero init skipped:', e.message));
       Editor.init().catch(e => console.warn('Editor init skipped:', e.message));
-      if (typeof Monitoring !== 'undefined' && typeof Monitoring.init === 'function') {
-        Monitoring.init().catch(e => console.warn('Monitoring init skipped:', e.message));
-      }
       if (typeof AdminControl !== 'undefined') AdminControl.init();
       refreshOverview();
     }, 50);
@@ -532,6 +560,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         ? role
         : 'overview';
       currentRole = normalized;
+      const app = document.getElementById('app');
+      const desk = ['overview', 'monitor', 'admin'].includes(normalized);
+      if (desk) app.dataset.desk = normalized;
+      else delete app.dataset.desk;
+      const masthead = desk || normalized === 'editor';
+      app.toggleAttribute('data-masthead', masthead);
+      document.getElementById('nav-btn-overview').textContent = masthead ? 'Overview' : 'Home';
+      document.getElementById('role-btn-monitor').textContent = masthead ? 'Monitoring' : 'Monitor';
 
       const isOverview = normalized === 'overview';
       const isReader = normalized === 'reader';
@@ -541,9 +577,15 @@ document.addEventListener('DOMContentLoaded', async () => {
       const isAdmin = normalized === 'admin';
 
       document.querySelectorAll('.wb-nav-tab').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.wbSection === normalized);
+        const active = btn.dataset.wbSection === normalized;
+        btn.classList.toggle('active', active);
+        if (active) btn.setAttribute('aria-current', 'page');
+        else btn.removeAttribute('aria-current');
       });
-      document.getElementById('role-btn-admin')?.classList.toggle('active', isAdmin);
+      const settingsButton = document.getElementById('role-btn-admin');
+      settingsButton.classList.toggle('active', isAdmin);
+      if (isAdmin) settingsButton.setAttribute('aria-current', 'page');
+      else settingsButton.removeAttribute('aria-current');
 
       overviewView?.classList.toggle('hidden', !isOverview);
       editorView?.classList.toggle('hidden', !isEditor);
@@ -563,6 +605,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       if (isOverview) {
+        updateEdition();
         refreshOverview();
       } else if (isEditor) {
         Editor.refreshDbHealth();
@@ -577,6 +620,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (State.get().activeTab === 'similar') Tabs.populateArticlePicker();
       }
       syncNewsroomHeader();
+      if (isReader || isSearch) {
+        const tab = document.querySelector('.wb-nav-tab.active');
+        const group = tab.parentElement;
+        const link = tab.getBoundingClientRect();
+        const bounds = group.getBoundingClientRect();
+        if (link.right > bounds.right) group.scrollLeft += Math.ceil(link.right - bounds.right);
+        else if (link.left < bounds.left) group.scrollLeft -= Math.ceil(bounds.left - link.left);
+      }
     }
 
     window.setAppRole = setAppRole;

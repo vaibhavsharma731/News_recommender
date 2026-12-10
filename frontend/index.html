@@ -32,11 +32,24 @@
   <link rel="stylesheet" href="/css/monitoring.css" />
   <link rel="stylesheet" href="/css/admin.css" />
   <link rel="stylesheet" href="/css/archive.css" />
+  <link rel="stylesheet" href="/css/workspace.css" />
 </head>
 
 <body>
-  <div id="app" class="app-shell">
+  <div id="app" class="app-shell" data-desk="overview" data-masthead>
     <!-- Persistent Horizontal Chrome: Compact Graphite Header + White Primary Navigation -->
+    <svg class="desk-symbols" aria-hidden="true" width="0" height="0"><symbol id="desk-archive" viewBox="0 0 24 24"><path d="M3 7h18v4H3z M5 11v9h14v-9 M10 15h4"/></symbol>
+<symbol id="desk-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5z M3 12l9 5 9-5 M3 16l9 5 9-5"/></symbol>
+<symbol id="desk-radio" viewBox="0 0 24 24"><path d="M5 5a10 10 0 0 0 0 14 M19 5a10 10 0 0 1 0 14 M8 8a6 6 0 0 0 0 8 M16 8a6 6 0 0 1 0 8 M12 11v2"/></symbol>
+<symbol id="desk-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+<symbol id="desk-chevron" viewBox="0 0 24 24"><path d="m8 5 7 7-7 7"/></symbol>
+<symbol id="desk-gear" viewBox="0 0 24 24"><path d="M4 7h7m5 0h4M4 17h2m5 0h9 M11 4v6h5V4z M6 14v6h5v-6z"/></symbol>
+<symbol id="desk-book" viewBox="0 0 24 24"><path d="M3 5h7l2 2 2-2h7v14h-7l-2 2-2-2H3z M12 7v14"/></symbol>
+<symbol id="desk-activity" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
+<symbol id="desk-lock" viewBox="0 0 24 24"><path d="M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3"/></symbol>
+<symbol id="desk-refresh" viewBox="0 0 24 24"><path d="M20 6v5h-5 M4 18v-5h5 M5 9a7.5 7.5 0 0 1 13-4l2 4 M4 15l2 4a7.5 7.5 0 0 0 13-4"/></symbol>
+<symbol id="desk-search" viewBox="0 0 24 24"><path d="M20 20l-5-5 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0"/></symbol>
+</svg>
     <div class="wb-chrome">
       <header class="navbar" id="navbar">
         <div class="navbar-left">
@@ -110,73 +123,52 @@
     <!-- Main Full-Width Workbench Canvas (No Permanent Left Sidebar) -->
     <main class="workbench-main">
       <!-- ═══ 1. HOME (Task Launcher) ═══════════════════════════════════════ -->
-      <section id="overview-view" class="role-view" aria-label="Home">
+      <section id="overview-view" class="role-view" aria-label="Overview">
         <div class="home-shell">
-          <div class="home-launcher-card">
-            <div class="home-launcher-head">
-              <h1>What would you like to explore?</h1>
-              <p>Search archive stories by topic, inspect saved recommendations, and run live hybrid retrieval.</p>
+          <div class="edition-line"><span>The Indian Express</span><span class="edition-rule"></span><time id="desk-date"></time></div>
+          <div class="desk-cover">
+            <div class="desk-cover-copy">
+              <p class="desk-overline"><i></i> Recommendation desk</p>
+              <h1>Archive overview<span>.</span></h1>
+              <p class="desk-intro">Search the archive, explore related reporting and follow the work behind each recommendation.</p>
+              <form id="home-search-form" class="home-search-bar" role="search">
+                <svg class="desk-icon" aria-hidden="true"><use href="#desk-search"/></svg>
+                <input id="home-search-input" type="search" aria-label="Search the archive" autocomplete="off" placeholder="Search headlines, topics or people" />
+                <button type="submit" id="home-search-btn" class="btn btn-primary">Search <svg class="desk-icon" aria-hidden="true"><use href="#desk-arrow"/></svg></button>
+              </form>
             </div>
-
-            <form id="home-search-form" class="home-search-bar" role="search">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                aria-hidden="true">
-                <circle cx="11" cy="11" r="8" />
-                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-              </svg>
-              <input id="home-search-input" type="search" autocomplete="off"
-                placeholder="Search stories, headlines, entities, or topics (e.g. Monetary policy, Parliament session, Cricket world cup)..." />
-              <button type="submit" id="home-search-btn" class="btn btn-primary">Search</button>
-            </form>
-
-            <div class="home-shortcuts-grid">
-              <button type="button" id="ov-btn-precomp" class="home-shortcut-btn">
-                <span class="home-shortcut-title">Browse saved recommendations</span>
-                <span class="home-shortcut-sub">Open curated precomputed story layouts and inspect ranking
-                  evidence.</span>
-              </button>
-              <button type="button" id="ov-btn-live" class="home-shortcut-btn">
-                <span class="home-shortcut-title">Find related articles</span>
-                <span class="home-shortcut-sub">Run live PostgreSQL hybrid retrieval over recent and full archive
-                  corpora.</span>
-              </button>
-              <button type="button" id="ov-btn-data" class="home-shortcut-btn">
-                <span class="home-shortcut-title">Manage the archive</span>
-                <span class="home-shortcut-sub">Import CSV batches, publish individual stories, and track
-                  embeddings.</span>
-              </button>
+            <div class="desk-cover-photo" aria-hidden="true"></div>
+          </div>
+          <div class="desk-section-title"><h2>Archive at a glance</h2><span class="desk-rule"></span></div>
+          <div class="home-stats-strip" aria-label="Archive statistics">
+            <div class="home-stat-cell">
+              <span class="home-stat-label"><svg class="desk-icon" aria-hidden="true"><use href="#desk-book"/></svg> Total articles</span><strong id="ov-total-articles" class="home-stat-value">—</strong>
+              <span class="home-stat-sub" id="ov-active-dataset-name">Across registered datasets</span>
+            </div>
+            <div class="home-stat-cell">
+              <span class="home-stat-label"><svg class="desk-icon" aria-hidden="true"><use href="#desk-layers"/></svg> Saved datasets</span><strong id="ov-cached-count" class="home-stat-value">—</strong>
+              <span class="home-stat-sub">Precomputed recommendations</span>
+            </div>
+            <div class="home-stat-cell">
+              <span class="home-stat-label"><svg class="desk-icon" aria-hidden="true"><use href="#desk-radio"/></svg> Live datasets</span><strong id="ov-live-count" class="home-stat-value">—</strong>
+              <span class="home-stat-sub">On-demand retrieval</span>
+            </div>
+            <div class="home-stat-cell">
+              <span class="home-stat-label"><svg class="desk-icon" aria-hidden="true"><use href="#desk-activity"/></svg> Embedding model</span><strong id="ov-model-status" class="home-stat-value">Checking</strong>
+              <span class="home-stat-sub">Neural search and ingestion</span>
             </div>
           </div>
-
-          <div class="home-stats-strip" aria-label="Workspace telemetry summary">
-            <div class="home-stat-cell">
-              <span class="home-stat-label">Total articles</span>
-              <strong id="ov-total-articles" class="home-stat-value">—</strong>
-              <span class="home-stat-sub" id="ov-active-dataset-name">Loading datasets…</span>
-            </div>
-            <div class="home-stat-cell">
-              <span class="home-stat-label">Saved datasets</span>
-              <strong id="ov-cached-count" class="home-stat-value">—</strong>
-              <span class="home-stat-sub">Precomputed shelves</span>
-            </div>
-            <div class="home-stat-cell">
-              <span class="home-stat-label">Live datasets</span>
-              <strong id="ov-live-count" class="home-stat-value">—</strong>
-              <span class="home-stat-sub">PostgreSQL pgvector + GIN</span>
-            </div>
-            <div class="home-stat-cell">
-              <span class="home-stat-label">Database &amp; worker</span>
-              <strong id="ov-model-status" class="home-stat-value">—</strong>
-              <span class="home-stat-sub"><span id="ov-status-pg">DB: —</span> · <span id="ov-db-status"
-                  hidden>—</span><span id="ov-status-worker">Worker: —</span></span>
-            </div>
+          <div class="desk-section-title"><h2>Workstations</h2><span class="desk-rule"></span></div>
+          <div class="home-shortcuts-grid">
+            <button type="button" id="ov-btn-precomp" class="home-shortcut-btn"><span class="desk-tile-icon"><svg class="desk-icon" aria-hidden="true"><use href="#desk-layers"/></svg></span><span><strong>Saved recommendations</strong><small>Browse precomputed story matches</small></span><svg class="desk-icon" aria-hidden="true"><use href="#desk-arrow"/></svg></button>
+            <button type="button" id="ov-btn-live" class="home-shortcut-btn"><span class="desk-tile-icon"><svg class="desk-icon" aria-hidden="true"><use href="#desk-radio"/></svg></span><span><strong>Live retrieval</strong><small>Find related articles on demand</small></span><svg class="desk-icon" aria-hidden="true"><use href="#desk-arrow"/></svg></button>
+            <button type="button" id="ov-btn-data" class="home-shortcut-btn"><span class="desk-tile-icon"><svg class="desk-icon" aria-hidden="true"><use href="#desk-archive"/></svg></span><span><strong>Archive management</strong><small>Import, publish and index stories</small></span><svg class="desk-icon" aria-hidden="true"><use href="#desk-arrow"/></svg></button>
           </div>
-
           <div class="home-activity-grid">
             <section class="home-panel" aria-label="Recent articles">
               <div class="home-panel-head">
                 <h2>Recent articles</h2>
-                <button type="button" class="btn btn-sm" id="ov-goto-discover">Open Recommend</button>
+                <button type="button" class="btn btn-sm" id="ov-goto-discover">Open Reader <svg class="desk-icon" aria-hidden="true"><use href="#desk-arrow"/></svg></button>
               </div>
               <div id="home-recent-articles-list" class="home-recent-list">
                 <div class="home-recent-empty">Loading recent articles…</div>
@@ -185,8 +177,8 @@
 
             <section class="home-panel" aria-label="Recent processing activity">
               <div class="home-panel-head">
-                <h2>Recent processing activity</h2>
-                <button type="button" class="btn btn-sm" id="ov-goto-perf">Open Monitor</button>
+                <h2>Processing activity</h2>
+                <button type="button" class="btn btn-sm" id="ov-goto-perf">Open Monitor <svg class="desk-icon" aria-hidden="true"><use href="#desk-arrow"/></svg></button>
               </div>
               <div class="rec-table-wrap">
                 <table class="rec-table">
@@ -213,8 +205,7 @@
             <summary>Pipeline &amp; retrieval architecture notes</summary>
             <div class="home-arch-body">
               <p><strong>Saved recommendations:</strong> Articles undergo deduplication, dense embedding, BM25 + vector
-                shortlisting, cross-encoder reranking, calibration, and MMR diversity during batch import, serving
-                precomputed top-10 shelves directly from PostgreSQL in sub-5 ms.</p>
+                shortlisting, cross-encoder reranking, calibration, and MMR diversity during batch import. PostgreSQL serves the saved recommendation shelves.</p>
               <p><strong>Live recommendations:</strong> Zero-model PostgreSQL runtime blends HNSW/exact dense vectors,
                 compact GIN lexical text, identifier overlap, and editorial links inside bounded candidate pools,
                 applying boosts, calibration, and MMR without loading corpora into Python memory.</p>
@@ -659,7 +650,7 @@
               <div class="datasets-table-card" style="margin-bottom:14px;">
                 <div class="datasets-table-head">
                   <h3>Saved Datasets Registry</h3>
-                  <span style="font-size:0.78rem;color:var(--ink-secondary);">Precomputed datasets are stored on Supabase.</span>
+                  <span id="datasets-storage-note" style="font-size:0.78rem;color:var(--ink-secondary);">Precomputed datasets are stored on Supabase.</span>
                 </div>
                 <div class="rec-table-wrap">
                   <table class="rec-table">
@@ -1240,29 +1231,22 @@
       <!-- ═══ 4. MONITOR WORKSPACE ═══════════════════════════════════════════ -->
       <section id="monitoring-view" class="role-view hidden" aria-label="Monitor">
         <div class="monitoring-container">
-          <div class="monitoring-header">
-            <div class="monitoring-title">
-              <h1>Monitor</h1>
-              <p>System resource telemetry, query latency percentiles, PostgreSQL storage breakdown, and execution
-                history.</p>
+          <header class="desk-page-head monitoring-header">
+            <div><p class="desk-overline"><i></i> System operations</p><h1>Monitoring<span>.</span></h1>
+              <p>Inspect resource usage, query latency and execution history.</p></div>
+            <div class="monitor-actions">
+              <label class="desk-switch"><input type="checkbox" id="mon-auto-refresh-toggle" /><span aria-hidden="true"></span> Auto-refresh · 5s</label>
+              <label id="mon-store-field" hidden>Database <select id="mon-store" class="select-input"><option value="live">Primary database</option><option value="cached">Supabase precomputed</option></select></label>
+              <button id="mon-refresh-btn" class="btn btn-sm" type="button"><svg class="desk-icon" aria-hidden="true"><use href="#desk-refresh"/></svg> Refresh</button>
             </div>
-            <div style="display:flex;align-items:center;gap:12px;">
-              <label style="font-size:0.82rem;display:flex;align-items:center;gap:6px;cursor:pointer;">
-                <input type="checkbox" id="mon-auto-refresh-toggle" /> Auto-refresh (5s)
-              </label>
-              <label id="mon-store-field" hidden>Database
-                <select id="mon-store" class="select-input"><option value="live">Primary database</option><option value="cached">Supabase precomputed</option></select>
-              </label>
-              <button id="mon-refresh-btn" class="btn btn-sm" type="button">Refresh Now</button>
-            </div>
-          </div>
-
+          </header>
+          <nav class="desk-section-nav" aria-label="Monitoring sections"><a href="#mon-resources">Resources</a><a href="#mon-latency">Query latency</a><a href="#mon-storage">Storage</a><a href="#mon-history">Executions</a></nav>
+          <div class="desk-section-title" id="mon-resources"><h2>System resources</h2><span class="desk-rule"></span><span class="desk-sample" id="mon-sampled" role="status">Awaiting sample</span></div>
           <!-- 1. System Resources -->
           <div class="telemetry-grid">
             <div class="telemetry-card">
               <div class="telemetry-card-hdr">
                 <span class="telemetry-card-label">CPU Usage</span>
-                <span id="tele-cpu-badge" class="stat-badge ready">Nominal</span>
               </div>
               <div class="telemetry-value-wrap">
                 <span id="tele-cpu-val" class="telemetry-val">—</span>
@@ -1285,9 +1269,6 @@
                 <span id="tele-ram-val" class="telemetry-val">—</span>
                 <span class="telemetry-unit">MB</span>
               </div>
-              <div class="telemetry-progress-track">
-                <div id="tele-ram-bar" class="telemetry-progress-bar bar-ram" style="width:0%;"></div>
-              </div>
               <div class="telemetry-sub">
                 <span>VMS: <strong id="tele-ram-vms">—</strong></span>
                 <span>Threads: <strong id="tele-threads">—</strong></span>
@@ -1297,7 +1278,7 @@
             <div class="telemetry-card">
               <div class="telemetry-card-hdr">
                 <span class="telemetry-card-label">Accelerator / Worker</span>
-                <span id="tele-gpu-badge" class="stat-badge ready">CPU</span>
+                <span id="tele-gpu-badge" class="stat-badge">—</span>
               </div>
               <div class="telemetry-value-wrap">
                 <span id="tele-gpu-val" class="telemetry-val">—</span>
@@ -1308,7 +1289,7 @@
               </div>
               <div class="telemetry-sub">
                 <span id="tele-gpu-sub1">—</span>
-                <span id="tele-gpu-sub2">—</span>
+
               </div>
             </div>
 
@@ -1320,9 +1301,6 @@
                 <span id="tele-pid" class="telemetry-val">—</span>
                 <span class="telemetry-unit">PID</span>
               </div>
-              <div class="telemetry-progress-track">
-                <div class="telemetry-progress-bar bar-disk" style="width:35%;"></div>
-              </div>
               <div class="telemetry-sub">
                 <span>Read: <strong id="tele-disk-read">—</strong></span>
                 <span>Write: <strong id="tele-disk-write">—</strong></span>
@@ -1331,9 +1309,9 @@
           </div>
 
           <!-- 2. Query Latency -->
-          <div class="monitoring-card">
+          <section class="monitoring-card" id="mon-latency">
             <div class="monitoring-card-hdr">
-              <div class="monitoring-card-title">Query latency</div>
+              <h2 class="monitoring-card-title">Query latency</h2>
               <span style="font-size:0.78rem;color:var(--ink-muted);">Live recommendation endpoints</span>
             </div>
             <div class="storage-stats-row">
@@ -1359,20 +1337,13 @@
               </div>
             </div>
             <div id="live-recs-meta" style="font-size:0.78rem;color:var(--ink-secondary);margin-bottom:8px;"></div>
-            <div id="mon-chart-wrap" class="mon-chart-wrap hidden">
-              <div
-                style="display:flex;justify-content:space-between;font-size:0.78rem;color:var(--ink-secondary);margin-bottom:6px;">
-                <span>Recent execution duration trend</span>
-                <span id="mon-chart-caption" style="font-family:var(--font-mono);"></span>
-              </div>
-              <svg id="mon-exec-chart" width="100%" height="120" preserveAspectRatio="none"></svg>
-            </div>
-          </div>
+            <div id="live-stage-breakdown-tags" class="desk-stage-tags"></div>
+          </section>
 
           <!-- 3. Database Storage -->
-          <div class="monitoring-card">
+          <section class="monitoring-card" id="mon-storage">
             <div class="monitoring-card-hdr">
-              <div class="monitoring-card-title">Database storage</div>
+              <h2 class="monitoring-card-title">Database storage</h2>
             </div>
             <div class="storage-stats-row">
               <div class="storage-stat-pill">
@@ -1411,12 +1382,12 @@
                 </tbody>
               </table>
             </div>
-          </div>
+          </section>
 
           <!-- 4. Execution History -->
-          <div class="monitoring-card">
+          <section class="monitoring-card" id="mon-history">
             <div class="monitoring-card-hdr">
-              <div class="monitoring-card-title">Execution history</div>
+              <h2 class="monitoring-card-title">Execution history</h2>
               <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                 <select id="filter-job-type" class="select-input" aria-label="Job type filter">
                   <option value="">All operations</option>
@@ -1439,6 +1410,14 @@
               </div>
             </div>
 
+            <div id="mon-chart-wrap" class="mon-chart-wrap">
+              <div
+                style="display:flex;justify-content:space-between;font-size:0.78rem;color:var(--ink-secondary);margin-bottom:6px;">
+                <span>Recent execution duration trend</span>
+                <span id="mon-chart-caption" style="font-family:var(--font-mono);"></span>
+              </div>
+              <svg id="mon-exec-chart" width="100%" height="120" viewBox="0 0 640 120" preserveAspectRatio="none" role="img" aria-label="Recorded execution durations"></svg>
+            </div>
             <div class="rec-table-wrap">
               <table id="execution-history-table" class="rec-table">
                 <thead>
@@ -1449,7 +1428,7 @@
                     <th>Status</th>
                     <th>Rows / Items</th>
                     <th>Duration</th>
-                    <th>Started</th>
+                    <th>Throughput</th>
                     <th>Inspect</th>
                   </tr>
                 </thead>
@@ -1470,7 +1449,7 @@
                 <button id="exec-next-btn" class="btn btn-sm" type="button" disabled>Next</button>
               </div>
             </div>
-          </div>
+          </section>
 
           <div id="comparison-card" class="monitoring-card hidden">
             <div class="monitoring-card-hdr">
@@ -1485,24 +1464,31 @@
       <!-- ═══ 5. SYSTEM SETTINGS ════════════════════════════════════════════ -->
       <section id="admin-view" class="role-view hidden" aria-label="System settings">
         <div class="admin-control-shell">
-          <div class="admin-control-head">
+          <div class="admin-control-head desk-page-head">
             <div>
-              <h1>System settings</h1>
-              <p>Configure PostgreSQL connection target, AWS RDS lifecycle, self-hosted neural worker, and schema
-                maintenance.</p>
+              <p class="desk-overline"><i></i> Operator console</p><h1>System settings<span>.</span></h1>
+              <p>Manage database routing, datasets and the workers that power recommendations.</p>
             </div>
-            <button id="admin-refresh" class="btn btn-sm" type="button">Refresh status</button>
+            <button id="admin-refresh" class="btn btn-sm" type="button" hidden><svg class="desk-icon" aria-hidden="true"><use href="#desk-refresh"/></svg> Refresh status</button>
           </div>
 
+          <div class="desk-access-layout">
           <details id="admin-login" class="admin-login-card">
-            <summary>Operator access</summary>
-            <p>Unlock once per tab to change infrastructure or manage datasets.</p>
+            <summary><span class="desk-tile-icon"><svg class="desk-icon" aria-hidden="true"><use href="#desk-lock"/></svg></span> Operator access</summary>
+            <p>Enter your operator token to manage this backend. Access lasts for this browser tab.</p>
+            <label class="admin-label" for="admin-token">Operator token</label>
             <div class="admin-inline">
               <input id="admin-token" type="password" aria-label="Operator token" placeholder="Admin control token"
                 autocomplete="current-password" />
               <button id="admin-unlock" class="btn btn-primary" type="button">Unlock</button>
             </div>
           </details>
+          <aside id="desk-access-scope" class="desk-access-scope"><h2>Operator permissions</h2>
+            <p><svg class="desk-icon" aria-hidden="true"><use href="#desk-archive"/></svg> <span><strong>Datasets &amp; storage</strong><small>Route connections, create datasets and inspect storage.</small></span></p>
+            <p><svg class="desk-icon" aria-hidden="true"><use href="#desk-radio"/></svg> <span><strong>Infrastructure</strong><small>Manage RDS power, credits and model workers.</small></span></p>
+            <p><svg class="desk-icon" aria-hidden="true"><use href="#desk-gear"/></svg> <span><strong>Maintenance</strong><small>Verify schemas and manage the active dataset.</small></span></p>
+          </aside>
+          </div>
           <p id="admin-auth-error" class="admin-error" role="alert"></p>
 
           <div id="admin-dashboard" class="hidden">
@@ -1526,10 +1512,11 @@
                 </div>
               </div>
 
+              <nav class="desk-section-nav" aria-label="Settings sections"><a href="#admin-routing">Database routing</a><a href="#admin-datasets-heading">Datasets</a><a href="#admin-infra">Infrastructure</a><a href="#admin-maintenance">Maintenance</a></nav>
               <div class="admin-control-grid">
                 <section class="admin-panel">
-                  <h2>Database routing</h2>
-                  <p>Cloud reads live datasets from AWS RDS and new precomputed datasets from Supabase. Local connects to your laptop backend.</p>
+                  <h2 id="admin-routing">Database routing</h2>
+                  <p id="admin-storage-note">Cloud reads live datasets from AWS RDS and new precomputed datasets from Supabase. Local connects to your laptop backend.</p>
                   <div class="admin-actions">
                     <button id="admin-mode-cloud" class="btn btn-sm" type="button">Use cloud</button>
                     <button id="admin-mode-local" class="btn btn-sm" type="button">Use local</button>
@@ -1540,31 +1527,31 @@
 
                 <section class="admin-panel">
                   <h2>Create a dataset</h2>
-                  <p>Choose the pipeline. New precomputed datasets are stored on Supabase; new live datasets are stored on AWS RDS.</p>
+                  <p id="admin-create-note">Choose the pipeline. New precomputed datasets are stored on Supabase; new live datasets are stored on AWS RDS.</p>
                   <div class="admin-actions">
                     <button id="admin-create-cached" class="btn btn-sm" type="button">Precomputed · Supabase</button>
                     <button id="admin-create-live" class="btn btn-sm" type="button">Live · AWS RDS</button>
                   </div>
                   <div id="create-dataset-form-card" class="wb-dialog-card hidden">
-                    <h3>Create precomputed dataset on Supabase</h3>
+                    <h3 id="admin-create-cached-title">Create precomputed dataset on Supabase</h3>
                     <form id="create-dataset-form" class="manual-form">
                       <div class="form-row">
                         <div class="form-group"><label for="new-ds-id">Dataset ID</label><input id="new-ds-id" class="select-input" type="text" required placeholder="e.g. edition_march_2026" /></div>
                         <div class="form-group"><label for="new-ds-name">Display name</label><input id="new-ds-name" class="select-input" type="text" required placeholder="e.g. Edition March 2026" /></div>
                       </div>
                       <div class="form-group"><label for="new-ds-desc">Description</label><input id="new-ds-desc" class="select-input" type="text" placeholder="Optional notes" /></div>
-                      <div class="admin-actions"><button type="submit" class="btn btn-primary btn-sm">Create on Supabase</button><button type="button" id="btn-cancel-create-ds" class="btn btn-sm">Cancel</button></div>
+                      <div class="admin-actions"><button id="admin-create-cached-submit" type="submit" class="btn btn-primary btn-sm">Create on Supabase</button><button type="button" id="btn-cancel-create-ds" class="btn btn-sm">Cancel</button></div>
                     </form>
                   </div>
                   <div id="create-live-dataset-form-card" class="wb-dialog-card hidden">
-                    <h3>Create live dataset on AWS RDS</h3>
+                    <h3 id="admin-create-live-title">Create live dataset on AWS RDS</h3>
                     <form id="create-live-dataset-form" class="manual-form">
                       <div class="form-row">
                         <div class="form-group"><label for="new-live-ds-id">Dataset ID</label><input id="new-live-ds-id" class="select-input" type="text" required placeholder="e.g. live_archive_2026" /></div>
                         <div class="form-group"><label for="new-live-ds-name">Display name</label><input id="new-live-ds-name" class="select-input" type="text" required placeholder="e.g. Live Archive 2026" /></div>
                       </div>
                       <div class="form-group"><label for="new-live-ds-desc">Description</label><input id="new-live-ds-desc" class="select-input" type="text" placeholder="Optional description" /></div>
-                      <div class="admin-actions"><button type="submit" class="btn btn-primary btn-sm">Create on AWS RDS</button><button type="button" id="btn-cancel-create-live-ds" class="btn btn-sm">Cancel</button></div>
+                      <div class="admin-actions"><button id="admin-create-live-submit" type="submit" class="btn btn-primary btn-sm">Create on AWS RDS</button><button type="button" id="btn-cancel-create-live-ds" class="btn btn-sm">Cancel</button></div>
                     </form>
                   </div>
                 </section>
@@ -1572,7 +1559,7 @@
                 <section class="admin-panel" aria-labelledby="storage-heading">
                   <h2 id="storage-heading">Database storage</h2>
                   <dl class="admin-metrics">
-                    <div><dt>Precomputed · Supabase</dt><dd id="admin-cached-storage">Checking…</dd></div>
+                    <div><dt id="admin-cached-storage-label">Precomputed · Supabase</dt><dd id="admin-cached-storage">Checking…</dd></div>
                     <div><dt id="admin-live-storage-label">Live · AWS RDS</dt><dd id="admin-live-storage">Checking…</dd></div>
                   </dl>
                   <a class="btn btn-sm" href="https://supabase.com/dashboard/project/hwtpudyddiripvdfdqor" target="_blank" rel="noopener">Open Supabase project</a>
@@ -1596,7 +1583,7 @@
                 <section class="admin-panel">
                   <div class="admin-panel-title">
                     <div>
-                      <h2>AWS infrastructure</h2>
+                      <h2 id="admin-infra">AWS infrastructure</h2>
                       <p>Monitor RDS instance power state and billing credits.</p>
                     </div>
                   </div>
@@ -1633,7 +1620,7 @@
                   <div class="admin-panel-title">
                     <div>
                       <h2>Remote model worker</h2>
-                      <p>Pair a GPU Colab or local tunnel for cross-encoder reranking and query embeddings.</p>
+                      <p>Connect the precompute worker for ranking and the live worker for article embeddings.</p>
                     </div>
                   </div>
                   <p id="admin-worker-detail" class="admin-note" style="margin-top:0;">—</p>
@@ -1648,20 +1635,20 @@
                   </details>
                   <hr />
                   <h3>Live embedding worker</h3>
-                  <p id="admin-live-worker-detail" class="admin-note">â€”</p>
+                  <p id="admin-live-worker-detail" class="admin-note">—</p>
                   <label class="admin-label" for="admin-live-worker-url">Live Kaggle worker URL</label>
                   <div class="admin-inline">
                     <input id="admin-live-worker-url" type="url" placeholder="https://live-worker.trycloudflare.com" />
                     <button id="admin-live-worker-connect" class="btn btn-primary btn-sm" type="button">Connect live worker</button>
                   </div>
-                  <strong id="admin-live-worker-state">â€”</strong>
+                  <strong id="admin-live-worker-state">—</strong>
                 </section>
 
                 <!-- Maintenance -->
                 <section class="admin-panel">
                   <div class="admin-panel-title">
                     <div>
-                      <h2>Maintenance</h2>
+                      <h2 id="admin-maintenance">Maintenance</h2>
                       <p>Verify database schema readiness or reset the currently selected dataset.</p>
                     </div>
                   </div>
@@ -1680,6 +1667,7 @@
               <p id="admin-action-message" class="admin-action-message" role="status"></p>
             </div>
           </div>
+        </div>
       </section>
     </main>
   </div>

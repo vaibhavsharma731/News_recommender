@@ -6,6 +6,8 @@ const AdminControl = (() => {
   function access() {
     el('admin-dashboard').classList.toggle('hidden', !unlocked());
     el('admin-login').open = !unlocked();
+    el('admin-refresh').hidden = !unlocked();
+    el('desk-access-scope').hidden = unlocked();
   }
 
   const el = id => document.getElementById(id);

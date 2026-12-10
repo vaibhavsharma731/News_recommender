@@ -5,6 +5,11 @@ const Monitoring = (() => {
   let isPolling = false;
   let pollTimer = null;
   let currentPage = 1;
+  let storageRequest = 0;
+  let historyRequest = 0;
+  let refreshRequest = 0;
+  let resourceRequest = 0;
+  let latencyRequest = 0;
   const perPage = 15;
   const selectedRecordIds = new Set();
 
@@ -22,7 +27,7 @@ const Monitoring = (() => {
     dom.cpuSys = document.getElementById('tele-cpu-sys');
 
     dom.ramVal = document.getElementById('tele-ram-val');
-    dom.ramBar = document.getElementById('tele-ram-bar');
+    dom.sample = document.getElementById('mon-sampled');
     dom.ramVms = document.getElementById('tele-ram-vms');
     dom.pid = document.getElementById('tele-pid');
 
@@ -31,7 +36,6 @@ const Monitoring = (() => {
     dom.gpuBar = document.getElementById('tele-gpu-bar');
     dom.gpuBadge = document.getElementById('tele-gpu-badge');
     dom.gpuSub1 = document.getElementById('tele-gpu-sub1');
-    dom.gpuSub2 = document.getElementById('tele-gpu-sub2');
 
     dom.diskRead = document.getElementById('tele-disk-read');
     dom.diskWrite = document.getElementById('tele-disk-write');
@@ -134,6 +138,15 @@ const Monitoring = (() => {
       });
     }
 
+    dom.selectAllExecs?.addEventListener('change', () => {
+      dom.historyBody.querySelectorAll('.record-select-checkbox').forEach(box => {
+        box.checked = dom.selectAllExecs.checked;
+        if (box.checked) selectedRecordIds.add(box.dataset.id);
+        else selectedRecordIds.delete(box.dataset.id);
+      });
+      updateCompareButtonState();
+    });
+
     // Compare button
     if (dom.compareBtn) {
       dom.compareBtn.addEventListener('click', () => {
@@ -168,25 +181,21 @@ const Monitoring = (() => {
   // ─── Telemetry Polling ──────────────────────────────────────────────────────
 
   async function fetchResources() {
+    const request = ++resourceRequest;
     try {
       const snap = await Api.monitoringResources();
+      if (request !== resourceRequest) return;
       // CPU
-      const cpu = snap.cpu_percent !== null && snap.cpu_percent !== undefined ? snap.cpu_percent : 0.0;
-      if (dom.cpuVal) dom.cpuVal.textContent = cpu.toFixed(1);
-      if (dom.cpuBar) dom.cpuBar.style.width = `${Math.min(cpu, 100)}%`;
-      if (dom.cpuUser) dom.cpuUser.textContent = snap.cpu_time_user !== null ? `${snap.cpu_time_user}s` : '—';
-      if (dom.cpuSys) dom.cpuSys.textContent = snap.cpu_time_sys !== null ? `${snap.cpu_time_sys}s` : '—';
+      const cpu = snap.cpu_percent;
+      if (dom.cpuVal) dom.cpuVal.textContent = Number.isFinite(cpu) ? cpu.toFixed(1) : '—';
+      if (dom.cpuBar) dom.cpuBar.style.width = `${Math.max(0, Math.min(cpu || 0, 100))}%`;
+      if (dom.cpuUser) dom.cpuUser.textContent = snap.cpu_time_user != null ? `${snap.cpu_time_user}s` : '—';
+      if (dom.cpuSys) dom.cpuSys.textContent = snap.cpu_time_sys != null ? `${snap.cpu_time_sys}s` : '—';
 
       // RAM
-      if (dom.ramVal) dom.ramVal.textContent = snap.ram_mb !== null ? Math.round(snap.ram_mb) : '—';
-      if (dom.ramVms) dom.ramVms.textContent = snap.ram_vms_mb !== null ? `${Math.round(snap.ram_vms_mb)} MB` : '—';
+      if (dom.ramVal) dom.ramVal.textContent = Number.isFinite(snap.ram_mb) ? Math.round(snap.ram_mb) : '—';
+      if (dom.ramVms) dom.ramVms.textContent = Number.isFinite(snap.ram_vms_mb) ? `${Math.round(snap.ram_vms_mb)} MB` : '—';
       if (dom.pid) dom.pid.textContent = snap.pid || '—';
-      if (dom.ramBar && snap.ram_mb) {
-        // Assume 16GB max for bar scale visualisation
-        const pct = Math.min((snap.ram_mb / 16384) * 100, 100);
-        dom.ramBar.style.width = `${Math.max(pct, 5)}%`;
-      }
-
       // GPU (Distinguish unavailable metrics from genuine zero)
       if (snap.gpu_available) {
         if (dom.gpuBadge) {
@@ -194,17 +203,17 @@ const Monitoring = (() => {
           dom.gpuBadge.style.background = 'rgba(34, 197, 94, 0.15)';
           dom.gpuBadge.style.color = '#22c55e';
         }
-        if (dom.gpuVal) dom.gpuVal.textContent = snap.gpu_util_pct !== null ? snap.gpu_util_pct.toFixed(0) : '0';
+        if (dom.gpuVal) dom.gpuVal.textContent = Number.isFinite(snap.gpu_util_pct) ? snap.gpu_util_pct.toFixed(0) : '—';
         if (dom.gpuUnit) dom.gpuUnit.textContent = '% Util';
         if (dom.gpuBar) dom.gpuBar.style.width = `${Math.min(snap.gpu_util_pct || 0, 100)}%`;
         if (dom.gpuSub1) {
-          const used = snap.gpu_mem_used_mb !== null ? `${Math.round(snap.gpu_mem_used_mb)} MB` : '0 MB';
-          const total = snap.gpu_mem_total_mb !== null ? `${Math.round(snap.gpu_mem_total_mb)} MB` : '—';
+          const used = Number.isFinite(snap.gpu_mem_used_mb) ? `${Math.round(snap.gpu_mem_used_mb)} MB` : '—';
+          const total = Number.isFinite(snap.gpu_mem_total_mb) ? `${Math.round(snap.gpu_mem_total_mb)} MB` : '—';
           dom.gpuSub1.textContent = `Memory: ${used} / ${total}`;
         }
       } else {
         if (dom.gpuBadge) {
-          dom.gpuBadge.textContent = 'N/A (CPU-ONLY)';
+          dom.gpuBadge.textContent = 'CPU only';
           dom.gpuBadge.style.background = 'rgba(255, 255, 255, 0.05)';
           dom.gpuBadge.style.color = 'var(--text-muted)';
         }
@@ -215,11 +224,15 @@ const Monitoring = (() => {
       }
 
       // Disk & Threads
-      if (dom.diskRead) dom.diskRead.textContent = snap.disk_read_mb !== null ? snap.disk_read_mb.toFixed(1) : '—';
-      if (dom.diskWrite) dom.diskWrite.textContent = snap.disk_write_mb !== null ? `${snap.disk_write_mb.toFixed(1)} MB` : '—';
-      if (dom.threads) dom.threads.textContent = snap.active_threads || 1;
+      if (dom.diskRead) dom.diskRead.textContent = Number.isFinite(snap.disk_read_mb) ? `${snap.disk_read_mb.toFixed(1)} MB` : '—';
+      if (dom.diskWrite) dom.diskWrite.textContent = Number.isFinite(snap.disk_write_mb) ? `${snap.disk_write_mb.toFixed(1)} MB` : '—';
+      if (dom.threads) dom.threads.textContent = snap.active_threads ?? '—';
+      const sampled = snap.timestamp_iso ? new Date(snap.timestamp_iso) : new Date();
+      dom.sample.textContent = 'Sampled ' + sampled.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'});
 
     } catch (e) {
+      if (request !== resourceRequest) return;
+      dom.sample.textContent = 'Resource sample unavailable';
       console.warn('Telemetry fetch error:', e);
     }
   }
@@ -227,9 +240,11 @@ const Monitoring = (() => {
   // ─── Database Storage Analytics ─────────────────────────────────────────────
 
   async function fetchStorage() {
+    const request = ++storageRequest;
     try {
       const storage = await Api.monitoringStorage();
-      if (storage.error) return;
+      if (request !== storageRequest) return;
+      if (storage.error) throw new Error(storage.error);
 
       if (dom.storageDbSize) dom.storageDbSize.textContent = storage.database_size_pretty || '—';
       if (dom.storageArticles) dom.storageArticles.textContent = (storage.total_articles || 0).toLocaleString();
@@ -244,17 +259,16 @@ const Monitoring = (() => {
         dom.storageTablesBody.innerHTML = '';
         storage.tables.forEach(t => {
           const tr = document.createElement('tr');
-          tr.innerHTML = `
-            <td><strong style="color:var(--text-primary);">${t.table_name}</strong></td>
-            <td>${t.approx_rows.toLocaleString()}</td>
-            <td><span style="color:var(--brand-primary);font-weight:700;">${t.total_size}</span></td>
-            <td>${t.table_size}</td>
-            <td>${t.index_size}</td>
-          `;
+          for (const value of [t.table_name, t.approx_rows?.toLocaleString(), t.table_size, t.index_size, t.total_size]) {
+            tr.insertCell().textContent = value ?? '—';
+          }
           dom.storageTablesBody.appendChild(tr);
         });
       }
     } catch (e) {
+      if (request !== storageRequest) return;
+      [dom.storageDbSize, dom.storageArticles, dom.storageEmb, dom.storageRecs].forEach(el => { el.textContent = '—'; });
+      dom.storageTablesBody.innerHTML = '<tr><td colspan="5">Storage metrics unavailable for this database.</td></tr>';
       console.warn('Storage fetch warning:', e);
     }
   }
@@ -262,14 +276,17 @@ const Monitoring = (() => {
   // ─── Live Recommendation Latency ───────────────────────────────────────────
 
   async function fetchLiveStats() {
+    const request = ++latencyRequest;
     try {
       const stats = await Api.monitoringLiveStats();
+      if (request !== latencyRequest) return;
       const p = stats.percentiles || {};
-      if (dom.liveP50) dom.liveP50.textContent = p.p50_ms !== undefined ? `${p.p50_ms} ms` : '—';
-      if (dom.liveP90) dom.liveP90.textContent = p.p90_ms !== undefined ? `${p.p90_ms} ms` : '—';
-      if (dom.liveP95) dom.liveP95.textContent = p.p95_ms !== undefined ? `${p.p95_ms} ms` : '—';
-      if (dom.liveP99) dom.liveP99.textContent = p.p99_ms !== undefined ? `${p.p99_ms} ms` : '—';
-      if (dom.liveAvg) dom.liveAvg.textContent = p.avg_ms !== undefined ? `${p.avg_ms} ms` : '—';
+      const measures = [[dom.liveP50, p.p50_ms], [dom.liveP90, p.p90_ms], [dom.liveP95, p.p95_ms], [dom.liveP99, p.p99_ms], [dom.liveAvg, p.avg_ms]];
+      const scale = Math.max(1, ...measures.map(([, value]) => value || 0));
+      for (const [node, value] of measures) {
+        node.textContent = Number.isFinite(value) ? `${value} ms` : '—';
+        node.parentElement.style.setProperty('--latency-width', `${100 * (value || 0) / scale}%`);
+      }
       if (dom.liveMeta) {
         dom.liveMeta.textContent = `${stats.window_size || 0} queries in active rolling window (${stats.total_requests || 0} total)`;
       }
@@ -292,7 +309,7 @@ const Monitoring = (() => {
           if (v > 0) {
             const chip = document.createElement('span');
             chip.className = 'status-badge';
-            chip.innerHTML = `${labels[k] || k}: <strong style="color:var(--ink-primary);margin-left:4px;">${v} ms</strong>`;
+            chip.textContent = `${labels[k] || k} · ${v} ms`;
             dom.liveStageTags.appendChild(chip);
           }
         }
@@ -301,17 +318,19 @@ const Monitoring = (() => {
         if (Object.keys(entCounts).length) {
           const chip = document.createElement('span');
           chip.className = 'status-badge';
-          chip.innerHTML = `Entity modes: <strong style="color:var(--ink-primary);margin-left:4px;">${Object.entries(entCounts).map(([k, c]) => `${k}×${c}`).join(', ')}</strong>`;
+          chip.textContent = `Entity modes · ${Object.entries(entCounts).map(([k, c]) => `${k}×${c}`).join(', ')}`;
           dom.liveStageTags.appendChild(chip);
         }
         if (Object.keys(l2Counts).length) {
           const chip = document.createElement('span');
           chip.className = 'status-badge';
-          chip.innerHTML = `L2 modes: <strong style="color:var(--ink-primary);margin-left:4px;">${Object.entries(l2Counts).map(([k, c]) => `${k}×${c}`).join(', ')}</strong>`;
+          chip.textContent = `L2 modes · ${Object.entries(l2Counts).map(([k, c]) => `${k}×${c}`).join(', ')}`;
           dom.liveStageTags.appendChild(chip);
         }
       }
     } catch (e) {
+      if (request !== latencyRequest) return;
+      dom.liveMeta.textContent = 'Latency samples unavailable.';
       console.warn('Live stats fetch warning:', e);
     }
   }
@@ -325,27 +344,24 @@ const Monitoring = (() => {
     const pts = (records || [])
       .slice(0, 20)
       .reverse()
-      .map((r) => ({
-        val: r.duration_s != null ? Number(r.duration_s) * 1000 : (r.duration_ms != null ? Number(r.duration_ms) : null),
-        rps: r.throughput_rps != null ? Number(r.throughput_rps) : null,
-      }))
-      .filter((p) => Number.isFinite(p.val));
+      .map(r => r.duration_ms ?? (r.duration_s == null ? null : r.duration_s * 1000))
+      .filter(Number.isFinite);
 
+    svg.style.display = pts.length < 2 ? 'none' : '';
     if (pts.length < 2) {
-      svg.innerHTML = '<text x="320" y="64" text-anchor="middle" fill="#7A7D76" font-size="12" font-family="Inter, sans-serif">At least two recorded execution runs are needed to plot a duration trend.</text>';
-      if (caption) caption.textContent = `${pts.length} recorded run${pts.length === 1 ? '' : 's'} with duration`;
+      svg.replaceChildren();
+      if (caption) caption.textContent = 'Waiting for two timed executions';
       return;
     }
 
     const W = 640, H = 120, padX = 16, padY = 14;
-    const maxV = Math.max(...pts.map((p) => p.val), 1);
-    const minV = Math.min(...pts.map((p) => p.val), 0);
-    const span = Math.max(maxV - minV, 1);
+    const longest = Math.max(...pts);
+    const scale = Math.max(longest, 1);
 
-    const coords = pts.map((p, idx) => {
+    const coords = pts.map((val, idx) => {
       const x = padX + (idx / (pts.length - 1)) * (W - padX * 2);
-      const y = H - padY - ((p.val - minV) / span) * (H - padY * 2);
-      return { x: x.toFixed(1), y: y.toFixed(1), val: p.val };
+      const y = H - padY - (val / scale) * (H - padY * 2);
+      return { x: x.toFixed(1), y: y.toFixed(1), val };
     });
 
     const polyline = coords.map((c) => `${c.x},${c.y}`).join(' ');
@@ -353,11 +369,12 @@ const Monitoring = (() => {
     svg.innerHTML = `
       <line x1="${padX}" y1="${H - padY}" x2="${W - padX}" y2="${H - padY}" stroke="#DFDED7" stroke-width="1" />
       <line x1="${padX}" y1="${padY}" x2="${W - padX}" y2="${padY}" stroke="#DFDED7" stroke-dasharray="3,3" stroke-width="1" />
+      <polygon fill="#e3c3af" fill-opacity=".45" points="${padX},${H-padY} ${polyline} ${W-padX},${H-padY}" />
       <polyline fill="none" stroke="#A52228" stroke-width="2" points="${polyline}" />
       ${dots}
     `;
     if (caption) {
-      caption.textContent = `Last ${pts.length} runs · range ${Math.round(minV)}–${Math.round(maxV)} ms`;
+      caption.textContent = `Last ${pts.length} runs · range ${Math.round(Math.min(...pts))}–${Math.round(longest)} ms`;
     }
   }
 
@@ -365,6 +382,7 @@ const Monitoring = (() => {
 
   async function loadHistory() {
     if (!dom.historyBody) return;
+    const request = ++historyRequest;
     try {
       const filters = {
         page: currentPage,
@@ -376,6 +394,7 @@ const Monitoring = (() => {
       };
 
       const res = await Api.monitoringRecords(filters);
+      if (request !== historyRequest) return;
       const records = res.records || [];
       const total = res.total || 0;
       const pages = res.pages || 1;
@@ -391,7 +410,10 @@ const Monitoring = (() => {
 
       if (records.length === 0) {
         renderExecutionTrendChart([]);
-        dom.historyBody.innerHTML = '<tr><td colspan="11" style="text-align:center;padding:20px;color:var(--text-muted)">No execution records found matching filters.</td></tr>';
+        dom.selectAllExecs.checked = false;
+        dom.selectAllExecs.indeterminate = false;
+        dom.selectAllExecs.disabled = true;
+        dom.historyBody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:20px;color:var(--text-muted)">No execution records found matching filters.</td></tr>';
         return;
       }
 
@@ -402,35 +424,21 @@ const Monitoring = (() => {
         const isChecked = selectedRecordIds.has(r.id);
         const statusClass = r.status === 'completed' ? 'status-completed' : (r.status === 'failed' ? 'status-failed' : 'status-running');
 
-        const durationStr = r.duration_s !== null ? `${r.duration_s}s` : (r.duration_ms ? `${Math.round(r.duration_ms)}ms` : '—');
-        const throughputStr = r.throughput_rps ? `${r.throughput_rps} rps` : '—';
-        const cpuStr = r.cpu_peak_pct !== null && r.cpu_peak_pct !== undefined ? `${r.cpu_peak_pct}%` : '—';
-        const ramStr = r.ram_peak_mb !== null && r.ram_peak_mb !== undefined ? `${Math.round(r.ram_peak_mb)} MB` : '—';
-        const verStr = r.pipeline_version ? r.pipeline_version.substring(0, 10) : '—';
-        const jobRef = r.job_id ? `<div style="font-size:0.7rem;color:var(--text-muted);">${r.job_id}</div>` : '';
-
+        const id = escHtml(r.id);
+        const duration = r.duration_ms == null ? '—' : r.duration_ms < 1000 ? `${r.duration_ms} ms` : `${(r.duration_ms / 1000).toFixed(2)} s`;
         tr.innerHTML = `
-          <td><input type="checkbox" class="record-select-checkbox" data-id="${r.id}" ${isChecked ? 'checked' : ''} /></td>
-          <td>
-            <strong style="color:var(--text-primary);font-family:monospace;">${r.id}</strong>
-            ${jobRef}
-          </td>
-          <td><span class="badge" style="font-size:0.7rem;">${r.job_type}</span></td>
-          <td>${durationStr}</td>
-          <td><strong style="color:var(--color-success);">${throughputStr}</strong></td>
-          <td>${cpuStr}</td>
-          <td>${ramStr}</td>
-          <td>${r.articles_success || 0}/${r.articles_total || 0}</td>
-          <td><code style="font-size:0.75rem;">${verStr}</code></td>
-          <td><span class="status-badge ${statusClass}">${r.status}</span></td>
-          <td>
-            <button type="button" class="btn btn-secondary btn-inspect-record" data-id="${r.id}" style="padding:4px 8px;font-size:0.72rem;">
-              Inspect
-            </button>
-          </td>
-        `;
+          <td><input type="checkbox" class="record-select-checkbox" aria-label="Select execution ${id}" data-id="${id}" ${isChecked ? 'checked' : ''}></td>
+          <td><strong>${escHtml(titleCase(r.job_type))}</strong><small class="desk-record-id">${id}</small></td>
+          <td>${escHtml(r.pipeline_version || '—')}</td>
+          <td><span class="status-badge ${statusClass}">${escHtml(r.status)}</span></td>
+          <td>${escHtml(r.articles_success ?? 0)} / ${escHtml(r.articles_total ?? 0)}</td>
+          <td>${escHtml(duration)}</td>
+          <td>${r.throughput_rps == null ? '—' : escHtml(r.throughput_rps) + ' rps'}</td>
+          <td><button type="button" class="btn btn-sm btn-inspect-record" data-id="${id}">Inspect</button></td>`;
         dom.historyBody.appendChild(tr);
       });
+
+      updateCompareButtonState();
 
       // Bind row events
       dom.historyBody.querySelectorAll('.record-select-checkbox').forEach(cb => {
@@ -449,15 +457,25 @@ const Monitoring = (() => {
       });
 
     } catch (e) {
+      if (request !== historyRequest) return;
+      dom.historyBody.innerHTML = '<tr><td colspan="8">Execution history unavailable.</td></tr>';
+      renderExecutionTrendChart([]);
+      dom.paginationInfo.textContent = 'Page unavailable';
+      updateCompareButtonState();
       console.warn('Execution history load warning:', e);
     }
   }
 
   function updateCompareButtonState() {
+    const boxes = [...dom.historyBody.querySelectorAll('.record-select-checkbox')];
+    const checked = boxes.filter(box => box.checked).length;
+    dom.selectAllExecs.disabled = !boxes.length;
+    dom.selectAllExecs.checked = boxes.length > 0 && checked === boxes.length;
+    dom.selectAllExecs.indeterminate = checked > 0 && checked < boxes.length;
     const count = selectedRecordIds.size;
     if (dom.compareBtn) {
       dom.compareBtn.disabled = count < 2;
-      dom.compareBtn.textContent = `⚖️ Compare Selected (${count})`;
+      dom.compareBtn.textContent = `Compare selected (${count})`;
     }
   }
 
@@ -667,11 +685,18 @@ const Monitoring = (() => {
 
   // ─── Lifecycle & Auto-Refresh ───────────────────────────────────────────────
 
-  function refreshAll() {
-    fetchResources();
-    fetchStorage();
-    fetchLiveStats();
-    loadHistory();
+  async function refreshAll() {
+    const request = ++refreshRequest;
+    dom.refreshBtn.disabled = true;
+    dom.refreshBtn.setAttribute('aria-busy', 'true');
+    try {
+      await Promise.all([fetchResources(), fetchStorage(), fetchLiveStats(), loadHistory()]);
+    } finally {
+      if (request === refreshRequest) {
+        dom.refreshBtn.disabled = false;
+        dom.refreshBtn.removeAttribute('aria-busy');
+      }
+    }
   }
 
   function startPolling() {
@@ -680,7 +705,7 @@ const Monitoring = (() => {
     pollTimer = setInterval(() => {
       fetchResources();
       fetchLiveStats();
-    }, 3000);
+    }, 5000);
   }
 
   function stopPolling() {
@@ -706,6 +731,8 @@ const Monitoring = (() => {
     document.getElementById('mon-store')?.addEventListener('change', () => {
       currentPage = 1;
       selectedRecordIds.clear();
+      updateCompareButtonState();
+      dom.comparisonCard.classList.add('hidden');
       refreshAll();
     });
     Api.databaseConfig().then(data => {

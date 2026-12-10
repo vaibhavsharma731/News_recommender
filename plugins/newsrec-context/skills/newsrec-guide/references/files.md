@@ -1,0 +1,414 @@
+# Project file catalog
+
+280 application, operations, research, configuration and local artifact paths.
+Paths are relative to the project root. The catalog omits the navigator itself. The lookup can enumerate installed dependencies, model caches, bytecode and Git internals by filename with --files and --all-files.
+
+## Repository root
+
+| Path | Contents |
+| --- | --- |
+| .env | Laptop runtime settings. Inspect key presence without exposing values. |
+| .env.example | Documented configuration keys and example defaults. |
+| .env.worker.live | Laptop persistence for the Live worker endpoint. |
+| .gitignore | Source distribution boundaries and exclusions. |
+| .python-version | Python runtime requested by this checkout. |
+| aaa.txt | Earlier audit notes. Check each claim against source. |
+| aaaa.txt | Later fixes and benchmark notes. Historical measurements. |
+| config.py | Model revisions, token and candidate budgets, scoring controls, switches and pipeline version. |
+| DEPLOY_RDS_RENDER.md | Put NewsRec on AWS RDS + Render |
+| evaluate.py | Comprehensive Article-to-Article Recommendation Quality Evaluation Suite |
+| HOW_TO_RUN_LOCAL.md | How to run News Recommender locally |
+| newsrec_live_codex_research_bundle (1).zip | Nested preparation, active learning and model selection archives with notebooks and draft labels. |
+| NewsRecs_doc.docx | November design and performance report. Earlier architecture. |
+| README.md | 📰 Indian Express AI News Recommendation Platform (NewsRec v2.0) |
+| render.yaml | Render deployment blueprint, build, entry point and environment defaults. |
+| requirements-entities.txt | Optional entity extraction dependencies. |
+| requirements-serving.txt | Lean cloud serving dependencies. |
+| requirements.txt | Laptop development and ML dependencies. |
+| start_local_backend.ps1 | Start the laptop API with its virtual environment and allow the configured frontend origin. |
+
+## .pytest_tmp_live_batch_20261209/test_old_ui_batch_is_accepted_0
+
+| Path | Contents |
+| --- | --- |
+| .pytest_tmp_live_batch_20261209/test_old_ui_batch_is_accepted_0/job_live_csv_bc161a_small.csv | Job input or temporary CSV fixture. |
+
+## .pytest_tmp_live_worker_4640/test_old_ui_batch_is_accepted_0
+
+| Path | Contents |
+| --- | --- |
+| .pytest_tmp_live_worker_4640/test_old_ui_batch_is_accepted_0/job_live_csv_8c9536_small.csv | Job input or temporary CSV fixture. |
+
+## .pytest_tmp_worker_check/test_old_ui_batch_is_accepted_0
+
+| Path | Contents |
+| --- | --- |
+| .pytest_tmp_worker_check/test_old_ui_batch_is_accepted_0/job_live_csv_c9ccea_small.csv | Job input or temporary CSV fixture. |
+
+## .vscode
+
+| Path | Contents |
+| --- | --- |
+| .vscode/settings.json | Local editor preferences. |
+
+## api
+
+| Path | Contents |
+| --- | --- |
+| api/__init__.py | Python package initializer. |
+| api/admin_routes.py | Protected operational controls for the NewsRec deployment. |
+| api/dataset_routes.py | Dataset management REST API routes. |
+| api/editor_routes.py | Editor and PostgreSQL API routes: |
+| api/model_routes.py | Process-wide model controls for the NewsRec web application. |
+| api/monitoring_routes.py | REST API endpoints for Centralised Performance Monitoring and Execution History. |
+| api/production_server.py | Production ASGI entrypoint with protected editor mutations. |
+| api/server.py | FastAPI REST API — News Recommender Backend |
+| api/store_routing.py | Select the physical database before opening a session, including on worker threads. |
+
+## data/articles_batches
+
+| Path | Contents |
+| --- | --- |
+| data/articles_batches/article_6.csv | Local article corpus batch or selection. |
+| data/articles_batches/article_7.csv | Local article corpus batch or selection. |
+| data/articles_batches/article_8.csv | Local article corpus batch or selection. |
+| data/articles_batches/articles_batch_03.csv | Local article corpus batch or selection. |
+| data/articles_batches/articles_batch_04.csv | Local article corpus batch or selection. |
+| data/articles_batches/articles_batch_05.csv | Local article corpus batch or selection. |
+| data/articles_batches/batch_0_1.csv | Local article corpus batch or selection. |
+| data/articles_batches/selected_article.csv | Local article corpus batch or selection. |
+
+## data/articles_batches/large_data
+
+| Path | Contents |
+| --- | --- |
+| data/articles_batches/large_data/article_8_pick1.csv | Local article corpus batch or selection. |
+| data/articles_batches/large_data/article_8_pick2.csv | Local article corpus batch or selection. |
+| data/articles_batches/large_data/articles_clean_batch_01_part1.csv | Local article corpus batch or selection. |
+| data/articles_batches/large_data/articles_clean_batch_01_part2.csv | Local article corpus batch or selection. |
+| data/articles_batches/large_data/articles_clean_batch_02.csv | Local article corpus batch or selection. |
+| data/articles_batches/large_data/articles_clean_batch_03.csv | Local article corpus batch or selection. |
+| data/articles_batches/large_data/articles_clean_batch_04.csv | Local article corpus batch or selection. |
+| data/articles_batches/large_data/articles_clean_batch_05_part_1.csv | Local article corpus batch or selection. |
+| data/articles_batches/large_data/articles_clean_batch_05_part_2.csv | Local article corpus batch or selection. |
+| data/articles_batches/large_data/articles_clean_batch_06.csv | Local article corpus batch or selection. |
+
+## data
+
+| Path | Contents |
+| --- | --- |
+| data/section_taxonomy_audit.json | Local data and taxonomy audit output. |
+| data/section_taxonomy_counts.csv | Local data and taxonomy audit output. |
+| data/section_taxonomy_summary.json | Local data and taxonomy audit output. |
+| data/taxonomy_numeric_baseline.json | Local data and taxonomy audit output. |
+
+## data/uploads
+
+| Path | Contents |
+| --- | --- |
+| data/uploads/job_2201f4a8_batch_0_1.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_36760cce_article_6.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_6c2b36f1_batch_0_1.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_8769e615_article_8.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_88071173_article_8.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_89faefd3_articles_batch_03.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_b3d154b3_articles_batch_05.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_ddec2c46_article_7.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_ebd200d2_articles_batch_04.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_0ac582_articles_clean_batch_04.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_13590b_articles_clean_batch_01_part1.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_1e48c4_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_20fd53_articles_clean_batch_02.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_211a70_articles_clean_batch_01_part1.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_2a1180_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_2b28d3_articles_clean_batch_01_part2.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_2e274c_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_35866f_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_40cf40_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_436d8c_article_8.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_4b5ff4_smoke_live_12.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_5898c6_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_5a1c0e_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_5ecc8c_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_5fe35b_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_622d7b_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_6fd2f1_article_8_pick1.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_707a91_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_797b7f_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_7be1eb_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_820d4f_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_8400ec_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_85b7b4_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_872046_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_90b782_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_92799b_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_9394e9_articles_clean_batch_05_part_1.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_966326_articles_clean_batch_03.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_9fdbe8_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_a538d9_articles_clean_batch_01_part1.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_ac5e31_live_clean_12.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_b31ce5_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_b830b0_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_bacf65_articles_clean_batch_01_part1.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_c1d275_articles_clean_batch_01_part1.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_c46a7a_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_c76681_articles_clean_batch_02.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_c92279_articles_clean_batch_01_part1.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_ca87f4_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_cb5029_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_d73b1f_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_d9b2a7_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_dbfff5_articles_clean_batch_01_part1.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_dd0b26_probe.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_def495_articles_clean_batch_05_part_2.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_e0b1d4_articles_clean_batch_01_part1.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_e3706b_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_e875fb_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_ecec34_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_eeb336_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_f5a447_articles_clean_batch_06.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_f79737_article_8_pick1.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_live_csv_ff48e8_test_articles.csv | Job input or temporary CSV fixture. |
+
+## db
+
+| Path | Contents |
+| --- | --- |
+| db/__init__.py | Python package initializer. |
+| db/connection.py | Database connection, session management, and extension initialization. |
+| db/dataset_repository.py | DatasetRepository — CRUD and schema isolation manager for NewsRec datasets. |
+| db/entities.py | Versioned entity persistence for Live datasets. |
+| db/job_cancel.py | Cached ingestion cancellation and per-job inference activity. |
+| db/live_bm25.py | Optional per-live-schema BM25 statistics. The existing GIN index nominates candidates. |
+| db/live_readiness.py | Warm live search pages without loading a corpus or model into Python. |
+| db/models.py | SQLAlchemy ORM models for news articles, precomputed recommendations, and ingestion jobs. |
+| db/monitoring_repository.py | MonitoringRepository — CRUD for execution_records and execution_stages. |
+| db/pipeline.py | End-to-end ingestion and precomputation pipeline: |
+| db/repository.py | Database Repository providing clean CRUD, recommendation persistence, |
+| db/runtime_settings.py | Small public settings store for deployment-wide operational configuration. |
+
+## deploy
+
+| Path | Contents |
+| --- | --- |
+| deploy/install-render.sh | Serving dependencies and optional CPU model installation. |
+| deploy/kaggle_live_worker.ipynb | Runnable Live Kaggle worker and tunnel. |
+| deploy/kaggle_live_worker.py | NewsRec live worker notebook source. |
+| deploy/kaggle_v2_worker.ipynb | Runnable Precompute Kaggle embedder, cross-encoder and tunnel. |
+| deploy/KAGGLE_WORKERS.md | Kaggle workers |
+
+## deploy/rds
+
+| Path | Contents |
+| --- | --- |
+| deploy/rds/create_reader.sql | Reader-role privileges for an RDS deployment. |
+| deploy/rds/preflight.sql | RDS extension, permissions and database preflight checks. |
+
+## docs
+
+| Path | Contents |
+| --- | --- |
+| docs/LIVE_ENTITY_L2.md | Live entity intelligence and the experimental 5-class ranker |
+| docs/PRECOMPUTE_PERFORMANCE.md | Precompute pipeline performance |
+
+## frontend/css
+
+| Path | Contents |
+| --- | --- |
+| frontend/css/admin.css | Styles for admin. |
+| frontend/css/animations.css | Styles for animations. |
+| frontend/css/archive.css | Styles for archive. |
+| frontend/css/base.css | Styles for base. |
+| frontend/css/cards.css | Styles for cards. |
+| frontend/css/editor.css | Styles for editor. |
+| frontend/css/evaluator.css | Styles for evaluator. |
+| frontend/css/header.css | Styles for header. |
+| frontend/css/hero.css | Styles for hero. |
+| frontend/css/layout.css | Styles for layout. |
+| frontend/css/monitoring.css | Styles for monitoring. |
+| frontend/css/rightpanel.css | Styles for rightpanel. |
+| frontend/css/search.css | Styles for search. |
+| frontend/css/sidebar.css | Styles for sidebar. |
+| frontend/css/tabs.css | Styles for tabs. |
+| frontend/css/toast.css | Styles for toast. |
+| frontend/css/variables.css | Styles for variables. |
+| frontend/css/workspace.css | Responsive Overview, Monitoring, Settings and operator masthead styles, animations and reduced motion. |
+
+## frontend/css/media
+
+| Path | Contents |
+| --- | --- |
+| frontend/css/media/printing-press.webp | Newspaper printing press photograph used on the Overview cover. |
+
+## frontend
+
+| Path | Contents |
+| --- | --- |
+| frontend/favicon.svg | Application favicon. |
+| frontend/index.html | Application shell, controls, panel IDs, styles and script order. |
+
+## frontend/js
+
+| Path | Contents |
+| --- | --- |
+| frontend/js/admin.js | Administration UI for connections, storage, workers and AWS actions. |
+| frontend/js/api.js | ConnectionManager, selected API origin, admin session and request helpers. |
+| frontend/js/app.js | Role routing, operator masthead, Overview statistics, connection mode labels and dataset selection. |
+| frontend/js/archive_navigator.js | Date, filter and pagination state within a dataset archive. |
+| frontend/js/editor.js | Editor Studio upload, manual entry, preprocessing and job polling. |
+| frontend/js/evaluator.js | Recommendation evaluation cards and comparison interactions. |
+| frontend/js/hero.js | Hero panel and its data rendering. |
+| frontend/js/hybrid_lab.js | Live Hybrid Lab controls, request payload, timings and explanations. |
+| frontend/js/monitoring.js | Monitoring dashboard, timings, execution records and storage. |
+| frontend/js/state.js | Shared browser session state and defaults. |
+| frontend/js/tabs.js | Discovery tabs, article lists, news and search. |
+| frontend/js/ui.js | Shared rendering and article evidence drawer. |
+
+## models/experimental_ranker
+
+| Path | Contents |
+| --- | --- |
+| models/experimental_ranker/experimental_ranker.joblib | Serialized Level 2 research model. See adjacent manifest and provenance. |
+| models/experimental_ranker/manifest.json | Expected artifact digest, inputs, classes and research metadata. |
+| models/experimental_ranker/PROVENANCE.md | Experimental ranker provenance |
+
+## monitoring
+
+| Path | Contents |
+| --- | --- |
+| monitoring/__init__.py | Python package initializer. |
+| monitoring/resource_monitor.py | Resource snapshot and background monitoring for NewsRec v2.0. |
+| monitoring/stage_timer.py | Lightweight stage-timing primitives for NewsRec v2.0 monitoring. |
+
+## research/event_entity
+
+| Path | Contents |
+| --- | --- |
+| research/event_entity/baseline_cost.py | Event and entity evaluation reference data. |
+| research/event_entity/challenge.py | Focused positive anchors to probe coverage in editorially rare categories. |
+| research/event_entity/collect.py | Run from the repository root with the project interpreter. |
+| research/event_entity/compare_live_bm25.py | Paired local V2 comparison using transactional, disposable PostgreSQL BM25 tables. |
+| research/event_entity/copy_probe.py | Find potential copies within the raw V2 candidate window, before deduplication. |
+| research/event_entity/duplicate_controls.py | Supplement the random sources with verified-copy controls from a bounded recent slice. |
+| research/event_entity/evaluate.py | Evaluate frozen, provisional headline and pair references against local outputs. |
+| research/event_entity/full_body.py | Stream a small additional benchmark to the isolated model worker over stdin. |
+| research/event_entity/headline_reference.json | Event and entity evaluation reference data. |
+| research/event_entity/infer.py | Run once per model with the isolated Python interpreter, after collect.py. |
+| research/event_entity/pair_reference.csv | Event and entity evaluation reference data. |
+| research/event_entity/report.py | Render the Markdown result into ooo/ using the measured local outputs. |
+
+## scratch
+
+| Path | Contents |
+| --- | --- |
+| scratch/_inspect_large.py | Inspect Hive dump column, post-type and domain distributions. |
+| scratch/_inspect_large2.py | Check Hive dump line widths, column counts and record types. |
+| scratch/extract_large_articles.py | Stream the 8GB Hive dump in large_data/, keep unique real articles, |
+| scratch/keyword_drawer_check.json | keyword drawer check. |
+
+## scratch/entity_run
+
+| Path | Contents |
+| --- | --- |
+| scratch/entity_run/articles.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/baseline_body.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/baseline_headline.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/baseline_lead.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/baseline_stats.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/bm25_ab.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/challenge.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/copy_controls.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/copy_probe.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/counts.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/en_core_web_md_body.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/en_core_web_md_candidate.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/en_core_web_md_challenge.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/en_core_web_md_full.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/en_core_web_md_headline.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/en_core_web_md_lead.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/en_core_web_md_stats.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/en_core_web_sm_body.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/en_core_web_sm_candidate.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/en_core_web_sm_challenge.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/en_core_web_sm_full.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/en_core_web_sm_headline.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/en_core_web_sm_lead.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/en_core_web_sm_stats.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/gliner_body.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/gliner_candidate.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/gliner_challenge.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/gliner_full.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/gliner_headline.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/gliner_lead.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/gliner_stats.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/pairs.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/sample.json | Entity research input, intermediate result or measurement. |
+| scratch/entity_run/timings.json | Entity research input, intermediate result or measurement. |
+
+## scripts
+
+| Path | Contents |
+| --- | --- |
+| scripts/audit_section_taxonomy.py | Read-only audit of every registered dataset; exports counts and mapping coverage. |
+| scripts/backfill_story_metadata.py | Incrementally backfill live story metadata without re-embedding articles. |
+| scripts/benchmark_live_entity.py | Benchmark the Live entity / experimental-ranker switches honestly. |
+| scripts/benchmark_live_latency.py | Measure real HTTP requests for distinct articles with response caching bypassed. |
+| scripts/benchmark_live_story.py | End-to-end live HTTP benchmark with honest concurrency throughput/percentiles. |
+| scripts/benchmark_precompute.py | Precompute pipeline benchmark: per-article vs cross-article rerank batching. |
+| scripts/diagnose_cached_pipeline.py | Empty file in this checkout. |
+| scripts/evaluate_live_judgments.py | Compute editor-graded live metrics from JSONL result/judgment records. |
+| scripts/explain_live_retrieval.py | Print EXPLAIN (ANALYZE, BUFFERS) for live HNSW, lexical and reverse-link branches. |
+| scripts/repair_process_embeddings.py | Targeted repair for embeddings generated from the wrong text. |
+
+## src
+
+| Path | Contents |
+| --- | --- |
+| src/__init__.py | Python package initializer. |
+| src/calibration.py | Confidence Score Calibrator (Platt Scaling & Empirical Probability) |
+| src/data_loader.py | Step 1 - Load the CSV and clean it. Every cleaning rule here comes from the EDA findings. |
+| src/duplicates.py | Conservative result-level suppression for the experimental profile. |
+| src/entities.py | GLiNER entity extraction for the Live pipeline. |
+| src/evidence.py | Deterministic Evidence Extraction & Reason Formulation |
+| src/experimental_ranker.py | Experimental 5-class relationship ranker (research artifact, default OFF). |
+| src/live_features.py | Live feature construction and conservative entity adjustment. |
+| src/model_registry.py | One shared copy of each neural model per process (local or remote cloud GPU). |
+| src/recommender.py | Step 4 - The recommender: puts everything together. |
+| src/reranker.py | Step 3 - The reranker (cross-encoder). |
+| src/retrieval.py | Step 2 - The search engines. |
+| src/scoring.py | The four scoring steps that decide what a recommendation is worth. |
+| src/story_signals.py | Cheap, deterministic story signals for the PostgreSQL live pipeline. |
+| src/taxonomy.py | Audited CMS taxonomy. Identity aliases do not collapse different beats. |
+
+## tests
+
+| Path | Contents |
+| --- | --- |
+| tests/conftest.py | Entry points include models_on. |
+| tests/test_admin_control.py | Regression coverage includes test_admin_status_is_public, test_worker_status_available_without_aws_control. |
+| tests/test_all_sections_e2e.py | Regression coverage includes test_mmr_vectorised_equivalent, test_bm25_postings_by_pos_built. |
+| tests/test_cached_cancel_integration.py | Regression coverage includes test_device_during_remote_call_and_fallback, test_forward_and_reverse_rollback. |
+| tests/test_cached_precompute.py | Regression coverage includes test_reuses_neural_scores_but_refreshes_keyword_scores, test_version_mismatched_fallback_is_rescored. |
+| tests/test_dataset_isolation.py | Regression coverage includes test_public_schema_is_not_a_dataset, test_create_and_isolate_dataset. |
+| tests/test_engine_v2.py | Regression coverage includes test_copy_filter_keeps_distinct_followup, test_bm25_matches_hand_calculation_and_updates_transactionally. |
+| tests/test_frontend_layout_structure.py | Regression coverage includes test_editor_and_admin_controls_have_distinct_parents. |
+| tests/test_industrial_live_pipeline.py | Regression coverage includes test_recommendation_cache_ttl_and_hits, test_industrial_hybrid_candidate_retrieval. |
+| tests/test_live_cache_invalidation.py | Regression coverage includes test_failed_partial_ingestion_invalidates_recommendation_cache, test_runtime_invalidation_clears_recommendation_cache. |
+| tests/test_live_csv_batch_validation.py | Regression coverage includes test_old_ui_batch_is_accepted_and_bounded. |
+| tests/test_live_csv_upload_e2e.py | Regression coverage includes test_live_csv_upload_and_status. |
+| tests/test_live_entity_l2.py | Regression coverage includes test_flags_off_match_implicit_baseline, test_entity_ranking_is_bounded_and_evidenced. |
+| tests/test_live_preprocessing.py | Regression coverage includes test_live_preprocessing_pipeline_b, test_live_preprocessing_backfills_entities_without_reembedding. |
+| tests/test_live_process_contract.py | Regression coverage includes test_embed_and_process_produce_equivalent_bge_embeddings, test_process_routes_each_stage_its_own_texts. |
+| tests/test_live_readiness.py | Regression coverage includes test_warming_requires_room_for_all_search_relations_and_reserve, test_startup_uses_database_warmup_without_neural_engine. |
+| tests/test_live_story_ranking.py | Regression coverage includes test_story_order_and_weak_rejection_through_http, test_legacy_live_request_invokes_zero_models. |
+| tests/test_model_activation.py | Regression coverage includes test_fresh_server_and_monitor_leave_neural_libraries_unloaded, test_off_allows_live_articles_but_guards_neural_work. |
+| tests/test_phase1_discovery.py | Regression coverage includes test_combined_filters_count_and_list_match, test_deterministic_pagination_and_sorting. |
+| tests/test_pipeline_c_migration.py | Regression coverage includes test_model_name, test_model_revision. |
+| tests/test_precompute_batching.py | Regression coverage includes test_batched_group_matches_per_article_reference, test_reverse_batches_pairs_across_source_articles. |
+| tests/test_production_server.py | Regression coverage includes test_recommend_reaches_request_validation_without_operator_token, test_reader_and_static_routes_remain_available. |
+| tests/test_schema_isolation_regression.py | Regression coverage includes test_schema_does_not_leak_between_threads, test_schema_survives_commit_and_recheckout. |
+| tests/test_section_taxonomy.py | Regression coverage includes test_safe_normalization, test_identity_does_not_collapse_distinct_business_beats. |
+| tests/test_split_storage.py | Regression coverage includes test_default_dataset_routes_to_cached_storage, test_default_reader_status_is_empty_until_supabase_dataset_exists. |
+| tests/test_stage2_regression.py | Regression coverage includes test_quota_scaling, test_dense_only_rank_restriction. |
+| tests/test_strategy_e.py | Regression coverage includes test_same_umbrella_same_subsection, test_same_umbrella_diff_subsection. |
+| tests/test_two_pipeline_separation.py | Regression coverage includes test_two_pipeline_table_separation, test_live_manual_ingestion_endpoint. |

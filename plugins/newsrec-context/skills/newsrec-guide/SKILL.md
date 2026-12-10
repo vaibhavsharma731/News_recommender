@@ -1,0 +1,49 @@
+---
+name: newsrec-guide
+description: Use for questions or changes about the Indian Express NewsRec news recommender, including its local or Render deployment, Kaggle workers, cached and live pipelines, datasets, ranking, feature switches, UI, operations, tests, and historical research. Locate the owning code and distinguish configured, active, offline, and research-only components.
+---
+
+# NewsRec project guide
+
+Start with the user's symptom or question. Identify the backend (laptop or Render), the dataset and its registered pipeline (cached or live), and the operation (ingest, serve, backfill or benchmark) when those distinctions affect the answer.
+
+| If the question concerns | Start here |
+| --- | --- |
+| A data flow, score, candidate, write, UI action, test, or repository boundary | [Architecture and routes](references/architecture.md) |
+| Something missing, switched off, slow, experimental, or available only on one worker | [Features and controls](references/features.md) |
+| The deployed version, a laptop discrepancy, credentials configuration or a historical claim | [Runtime observations and evidence](references/runtime.md) |
+| A particular file, including an untracked script, data export or notebook | [File catalog](references/files.md) |
+
+For implementation questions, open the pointed-to source and relevant test in the current working tree. Find the real path and line number before citing it. For UI questions follow the frontend request into its API handler, then through dataset and store selection. For availability questions separately establish the flag, the artifact or data prerequisites, worker reachability and the request options. State the date and scope of runtime evidence.
+
+## Looking up a name
+
+Run the bundled Python 3 script from the skill directory or use its absolute path. It reads local files and needs only the standard library. Examples below use a shell with the repository as its working directory. Use the installed copy's script path when working elsewhere.
+
+~~~powershell
+python plugins/newsrec-context/skills/newsrec-guide/scripts/lookup.py --find retrieve_live_story_candidates
+python plugins/newsrec-context/skills/newsrec-guide/scripts/lookup.py --find NEWSREC_L2_ENABLED
+python plugins/newsrec-context/skills/newsrec-guide/scripts/lookup.py --files archive
+~~~
+
+Search for a literal function, API suffix, flag, selector or filename. Notebook hits show cell and cell-relative line. For a natural-language question choose terms from the maps first. For router endpoints use the decorator suffix, e.g. /upload-live-csv. The lookup returns locations only. It searches the working tree including local edits and ignored project scripts. Application code, notebook cells and tests are searchable. Runtime settings files, binary artifacts, data records and research outputs are indexed by path. Add --all-files to a filename lookup to include dependency and cache paths.
+
+The lookup prefers an explicit --root, then the current checkout, NEWSREC_ROOT, the plugin source checkout, and the original laptop checkout. If several copies exist, use --root to select the intended one. When the checkout is unavailable, consult the bundled file catalog.
+
+## Maintaining the guide
+
+Treat guide maintenance as part of every NewsRec change. Edit the plugin source under `plugins/newsrec-context/` in the checkout that owns the change.
+
+1. Review the files and behavior changed in the task, including new, renamed and deleted files. Follow the affected flow across the browser, API, database and workers as applicable. Check the actual implementation and relevant tests.
+2. Update [architecture and routes](references/architecture.md) for changes to ownership, entry points or data flow. Update [features and controls](references/features.md) for changes to defaults, switches, prerequisites or effective behavior. Remove stale pointers from each affected page. Record local edits as local. Add a dated entry to [runtime observations](references/runtime.md) when you verify a change on the laptop or Render. Preserve the date and meaning of earlier observations.
+3. Check the file catalog with the command below. If the checkout's inventory or a file description changed, update any affected descriptions in `scripts/lookup.py`, run the same command with `--write-catalog`, and check again. The catalog includes laptop-only material. When working in a partial checkout, verify apparent deletions against the checkout used to maintain the catalog before regenerating it.
+4. When the plugin contents change, increment the version in `.codex-plugin/plugin.json` and reinstall the package from its local marketplace on the machine that uses it. Verify that Codex lists the new version as enabled and that a lookup from the returned installed path finds an affected entry. Keep credentials and private endpoint values out of the guide.
+5. In the task handoff, identify the references updated and any runtime state that still needs verification. If the change leaves all documented facts and paths accurate, report the review.
+
+Run these from the repository root. The first command checks the catalog. The last two refresh and verify the local installation after a guide change.
+
+~~~powershell
+python plugins/newsrec-context/skills/newsrec-guide/scripts/lookup.py --check-catalog
+codex plugin add newsrec-context@newsrec-local --json
+codex plugin list --marketplace newsrec-local --json
+~~~

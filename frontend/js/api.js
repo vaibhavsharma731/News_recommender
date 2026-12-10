@@ -32,6 +32,7 @@ const ConnectionManager = (() => {
     const badge = document.getElementById('connection-status-badge');
     if (!badge) return;
     badge.dataset.state = state;
+    badge.dataset.host = localOrigin() ? 'laptop' : 'cloud';
     const label = document.getElementById('connection-status-text');
     if (label) label.textContent = `${localOrigin() ? 'Local' : 'RDS'} · ${state === 'online' ? 'Online' : state === 'offline' ? 'Offline' : 'Checking'}`;
     badge.title = `${localOrigin() ? 'Local PostgreSQL' : 'AWS RDS'} status. Click to select cloud or local backend.`;
