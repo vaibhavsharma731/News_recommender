@@ -1,6 +1,6 @@
 # Project file catalog
 
-280 application, operations, research, configuration and local artifact paths.
+287 application, operations, research, configuration and local artifact paths.
 Paths are relative to the project root. The catalog omits the navigator itself. The lookup can enumerate installed dependencies, model caches, bytecode and Git internals by filename with --files and --all-files.
 
 ## Repository root
@@ -64,6 +64,16 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | api/production_server.py | Production ASGI entrypoint with protected editor mutations. |
 | api/server.py | FastAPI REST API — News Recommender Backend |
 | api/store_routing.py | Select the physical database before opening a session, including on worker threads. |
+
+## api/recommendations
+
+| Path | Contents |
+| --- | --- |
+| api/recommendations/__init__.py | Python package initializer. |
+| api/recommendations/cache.py | Process-local cache for recommendation responses. |
+| api/recommendations/contracts.py | HTTP request model and effective settings shared by recommendation paths. |
+| api/recommendations/enrichment.py | Optional entity and experimental relationship adjustments for eligible live stories. |
+| api/recommendations/live_story.py | Article-to-article retrieval, qualification, ranking and result evidence for the live pipeline. |
 
 ## data/articles_batches
 
@@ -253,13 +263,14 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | --- | --- |
 | frontend/js/admin.js | Administration UI for connections, storage, workers and AWS actions. |
 | frontend/js/api.js | ConnectionManager, selected API origin, admin session and request helpers. |
-| frontend/js/app.js | Role routing, operator masthead, Overview statistics, connection mode labels and dataset selection. |
+| frontend/js/app.js | Role routing, operator masthead, connection mode labels and dataset selection. |
 | frontend/js/archive_navigator.js | Date, filter and pagination state within a dataset archive. |
 | frontend/js/editor.js | Editor Studio upload, manual entry, preprocessing and job polling. |
 | frontend/js/evaluator.js | Recommendation evaluation cards and comparison interactions. |
 | frontend/js/hero.js | Hero panel and its data rendering. |
 | frontend/js/hybrid_lab.js | Live Hybrid Lab controls, request payload, timings and explanations. |
 | frontend/js/monitoring.js | Monitoring dashboard, timings, execution records and storage. |
+| frontend/js/overview.js | Overview registry counts, recent articles, processing history and navigation shortcuts. |
 | frontend/js/state.js | Shared browser session state and defaults. |
 | frontend/js/tabs.js | Discovery tabs, article lists, news and search. |
 | frontend/js/ui.js | Shared rendering and article evidence drawer. |
@@ -407,6 +418,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | tests/test_precompute_batching.py | Regression coverage includes test_batched_group_matches_per_article_reference, test_reverse_batches_pairs_across_source_articles. |
 | tests/test_production_server.py | Regression coverage includes test_recommend_reaches_request_validation_without_operator_token, test_reader_and_static_routes_remain_available. |
 | tests/test_schema_isolation_regression.py | Regression coverage includes test_schema_does_not_leak_between_threads, test_schema_survives_commit_and_recheckout. |
+| tests/test_search_bounds.py | Regression coverage includes test_bounds_query_count_and_store_isolation. |
 | tests/test_section_taxonomy.py | Regression coverage includes test_safe_normalization, test_identity_does_not_collapse_distinct_business_beats. |
 | tests/test_split_storage.py | Regression coverage includes test_default_dataset_routes_to_cached_storage, test_default_reader_status_is_empty_until_supabase_dataset_exists. |
 | tests/test_stage2_regression.py | Regression coverage includes test_quota_scaling, test_dense_only_rank_restriction. |

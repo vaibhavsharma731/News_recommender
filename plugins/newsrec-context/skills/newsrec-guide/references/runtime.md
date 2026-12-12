@@ -1,5 +1,11 @@
 # Runtime observations and evidence
 
+## Code reorganization checks, 12 December 2026
+
+The laptop ran all 213 Python tests across the single-store, local CPU, seeded archive and split-store configurations using disposable PostgreSQL databases. FastAPI generated the same OpenAPI document for all 48 paths as commit `788941a`. On the same SQL fixture, fetching maximum views and publication date took two queries on the first lookup before the change and one afterward. A repeat lookup used zero queries in both versions. `tests/test_search_bounds.py` covers the query count, empty tables and isolation between stores.
+
+Chromium exercised Overview, Monitoring and Settings with controlled API responses at 1440 and 390 pixels. Reader markup matched the earlier release at both widths. The largest screenshot difference was two intensity levels per color channel.
+
 ## Operator UI release, 11 December 2026
 
 The laptop browser check used the release frontend with controlled API responses for both dataset types, telemetry, a registry outage and Settings authorization. Chromium exercised Overview, Monitoring and the operator dashboard at 1440 and 390 pixels. Reader markup and screenshots were compared against the pre-redesign frontend at both widths. Additional layout checks covered 320, 768 and 1024 pixels. The administrative test used a local fixture token.

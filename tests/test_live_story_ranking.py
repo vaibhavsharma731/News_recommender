@@ -130,8 +130,8 @@ def test_live_lab_measures_each_run_and_skips_disabled_work(live_dataset, monkey
     def forbidden(*args, **kwargs):
         pytest.fail("A disabled stage ran")
 
-    monkeypatch.setattr("api.server.ConfidenceCalibrator", forbidden)
-    monkeypatch.setattr("api.server.mmr", forbidden)
+    monkeypatch.setattr("api.recommendations.live_story.ConfidenceCalibrator", forbidden)
+    monkeypatch.setattr("api.recommendations.live_story.mmr", forbidden)
     response = client.post("/api/recommend", json={**body, "use_boosts": False,
                                                     "diversify": False, "calibrate": False})
     assert response.status_code == 200

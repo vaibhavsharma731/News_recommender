@@ -1,25 +1,25 @@
 # 📰 Indian Express AI News Recommendation Platform (NewsRec v2.0)
 
 > **High-Precision Multi-Modal News Recommendation System**  
-> Powered by **FastAPI + PostgreSQL/pgvector + BGE-Small (384-D) + BGE Cross-Encoder + Okapi BM25**.
+> Powered by **FastAPI + PostgreSQL/pgvector + BGE-Small (384-D) + MiniLM cross-encoder + Okapi BM25**.
 
 ---
 
 ## ⚡ Overview
 
-The **NewsRec v2.0** engine delivers real-time, personalized, and editorially grounded news recommendations for the *Indian Express* digital newsroom.
+The Indian Express newsroom can read saved recommendations for a cached dataset, rank related stories in a live archive, or run a text search. The dataset registry selects the pipeline.
 
-It combines lexical keyword retrieval (**Okapi BM25**), dense semantic vector retrieval (**BAAI/bge-small-en-v1.5, 384-D**), and a deep Transformer Cross-Encoder reranker (**BAAI/bge-reranker-base**) into a unified ranking cascade with editorial boosting, Maximum Marginal Relevance (MMR) diversification, and Platt-scaled calibrated confidence scores.
+Cached ingestion combines lexical keyword retrieval (**Okapi BM25**), dense semantic vector retrieval (**BAAI/bge-small-en-v1.5, 384-D**), and a deep Transformer Cross-Encoder reranker (**cross-encoder/ms-marco-MiniLM-L4-v2**) into a unified ranking cascade with editorial boosting, Maximum Marginal Relevance (MMR) diversification, and Platt-scaled calibrated confidence scores.
 
 ### Key Architectural Highlights
 
-- **384-Dimensional Dense Embeddings (Pipeline C)**: Migrated from 768-D to 384-D (`BAAI/bge-small-en-v1.5`), yielding a **50% storage reduction**, **2× faster vector scans**, and sharper topical clustering without semantic drift.
+- **384-Dimensional Dense Embeddings (Pipeline C)**: Both active pipelines store 384-dimensional vectors produced by `BAAI/bge-small-en-v1.5`.
 - **Candidate Quota Architecture (12 RRF + 5 Dense + 3 BM25)**: Ensures balanced multi-modal representation across cross-encoder scoring pools, preventing dense or lexical mono-cultures.
 - **Calibrated Tri-Modal Scoring Blend**:
   $$\text{Relevance} = 0.55 \cdot \text{Reranker}_{\text{prob}} + 0.15 \cdot \text{BM25}_{\text{norm}} + 0.30 \cdot \text{Dense}_{\text{norm}}$$
 - **Strategy E Beat-Aware Domain Multipliers**: Distinguishes **Umbrella beats** (e.g. *cities*, *world*, *india*) from **Focused beats** (e.g. *explained*, *business*, *technology*, *lifestyle*), preventing local municipal drift while reinforcing domain-specific reporting depth.
 - **Signal Corroboration**: Evaluates multi-modal signal consensus (BM25, Dense, Cross-Encoder) to award agreement adjustments (1 to 3 signals corroborated).
-- **Dual Pipeline Reader View**: Seamlessly switch between the **Active 384-D Engine** and the **Historical 768-D Archive** directly from the frontend UI with category-filtered reader exploration.
+- **Dual Pipeline Reader View**: Reader provides separate workspaces for saved recommendations and live archive retrieval.
 - **Reverse-Push Incremental Ingestion**: When new batches are uploaded, old articles are automatically and symmetrically refreshed without requiring a full corpus rebuild.
 
 ---
@@ -79,18 +79,18 @@ The reranker loads on its first use. Restarting the server returns it to models 
 
 ## ⚙️ Core Tunables & Configuration (`config.py`)
 
-All production hyperparameters are centrally controlled in [`config.py`](file:///d:/indian%20express/Recommendation%20system/news%20recommender%20base/config.py):
+All production hyperparameters are centrally controlled in [`config.py`](config.py):
 
 | Parameter | Current Value | Description |
 |---|:---:|---|
 | `EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | 384-d unit-normalized dense embeddings (pinned SHA `5c38ec7c...`) |
 | `EMBEDDING_DIM` | `384` | Dense vector dimension stored in PostgreSQL `vector(384)` |
-| `RERANKER_MODEL` | `BAAI/bge-reranker-base` | Transformer Cross-Encoder for pair scoring (pinned SHA `2cfc18c9...`) |
+| `RERANKER_MODEL` | `cross-encoder/ms-marco-MiniLM-L4-v2` | Transformer Cross-Encoder for pair scoring (pinned SHA `777b2f36...`) |
 | `WEIGHT_RERANK` | `0.55` | Primary weight assigned to Cross-Encoder probability |
 | `WEIGHT_BM25` | `0.15` | Weight for Okapi BM25 keyword score |
 | `WEIGHT_DENSE` | `0.30` | Weight for dense cosine similarity |
 | `N_RETRIEVE` | `50` | Initial retrieval candidate count per branch |
-| `N_CANDIDATES` | `20` | Total candidates fed into the Cross-Encoder |
+| `N_CANDIDATES` | `40` | Total candidates fed into the Cross-Encoder |
 | `RRF_K` | `60` | Reciprocal Rank Fusion smoothing constant |
 | `TOP_K` | `10` | Final recommendations surfaced to readers |
 | `MMR_LAMBDA` | `0.91` | Diversity trade-off parameter (relevance vs novelty) |
@@ -103,53 +103,39 @@ All production hyperparameters are centrally controlled in [`config.py`](file://
 
 ---
 
-## 🏗️ Project Layout
+## Finding your way through the code
 
-```
-News_recommender/
-├── api/
-│   ├── server.py              # FastAPI endpoints (Dual serving path, precomputed + live fallback)
-│   ├── editor_routes.py       # Ingestion endpoints (CSV upload, jobs, status)
-│   └── dataset_routes.py      # Dataset/schema management endpoints
-├── db/
-│   ├── connection.py          # SQLAlchemy engine, pooled connections, declarative schema migrations
-│   ├── models.py              # Articles, recommendations, ingestion jobs, datasets ORM models
-│   ├── repository.py          # Unified SQL queries, batch inserts, and trending section lookups
-│   ├── dataset_repository.py  # Multi-dataset schema isolation CRUD
-│   └── pipeline.py            # End-to-end ingestion pipeline, reverse-push, precomputation
-├── frontend/
-│   ├── index.html             # Single-page UI shell
-│   ├── css/                   # Modular CSS files (tabs, theme, cards, modal, typography)
-│   └── js/                    # Vanilla JS client modules (api, state, tabs, editor, evaluator, app)
-├── src/
-│   ├── data_loader.py         # Authoritative text cleaner: NFKC, dedup, sentence token-budgeting
-│   ├── retrieval.py           # Okapi BM25, Indian-entity fuzzy correction, 384-D DenseIndex, RRF
-│   ├── reranker.py            # Budget-safe Cross-Encoder pair inference (512 token budget)
-│   ├── scoring.py             # Canonical scoring cascade: norm, blend, boost_parts, mmr
-│   ├── evidence.py            # Deterministic, zero-LLM editorial evidence and explainability cards
-│   ├── calibration.py         # Platt scaling calibrator fitting probabilities to confidence bands
-│   ├── recommender.py         # In-memory Recommender engine for live search and user history
-│   └── model_registry.py      # Thread-safe singleton model cache (local/remote fallback)
-├── monitoring/                # Resource monitor and stage timer utilities
-├── tests/                     # Comprehensive test suites (Pipeline C, Strategy E, isolation, regression)
-├── config.py                  # Single source of truth for all pipeline tunables and version hash
-├── evaluate.py                # Standalone evaluation & validation script
-└── requirements.txt           # Production Python dependencies
+| If you want to understand… | Start here |
+| --- | --- |
+| How the app starts and selects a backend or database | [Laptop API](api/server.py), [Render entry point](api/production_server.py), [store routing](api/store_routing.py) |
+| What a recommendation request accepts and what gets cached | [Request fields and feature switches](api/recommendations/contracts.py), [response cache](api/recommendations/cache.py), [HTTP handler](api/server.py) |
+| Why a live article was selected and how its score changed | [Retrieval, eligibility, baseline scoring and evidence](api/recommendations/live_story.py), [optional entity and Level 2 adjustments](api/recommendations/enrichment.py), [candidate queries](db/repository.py) |
+| How saved recommendations are built and refreshed | [Editor routes](api/editor_routes.py), [ingestion and reverse updates](db/pipeline.py), [shared scoring functions](src/scoring.py) |
+| Where a browser interaction goes | [Page shell and script order](frontend/index.html), [role navigation](frontend/js/app.js), [Overview](frontend/js/overview.js), [API client](frontend/js/api.js) |
+| Which settings, models and tests apply | [Configuration](config.py), [feature switches and prerequisites](plugins/newsrec-context/skills/newsrec-guide/references/features.md), [tests](tests/) |
+| Which dependencies to install | [Development and local inference](requirements.txt), [Render serving dependencies](requirements-serving.txt) |
+
+The [NewsRec guide](plugins/newsrec-context/skills/newsrec-guide/SKILL.md) indexes the repository and includes a symbol lookup. Its [architecture map](plugins/newsrec-context/skills/newsrec-guide/references/architecture.md) traces both pipelines from the browser to storage.
+
+## How an article request reaches its results
+
+```mermaid
+flowchart TD
+    A["POST /api/recommend"] --> B["Resolve dataset, check response cache"]
+    B -->|Cache hit| R["Return results"]
+    B -->|Miss or fresh live run| C{"Dataset pipeline"}
+    C -->|Cached| D{"Eligible for saved results?"}
+    D -->|Yes| E["Read precomputed rows"]
+    D -->|No| F["In-memory or database-backed ranking"]
+    C -->|Live| G["Retrieve candidates from the archive"]
+    G --> H["Qualify stories and score eligible candidates"]
+    H --> I["Apply requested enrichment, diversity and calibration"]
+    E --> R
+    F --> R
+    I --> R
 ```
 
----
-
-## 🔄 Dual-Path Recommendation Engine
-
-The system operates on an intelligent **dual-serving path**:
-
-1. **Fast Path (< 5ms)**:
-   - When a user views an article without search filters, recommendations are served directly from the precomputed PostgreSQL table `article_recommendations` (or `article_recommendations_768d` if the reader toggles the 768-D model switcher).
-   - Serves pre-calculated Cross-Encoder scores, calibrated Platt confidence, multi-signal evidence cards, and boost breakdowns instantly.
-
-2. **Live Dynamic Path**:
-   - Fires during real-time free-text search queries, user browsing history personalization, or custom section filters.
-   - Executes live Okapi BM25 + in-memory Dense vector scan → RRF → Cross-Encoder reranking → MMR diversification.
+Cached ingestion computes article recommendations in advance. A standard cached article request reads saved ranks, confidence and evidence. The live article path works with stored vectors, lexical signals and editorial links. It can run with inference workers inactive. Free-text search follows a separate path because a dense search needs an embedding for the new query.
 
 ---
 
@@ -188,8 +174,7 @@ python scripts/benchmark_live_story.py --dataset <dataset-id> --article-id <id> 
 python scripts/evaluate_live_judgments.py judgments.jsonl
 ```
 
-Architecture reference:
-- [`AGENTS.md`](file:///d:/indian%20express/Recommendation%20system/news%20recommender%20base/AGENTS.md): Authoritative engineering and architectural specification memory.
+See the [repository instructions](AGENTS.md) for maintaining the NewsRec guide when a component changes.
 
 ---
 

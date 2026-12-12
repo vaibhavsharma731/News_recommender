@@ -1,6 +1,6 @@
 /**
  * app.js — Main Newsroom Application Orchestrator.
- * Coordinates global header, collapsible sidebar, Overview dashboard, theme, and role routing.
+ * Coordinates newsroom startup, the header, role navigation and dataset selection.
  */
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -284,7 +284,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (live && datasets.length && !State.get().activePrecompDataset && State.get().activeTab === 'similar') {
       Tabs.switchTab('hybrid-lab');
     }
-    if (currentRole === 'overview') refreshOverview();
+    if (currentRole === 'overview') Overview.refresh();
   };
 
   for (const select of [precompSelectSidebar, precompSelectTab, liveSelectTab]) {
@@ -391,87 +391,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     Tabs.reloadCurrentTab();
   }
 
-  // ─── 5. HOME WORKSPACE LAUNCHER & RECENT STORIES ────────────────────────────
-  let overviewRequest = 0;
-  async function refreshOverview() {
-    const request = ++overviewRequest;
-    try {
-      const activeDs = State.get().activePrecompDataset || State.get().activeLiveDataset || '';
-      const [dsRes, recRes, recentArtsRes] = await Promise.all([
-        Api.listDatasets().catch(() => null),
-        Api.monitoringRecords({ page: 1, perPage: 5 }).catch(() => null),
-        activeDs ? Api.articles({ dataset: activeDs, sort: 'newest', perPage: 6 }).catch(() => null) : Promise.resolve({ articles: [] }),
-      ]);
-      if (request !== overviewRequest) return;
-      const datasets = dsRes?.datasets || [];
-      const cached = datasets.filter(d => d.pipeline_type === 'cached');
-      const live = datasets.filter(d => d.pipeline_type === 'live');
-      const unavailable = dsRes?.unavailable_stores || [];
-      const countsComplete = dsRes && !unavailable.length && datasets.every(d => !d.error && Number.isFinite(d.article_count));
-      const totalArticles = datasets.reduce((sum, d) => sum + (Number(d.article_count) || 0), 0);
-      const resolvedActive = activeDs || datasets[0]?.id || 'None';
-
-      const setEl = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
-      setEl('ov-cached-count', dsRes && !unavailable.includes('cached') ? String(cached.length) : '—');
-      setEl('ov-live-count', dsRes && !unavailable.includes('live') ? String(live.length) : '—');
-      setEl('ov-total-articles', countsComplete ? totalArticles.toLocaleString() : '—');
-      setEl('ov-active-dataset-name', !dsRes ? 'Dataset registry unavailable' : countsComplete ? 'Across registered datasets' : 'Some dataset counts unavailable');
-
-      const recentBox = document.getElementById('home-recent-articles-list');
-      const arts = recentArtsRes?.articles || [];
-      if (recentBox) {
-        if (!arts.length) {
-          const message = !recentArtsRes ? 'Recent articles are unavailable.' : activeDs ? 'No articles in this dataset yet.' : 'Select a dataset to see recent articles.';
-          recentBox.innerHTML = `<div class="home-recent-empty">${message}</div>`;
-        } else {
-          recentBox.replaceChildren();
-          arts.forEach(art => {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'home-recent-row';
-            const title = document.createElement('span');
-            title.className = 'home-recent-title';
-            title.textContent = art.title || 'Untitled article';
-            const meta = document.createElement('span');
-            meta.className = 'home-recent-meta';
-            meta.textContent = [art.section, formatEditorialDate(art.date)].filter(Boolean).join(' · ');
-            btn.append(title, meta);
-            btn.addEventListener('click', () => {
-              const isLiveTarget = resolvedActive && live.some(d => d.id === resolvedActive) && !cached.some(d => d.id === resolvedActive);
-              window.setAppRole?.('reader');
-              if (isLiveTarget) {
-                Tabs.switchTab('hybrid-lab');
-                HybridLab.selectArticle(art);
-              } else {
-                Tabs.selectArticle(art);
-              }
-            });
-            recentBox.append(btn);
-          });
-        }
-      }
-
-      const tbody = document.getElementById('ov-recent-activity-body');
-      const records = recRes?.records || [];
-      if (tbody) {
-        if (!records.length) {
-          tbody.innerHTML = `<tr><td colspan="4" class="home-recent-empty">${recRes ? 'No recent processing jobs recorded.' : 'Processing history is unavailable.'}</td></tr>`;
-        } else {
-          tbody.innerHTML = records.map(r => {
-            const stClass = r.status === 'completed' ? 'status-completed' : (r.status === 'failed' ? 'status-failed' : 'status-running');
-            return `<tr>
-              <td><strong style="font-family:var(--font-mono);font-size:0.78rem;">${escHtml(r.job_type || r.id)}</strong></td>
-              <td>${escHtml(r.dataset_id || '—')}</td>
-              <td><span class="status-badge ${stClass}">${escHtml(r.status || 'unknown')}</span></td>
-              <td style="font-family:var(--font-mono);">${escHtml(r.articles_total != null ? String(r.articles_total) : '—')}</td>
-            </tr>`;
-          }).join('');
-        }
-      }
-    } catch (_) {}
-  }
-
-  // ─── 6. SYSTEM INITIALIZATION ───────────────────────────────────────────────
+  // ─── 5. SYSTEM INITIALIZATION ───────────────────────────────────────────────
   const loadingOverlay = document.getElementById('loading-overlay');
   const appContainer = document.getElementById('app');
   const loadingText = document.getElementById('loading-text');
@@ -534,7 +454,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       Hero.init().catch(e => console.warn('Hero init skipped:', e.message));
       Editor.init().catch(e => console.warn('Editor init skipped:', e.message));
       if (typeof AdminControl !== 'undefined') AdminControl.init();
-      refreshOverview();
     }, 50);
 
     async function refreshReaderStatus() {
@@ -606,7 +525,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       if (isOverview) {
         updateEdition();
-        refreshOverview();
+        Overview.refresh();
       } else if (isEditor) {
         Editor.refreshDbHealth();
       } else if (isSearch) {
@@ -653,29 +572,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       setAppRole('overview');
     });
 
-    // Home Search Bar & Task Launcher Shortcuts
-    document.getElementById('home-search-form')?.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const input = document.getElementById('home-search-input');
-      const q = (input?.value || '').trim();
-      const searchInput = document.getElementById('search-query-input');
-      if (searchInput && q) searchInput.value = q;
-      setAppRole('search');
-      if (q) Tabs.performSearch(q);
-    });
-
-    document.getElementById('ov-btn-precomp')?.addEventListener('click', () => {
-      Tabs.switchTab('similar');
-      setAppRole('reader');
-    });
-    document.getElementById('ov-btn-live')?.addEventListener('click', () => {
-      setAppRole('reader');
-      Tabs.switchTab('hybrid-lab');
-    });
-    document.getElementById('ov-btn-data')?.addEventListener('click', () => setAppRole('editor'));
-    document.getElementById('ov-goto-discover')?.addEventListener('click', () => setAppRole('reader'));
-    document.getElementById('ov-goto-perf')?.addEventListener('click', () => setAppRole('monitor'));
-
+    Overview.bindNavigation(setAppRole);
     btnEmptyGotoEditor?.addEventListener('click', () => setAppRole('editor'));
 
     // Also sync header when Data Studio switches between Cached & Live
