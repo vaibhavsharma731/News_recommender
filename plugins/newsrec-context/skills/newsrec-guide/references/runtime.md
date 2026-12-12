@@ -1,5 +1,9 @@
 # Runtime observations and evidence
 
+## Operator status and motion checks, 12–13 December 2026
+
+On the laptop, Chromium captured 40 baseline and 84 updated views at 1440 and 390 pixels using controlled API responses. Walkthroughs covered both Data pipelines, stale telemetry and recovery, simultaneous requests, an unavailable registry, protected Settings, and the separate Reader and Search surfaces. Reduced-motion mode retained the active request count. The [browser capture index](../../../../../docs/operator-ui-audit.md) groups the evidence by feature. The 213 Python tests passed across four disposable PostgreSQL configurations. These checks describe the tested checkout. Read Render deployment history for production status.
+
 ## Code reorganization checks, 12 December 2026
 
 The laptop ran all 213 Python tests across the single-store, local CPU, seeded archive and split-store configurations using disposable PostgreSQL databases. FastAPI generated the same OpenAPI document for all 48 paths as commit `788941a`. On the same SQL fixture, fetching maximum views and publication date took two queries on the first lookup before the change and one afterward. A repeat lookup used zero queries in both versions. `tests/test_search_bounds.py` covers the query count, empty tables and isolation between stores.

@@ -1,6 +1,6 @@
 # Project file catalog
 
-287 application, operations, research, configuration and local artifact paths.
+291 application, operations, research, configuration and local artifact paths.
 Paths are relative to the project root. The catalog omits the navigator itself. The lookup can enumerate installed dependencies, model caches, bytecode and Git internals by filename with --files and --all-files.
 
 ## Repository root
@@ -219,6 +219,8 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | Path | Contents |
 | --- | --- |
 | docs/LIVE_ENTITY_L2.md | Live entity intelligence and the experimental 5-class ranker |
+| docs/operator-ui-audit.md | Visual inventory of operator controls, request and job states, and desktop and mobile captures. |
+| docs/operator-ui-captures.pdf | Bookmarked desktop and mobile screenshots before and after the operator UI changes. |
 | docs/PRECOMPUTE_PERFORMANCE.md | Precompute pipeline performance |
 
 ## frontend/css
@@ -236,6 +238,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/css/hero.css | Styles for hero. |
 | frontend/css/layout.css | Styles for layout. |
 | frontend/css/monitoring.css | Styles for monitoring. |
+| frontend/css/operations.css | Operator Data workspace, request traffic, job stages, stale readings and reduced-motion styles. |
 | frontend/css/rightpanel.css | Styles for rightpanel. |
 | frontend/css/search.css | Styles for search. |
 | frontend/css/sidebar.css | Styles for sidebar. |
@@ -269,8 +272,9 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/js/evaluator.js | Recommendation evaluation cards and comparison interactions. |
 | frontend/js/hero.js | Hero panel and its data rendering. |
 | frontend/js/hybrid_lab.js | Live Hybrid Lab controls, request payload, timings and explanations. |
-| frontend/js/monitoring.js | Monitoring dashboard, timings, execution records and storage. |
+| frontend/js/monitoring.js | Process sampling, stale readings, execution history and individual run details, latency and storage. |
 | frontend/js/overview.js | Overview registry counts, recent articles, processing history and navigation shortcuts. |
+| frontend/js/request_activity.js | Count overlapping browser API calls and display in-flight, settled and failed transfers in the operator masthead. |
 | frontend/js/state.js | Shared browser session state and defaults. |
 | frontend/js/tabs.js | Discovery tabs, article lists, news and search. |
 | frontend/js/ui.js | Shared rendering and article evidence drawer. |

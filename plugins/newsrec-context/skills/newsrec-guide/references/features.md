@@ -22,9 +22,11 @@ Read `config.py` for defaults, `render.yaml` for blueprint overrides, the select
 
 ## Operator controls
 
-- Overview shows separate Saved and Live dataset counts and the combined article count. A registry outage or partial article count displays a dash. Recent processing and article panels distinguish empty results from request errors.
-- Monitoring opens with manual refresh. The optional five-second switch polls process resources and live-query latency while Monitoring is open. Manual refresh also reloads storage and filtered history. A duration trend needs two timed runs. A run comparison needs two selected records. A split deployment exposes the database selector.
-- Settings opens in a locked state for a fresh browser tab. Unlocking calls the backend authorization endpoint before revealing protected controls. Its refresh button requests a billing refresh. The backend profile determines the storage labels.
+- Overview shows separate Saved and Live dataset counts and the combined article count. The registry shows when it is loading or unavailable. Missing article counts render as unknown and identify partial coverage. Recent processing and article panels distinguish empty results from request errors.
+- The operator masthead shows the API destination, concurrent client requests and the outcome of the last group. Motion starts after 180 ms and stops when the group settles. Reduced-motion mode keeps the counts and labels. Health checks provide separate backend, storage and worker indicators. When both workers are configured and only one is online, the worker indicator shows partial availability and its tooltip lists each role.
+- The Data workspace reports saved and live job stages from backend polling. Work can be queued, running, done, reused, skipped, failed or cancelled. Progress stays indeterminate until the job supplies a percentage. Combined embedding and entity work can advance both stages together.
+- Monitoring opens with manual refresh. The optional five-second switch polls process resources and live-query latency while Monitoring is open. Manual refresh also reloads storage and filtered history. A duration trend needs two timed runs. Inspect a single execution for its stages. A failed resource sample keeps the previous timestamp visible with a failure label until sampling recovers. A split deployment exposes the database selector.
+- Settings opens in a locked state for a fresh browser tab. Unlocking calls the backend authorization endpoint before revealing protected controls. Its refresh button requests a billing refresh. Worker configuration, health and reachability have separate labels. Failed control refreshes flag the last readings. The backend profile determines the storage labels.
 
 ## Components visible only on particular paths
 

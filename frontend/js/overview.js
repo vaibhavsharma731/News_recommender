@@ -3,6 +3,9 @@ const Overview = (() => {
   let overviewRequest = 0;
   async function refresh() {
     const request = ++overviewRequest;
+    const view = document.getElementById('overview-view');
+    view.setAttribute('aria-busy', 'true');
+    document.getElementById('ov-active-dataset-name').textContent = 'Checking registered datasets…';
     try {
       const activeDataset = State.get().activePrecompDataset || State.get().activeLiveDataset || '';
       const [registry, history, articleResponse] = await Promise.all([
@@ -16,6 +19,7 @@ const Overview = (() => {
       const live = datasets.filter(d => d.pipeline_type === 'live');
       const unavailable = registry?.unavailable_stores || [];
       const countsComplete = registry && !unavailable.length && datasets.every(d => !d.error && Number.isFinite(d.article_count));
+      view.dataset.registry = countsComplete ? 'complete' : registry ? 'partial' : 'unavailable';
       const totalArticles = datasets.reduce((sum, d) => sum + (Number(d.article_count) || 0), 0);
       const datasetId = activeDataset || datasets[0]?.id || 'None';
 
@@ -30,6 +34,8 @@ const Overview = (() => {
       renderActivity(history);
     } catch (error) {
       console.warn('Overview refresh failed', error);
+    } finally {
+      if (request === overviewRequest) view.removeAttribute('aria-busy');
     }
   }
 
@@ -76,11 +82,10 @@ const Overview = (() => {
         tbody.innerHTML = `<tr><td colspan="4" class="home-recent-empty">${history ? 'No recent processing jobs recorded.' : 'Processing history is unavailable.'}</td></tr>`;
       } else {
         tbody.innerHTML = records.map(r => {
-          const stClass = r.status === 'completed' ? 'status-completed' : (r.status === 'failed' ? 'status-failed' : 'status-running');
           return `<tr>
             <td><strong style="font-family:var(--font-mono);font-size:0.78rem;">${escHtml(r.job_type || r.id)}</strong></td>
             <td>${escHtml(r.dataset_id || '—')}</td>
-            <td><span class="status-badge ${stClass}">${escHtml(r.status || 'unknown')}</span></td>
+            <td><span class="status-badge" data-state="${escHtml(r.status || 'unknown')}">${escHtml(r.status || 'unknown')}</span></td>
             <td style="font-family:var(--font-mono);">${escHtml(r.articles_total != null ? String(r.articles_total) : '—')}</td>
           </tr>`;
         }).join('');

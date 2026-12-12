@@ -41,9 +41,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   const updateEdition = () => { editionDate.textContent = editionFormat.format(new Date()); };
   updateEdition();
 
-  function showModelState({state, backend, device}) {
+  function showModelState({state, backend, device, workers}) {
     const remoteGpu = /cuda|gpu|tesla|nvidia/i.test(device || '');
-    ConnectionManager.updateWorkerIndicator(state === 'ready' && backend === 'remote', state);
+    ConnectionManager.updateWorkerIndicator(workers, state, backend);
     const provider = backend === 'local' ? 'Local CPU' : remoteGpu ? 'Remote GPU' : 'Remote worker';
     const labels = {
       off: ['Model Off', 'Enable neural search and ingestion. Live article-to-article retrieval works with models off.'],
@@ -480,10 +480,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         : 'overview';
       currentRole = normalized;
       const app = document.getElementById('app');
-      const desk = ['overview', 'monitor', 'admin'].includes(normalized);
+      const desk = ['overview', 'editor', 'monitor', 'admin'].includes(normalized);
       if (desk) app.dataset.desk = normalized;
       else delete app.dataset.desk;
-      const masthead = desk || normalized === 'editor';
+      const masthead = desk;
       app.toggleAttribute('data-masthead', masthead);
       document.getElementById('nav-btn-overview').textContent = masthead ? 'Overview' : 'Home';
       document.getElementById('role-btn-monitor').textContent = masthead ? 'Monitoring' : 'Monitor';

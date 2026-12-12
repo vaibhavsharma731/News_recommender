@@ -232,6 +232,7 @@ const Editor = (() => {
         editorViewEl.dataset.dataSection = sec;
         dataSectionNav.querySelectorAll('.data-section-tab').forEach(b => {
           b.classList.toggle('active', b === tab);
+          b.setAttribute('aria-pressed', String(b === tab));
         });
       });
     }
@@ -441,6 +442,8 @@ const Editor = (() => {
     const isPrecomp = type !== 'live';
     dom.btnTabCached?.classList.toggle('active', type === 'cached');
     dom.btnTabLive?.classList.toggle('active', type === 'live');
+    dom.btnTabCached?.setAttribute('aria-pressed', String(isPrecomp));
+    dom.btnTabLive?.setAttribute('aria-pressed', String(!isPrecomp));
     dom.panelPrecomp?.classList.toggle('hidden', !isPrecomp);
     dom.panelLive?.classList.toggle('hidden', isPrecomp);
     if (isPrecomp) {
@@ -890,19 +893,37 @@ const Editor = (() => {
     }
   }
 
-  function renderLiveStages(card, stage, status = 'processing', empty = false, entityStatus = '') {
-    const nodes = Array.from(card.querySelectorAll('[data-live-stage]'));
-    const matchesStage = node => node.dataset.liveStage.split(' ').includes(stage);
-    const current = nodes.findIndex(matchesStage);
+  function showProgress(fill, label, percent) {
+    const track = fill.parentElement;
+    const known = Number.isFinite(percent);
+    const value = known ? Math.max(0, Math.min(100, percent)) : 0;
+    fill.style.width = `${value}%`;
+    label.textContent = known ? `${value}%` : 'Awaiting update';
+    if (known) track.setAttribute('aria-valuenow', String(value));
+    else track.removeAttribute('aria-valuenow');
+  }
+
+  function showStage(node, state) {
+    node.dataset.state = state;
+    node.classList.toggle('active', state === 'Running');
+    node.classList.toggle('done', state === 'Done');
+    node.querySelector('.node-status').textContent = state;
+  }
+
+  function renderLiveStages(card, stage, status = 'pending', empty = false, entityStatus = '') {
+    card.dataset.state = status;
+    const nodes = [...card.querySelectorAll('[data-live-stage]')];
+    const matches = node => node.dataset.liveStage.split(' ').includes(stage);
+    const current = nodes.findIndex(matches);
     nodes.forEach((node, index) => {
-      const entityLabel = node.dataset.liveStage.split(' ').includes('ENTITY') && entityStatus;
-      const skipped = (empty && index > 0) || Boolean(entityLabel);
-      const done = !skipped && (status === 'completed' || index < current);
-      const active = status === 'processing' && matchesStage(node);
-      node.classList.toggle('active', active);
-      node.classList.toggle('done', done);
-      node.querySelector('.node-status').textContent = entityLabel || (skipped ? 'Skipped' : done ? 'Done' :
-        active ? 'Running' : status === 'failed' && matchesStage(node) ? 'Failed' : 'Waiting');
+      let state = 'Waiting';
+      if (entityStatus && node.dataset.liveStage.split(' ').includes('ENTITY')) state = entityStatus;
+      else if (empty && index > 0) state = 'Skipped';
+      else if (status === 'completed' || index < current) state = 'Done';
+      else if (matches(node)) {
+        state = {processing: 'Running', running: 'Running', failed: 'Failed', cancelled: 'Cancelled', pending: 'Queued'}[status] || 'Waiting';
+      }
+      showStage(node, state);
     });
   }
 
@@ -926,8 +947,7 @@ const Editor = (() => {
         Uploading &amp; validating <strong>${escHtml(selectedLiveFile.name)}</strong>...
       `;
     }
-    if (dom.liveCsvProgressFill) dom.liveCsvProgressFill.style.width = '0%';
-    if (dom.liveCsvProgressPct) dom.liveCsvProgressPct.textContent = '0%';
+    showProgress(dom.liveCsvProgressFill, dom.liveCsvProgressPct, null);
     renderLiveStages(dom.liveCsvProgress, 'PARSE');
 
     showToast(`Uploading CSV to live dataset "${targetDs}"...`, 'info');
@@ -1013,8 +1033,7 @@ const Editor = (() => {
     }
     if (dom.livePrepProgress) dom.livePrepProgress.classList.remove('hidden');
     if (dom.livePrepStatusText) dom.livePrepStatusText.textContent = `Generating embeddings for dataset "${targetDs}"...`;
-    if (dom.livePrepProgressFill) dom.livePrepProgressFill.style.width = '0%';
-    if (dom.livePrepProgressPct) dom.livePrepProgressPct.textContent = '0%';
+    showProgress(dom.livePrepProgressFill, dom.livePrepProgressPct, null);
 
     try {
       const res = await Api.preprocessLive({ dataset: targetDs, batchSize, recomputeAll });
@@ -1038,6 +1057,8 @@ const Editor = (() => {
     if (dom.logWindow) dom.logWindow.innerHTML = '';
     precompLogged.clear();
 
+    dom.visualizer.dataset.state = 'pending';
+    showProgress(dom.progressFill, dom.progressPct, null);
     resetPipelineNodes();
     appendPrecompLog(`[Pipeline Started] Task ${jobId} initiated in PostgreSQL.`);
 
@@ -1059,6 +1080,7 @@ const Editor = (() => {
       }
     };
     const started = performance.now();
+    let lastStage = 'PARSE';
     let polling = false;
     precompPollInterval = setInterval(async () => {
       if (polling) return;
@@ -1066,11 +1088,11 @@ const Editor = (() => {
       try {
         const job = await Api.jobStatus(jobId, dataset);
         if (jobId !== activePrecompJobId) return;
-        if (dom.progressPct) dom.progressPct.textContent = `${job.progress_percent}%`;
-        if (dom.progressFill) dom.progressFill.style.width = `${job.progress_percent}%`;
+        dom.visualizer.dataset.state = job.status;
+        showProgress(dom.progressFill, dom.progressPct, job.status === 'completed' ? 100 : job.progress_percent);
 
         const rawMsg = job.message || '';
-        const stage = rawMsg.startsWith('STAGE:') ? rawMsg.slice(6).split('|')[0] : 'PARSE';
+        if (rawMsg.startsWith('STAGE:')) lastStage = rawMsg.slice(6).split('|')[0];
         const cleanMsg = rawMsg.includes('|') ? rawMsg.split('|')[1] : rawMsg;
 
         const finished = ['completed', 'failed', 'cancelled'].includes(job.status);
@@ -1078,11 +1100,11 @@ const Editor = (() => {
         controls.querySelectorAll('[data-device]').forEach(el =>
           el.classList.toggle('active', el.dataset.device === job.inference_device));
         deviceDetail.textContent = ({cpu: 'CPU inference', gpu: 'GPU inference',
-          remote_unknown: 'Remote inference ? device unreported', unknown: 'Device unreported',
+          remote_unknown: 'Remote inference · device unreported', unknown: 'Device unreported',
           idle: 'Between model calls'})[job.inference_device] || 'Awaiting device status';
         if (job.error === 'Cancellation requested') {
           cancel.disabled = true;
-          deviceDetail.textContent = 'Stopping after current operation?';
+          deviceDetail.textContent = 'Stopping after the current operation…';
         }
         const elapsed = finished ? job.duration_seconds : (performance.now() - started) / 1000;
         if (dom.statusMsg) dom.statusMsg.textContent = `${cleanMsg} · Elapsed ${formatDuration(elapsed)}`;
@@ -1091,12 +1113,12 @@ const Editor = (() => {
           appendPrecompLog(cleanMsg);
         }
 
-        updatePipelineNodes(stage);
+        updatePipelineNodes(lastStage, job.status);
 
         if (job.status === 'completed') {
           clearInterval(precompPollInterval);
           precompPollInterval = null;
-          setAllNodesDone();
+          dom.visualizer.querySelectorAll('.pipeline-node').forEach(node => showStage(node, 'Done'));
           if (dom.switchBtn) dom.switchBtn.dataset.completedDataset = dataset;
           const refreshed = job.refreshed_articles || 0;
           appendPrecompLog(`Completed in ${formatDuration(job.duration_seconds)}. ${cleanMsg}`);
@@ -1155,6 +1177,8 @@ const Editor = (() => {
         }
       } catch (e) {
         controls.querySelectorAll('[data-device]').forEach(el => el.classList.remove('active'));
+        if (jobId !== activePrecompJobId) return;
+        dom.visualizer.dataset.state = 'unavailable';
         deviceDetail.textContent = 'Device status unavailable';
         if (dom.statusMsg) dom.statusMsg.textContent = `Waiting for job status. ${e.message}`;
         console.warn('Precomp poll error:', e);
@@ -1208,6 +1232,7 @@ const Editor = (() => {
         if (liveRuns[jobId] !== run) return;
         // 404 means the job row is gone (server restart / cleared jobs).
         // Report it loudly instead of silently spinning forever.
+        ui.card.dataset.state = 'unavailable';
         run.misses += 1;
         if (run.misses >= 3) {
           setLiveStuck(run, ui, true, `job status unavailable (${err.message}) — server may have restarted; click to reset`);
@@ -1231,15 +1256,14 @@ const Editor = (() => {
       }
       run.stage = stage;
 
-      renderLiveStages(ui.card, stage, job.status === 'pending' ? 'processing' : job.status,
+      renderLiveStages(ui.card, stage, job.status === 'pending' && rawMsg.startsWith('STAGE:') ? 'processing' : job.status,
         kind === 'prep' && job.status === 'completed' && job.total_articles === 0,
         kind === 'csv' && job.status === 'completed' ? (detail.includes('GLiNER skipped') ? 'Skipped' : detail.includes('GLiNER reused') ? 'Reused' : '') : '');
 
       const spinnerHtml = `<span class="spinner" style="width:14px;height:14px;border:2px solid var(--border-color);border-top-color:var(--accent-primary);border-radius:50%;animation:spin 0.8s linear infinite;display:inline-block;vertical-align:middle;margin-right:6px;"></span>`;
 
-      if (ui.fill) ui.fill.style.width = `${pct}%`;
-      if (ui.pct) ui.pct.textContent = `${pct}%`;
-      const terminal = job.status === 'completed' || job.status === 'failed';
+      showProgress(ui.fill, ui.pct, pct);
+      const terminal = ['completed', 'failed', 'cancelled'].includes(job.status);
       if (ui.status && !terminal) {
         ui.status.innerHTML = `${spinnerHtml} <span>${escHtml(detail)}${count}</span>`;
       }
@@ -1260,7 +1284,7 @@ const Editor = (() => {
         appendLiveLog(ui, `[${stage}] ${detail} — ${pct}%`);
       }
 
-      if (job.status === 'completed' || job.status === 'failed') {
+      if (terminal) {
         if (livePollInterval) clearInterval(livePollInterval);
         if (liveTicker) clearInterval(liveTicker);
         livePollInterval = null;
@@ -1269,8 +1293,6 @@ const Editor = (() => {
         activeLiveJobId = null;
 
         const finishedAt = new Date();
-        if (ui.fill) ui.fill.style.width = job.status === 'completed' ? '100%' : ui.fill.style.width;
-        if (ui.pct && job.status === 'completed') ui.pct.textContent = '100%';
         if (ui.finishWrap) ui.finishWrap.classList.remove('hidden');
         if (ui.finish) ui.finish.textContent = finishedAt.toLocaleTimeString();
         if (ui.elapsed) ui.elapsed.textContent = formatDuration((finishedAt - run.startedAt) / 1000);
@@ -1308,11 +1330,11 @@ const Editor = (() => {
           window.refreshReaderAfterIngest?.('live', dataset);
 
         } else {
-          const failHtml = `<span style="color:#ef4444;">❌ Failed: ${escHtml(job.error || 'Job failed')}</span>`;
-          if (ui.status) ui.status.innerHTML = failHtml;
-          appendLiveLog(ui, `❌ FAILED — ${job.error || 'Job failed'}`);
-
-          showToast(`Live job failed: ${job.error}`, 'error');
+          const cancelled = job.status === 'cancelled';
+          const message = cancelled ? 'Job cancelled' : `Failed: ${job.error || 'Job failed'}`;
+          ui.status.textContent = message;
+          appendLiveLog(ui, message);
+          showToast(message, cancelled ? 'info' : 'error');
           if (dom.startLivePrepBtn) {
             dom.startLivePrepBtn.disabled = false;
             dom.startLivePrepBtn.textContent = '⚡ Run Live Preprocessing';
@@ -1325,17 +1347,10 @@ const Editor = (() => {
   }
 
   function resetPipelineNodes() {
-    ['node-parse', 'node-clean', 'node-storage', 'node-embed', 'node-rerank', 'node-reverse'].forEach(id => {
-      const el = document.getElementById(id);
-      if (el) {
-        el.className = 'pipeline-node';
-        const st = el.querySelector('.node-status');
-        if (st) st.textContent = 'Waiting';
-      }
-    });
+    dom.visualizer.querySelectorAll('.pipeline-node').forEach(node => showStage(node, 'Waiting'));
   }
 
-  function updatePipelineNodes(stage) {
+  function updatePipelineNodes(stage, status) {
     const stageMap = {
       'PARSE':     { curr: 'node-parse',   done: [] },
       'CLEAN':     { curr: 'node-clean',   done: ['node-parse'] },
@@ -1348,34 +1363,13 @@ const Editor = (() => {
       'COMPLETE':  { curr: null,           done: ['node-parse', 'node-clean', 'node-storage', 'node-embed', 'node-rerank', 'node-reverse'] },
     };
 
-    const conf = stageMap[stage] || stageMap['PARSE'];
-    conf.done.forEach(id => {
-      const el = document.getElementById(id);
-      if (el && !el.classList.contains('done')) {
-        el.className = 'pipeline-node done';
-        const st = el.querySelector('.node-status');
-        if (st) st.textContent = '✓ Done';
-      }
-    });
-
-    if (conf.curr) {
-      const el = document.getElementById(conf.curr);
-      if (el) {
-        el.className = 'pipeline-node active';
-        const st = el.querySelector('.node-status');
-        if (st) st.textContent = '⚡ Running...';
-      }
-    }
-  }
-
-  function setAllNodesDone() {
-    ['node-parse', 'node-clean', 'node-storage', 'node-embed', 'node-rerank', 'node-reverse'].forEach(id => {
-      const el = document.getElementById(id);
-      if (el) {
-        el.className = 'pipeline-node done';
-        const st = el.querySelector('.node-status');
-        if (st) st.textContent = '✓ Stored';
-      }
+    const conf = stageMap[stage];
+    if (!conf) return;
+    const current = {pending: 'Queued', failed: 'Failed', cancelled: 'Cancelled', processing: 'Running', running: 'Running'};
+    dom.visualizer.querySelectorAll('.pipeline-node').forEach(node => {
+      if (conf.done.includes(node.id)) showStage(node, 'Done');
+      else if (node.id === conf.curr) showStage(node, current[status] || 'Waiting');
+      else showStage(node, 'Waiting');
     });
   }
 

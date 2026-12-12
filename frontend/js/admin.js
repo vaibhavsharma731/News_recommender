@@ -16,16 +16,16 @@ const AdminControl = (() => {
   const state = (node, text, online = null) => {
     if (!node) return;
     node.textContent = text;
-    if (online !== null) node.dataset.online = String(online);
+    node.dataset.online = online == null ? 'unknown' : String(online);
   };
   const rdsLabel = status => ({
     available: ['Online', true],
     stopped: ['Offline · Stopped', false],
-    starting: ['Starting…', false],
-    stopping: ['Stopping…', false],
-    rebooting: ['Restarting…', false],
+    starting: ['Starting…', 'pending'],
+    stopping: ['Stopping…', 'pending'],
+    rebooting: ['Restarting…', 'pending'],
     backing_up: ['Online · Backing up', true],
-  })[String(status || '').replace('-', '_')] || [status || 'Unknown', false];
+  })[String(status || '').replace('-', '_')] || [status || 'Unknown', null];
 
   async function refreshStorage() {
     const local = ConnectionManager.profile() === 'local';
@@ -48,6 +48,7 @@ const AdminControl = (() => {
         : 'Both pipelines currently use the primary database.';
     } catch {
       cachedStoreId = null;
+      el('admin-verify-cached').hidden = true;
       meter.hidden = true;
       el('admin-cached-storage').textContent = el('admin-live-storage').textContent = 'Unavailable';
       el('admin-storage-routing').textContent = 'Unable to check database configuration.';
@@ -118,10 +119,13 @@ const AdminControl = (() => {
 
   async function refresh(refreshBilling = false) {
     if (!unlocked()) return false;
-    await refreshStorage();
-    await refreshDatasets();
+    const refreshButton = el('admin-refresh');
+    refreshButton.setAttribute('aria-busy', 'true');
     try {
-      const data = await Api.adminStatus(token(), refreshBilling);
+      const [control] = await Promise.allSettled([Api.adminStatus(token(), refreshBilling), refreshStorage(), refreshDatasets()]);
+      if (control.status === 'rejected') throw control.reason;
+      const data = control.value;
+      el('admin-dashboard').removeAttribute('data-stale');
       el('admin-auth-error').textContent = '';
 
       const local = ConnectionManager.profile() === 'local';
@@ -147,20 +151,20 @@ const AdminControl = (() => {
       const workers = data.workers || {};
       const worker = workers.precompute || {};
       el('admin-worker-reconnect').disabled = !worker.configured;
-      state(el('admin-worker-state'), worker.online ? `Online · ${worker.device || 'GPU'}` : 'Offline', Boolean(worker.online));
+      state(el('admin-worker-state'), worker.online ? `Online · ${worker.device || 'remote worker'}` : worker.configured ? 'Offline' : 'Not configured', worker.configured || worker.online ? Boolean(worker.online) : null);
       el('admin-worker-detail').textContent = worker.online
         ? `Worker online on ${worker.device || 'remote device'}.`
-        : `Worker offline${worker.error ? `: ${worker.error}` : '.'}`;
+        : worker.configured ? `Worker offline${worker.error ? `: ${worker.error}` : '.'}` : 'Configure the Precompute worker to check its status.';
       const liveWorker = workers.live || {};
       const liveState = el('admin-live-worker-state');
       if (liveState) {
-        liveState.textContent = liveWorker.online ? `Online · ${liveWorker.device || 'GPU'}` : 'Offline';
-        liveState.dataset.online = String(Boolean(liveWorker.online));
+        state(liveState, liveWorker.online ? `Online · ${liveWorker.device || 'remote worker'}` : liveWorker.configured ? 'Offline' : 'Not configured',
+          liveWorker.configured || liveWorker.online ? Boolean(liveWorker.online) : null);
       }
       const liveDetail = el('admin-live-worker-detail');
       if (liveDetail) liveDetail.textContent = liveWorker.online
         ? `Live embedding worker online on ${liveWorker.device || 'remote device'}.`
-        : `Live embedding worker offline${liveWorker.configured ? '.' : ' · not configured.'}`;
+        : liveWorker.configured ? 'Live embedding worker offline.' : 'Configure the Live worker to check its status.';
       if (worker.online && worker.state === 'off') {
         el('admin-worker-detail').textContent += ' Click Model On before uploading CSV.';
       }
@@ -180,8 +184,12 @@ const AdminControl = (() => {
       el('admin-billing-error').textContent = billingErrors.join(' ');
       return true;
     } catch (err) {
-      el('admin-auth-error').textContent = `Status unavailable: ${err.message}`;
+      el('admin-dashboard').setAttribute('data-stale', '');
+      for (const key of ['backend', 'rds', 'worker', 'live-worker', 'credit']) state(el(`admin-${key}-state`), 'Unknown');
+      el('admin-auth-error').textContent = `Status refresh failed. Previous details may be out of date. ${err.message}`;
       return false;
+    } finally {
+      refreshButton.removeAttribute('aria-busy');
     }
   }
 
@@ -246,6 +254,9 @@ const AdminControl = (() => {
     });
     el('admin-unlock')?.addEventListener('click', async () => {
       const supplied = el('admin-token').value;
+      const unlock = el('admin-unlock');
+      unlock.disabled = true;
+      unlock.setAttribute('aria-busy', 'true');
       try {
         await Api.adminAuthorize(supplied);
         sessionStorage.setItem(TOKEN_KEY, supplied);
@@ -256,6 +267,9 @@ const AdminControl = (() => {
         access();
         el('admin-auth-error').textContent = err.message;
         return;
+      } finally {
+        unlock.disabled = false;
+        unlock.removeAttribute('aria-busy');
       }
       el('admin-auth-error').textContent = 'Protected actions unlocked for this browser tab.';
       await refresh(true);

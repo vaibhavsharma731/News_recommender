@@ -33,6 +33,7 @@
   <link rel="stylesheet" href="/css/admin.css" />
   <link rel="stylesheet" href="/css/archive.css" />
   <link rel="stylesheet" href="/css/workspace.css" />
+  <link rel="stylesheet" href="/css/operations.css" />
 </head>
 
 <body>
@@ -118,6 +119,10 @@
           </div>
         </div>
       </nav>
+      <div id="request-activity" class="request-activity" data-state="idle" aria-label="API activity" role="group">
+        <div class="request-route"><span>Browser</span><i aria-hidden="true"></i><span id="request-target">API</span></div>
+        <span id="request-summary">Awaiting request</span>
+      </div>
     </div>
 
     <!-- Main Full-Width Workbench Canvas (No Permanent Left Sidebar) -->
@@ -607,20 +612,20 @@
               <p>Manage saved and live PostgreSQL datasets, import CSV archives, publish individual articles, and
                 inspect ranking evidence.</p>
             </div>
-            <div class="editor-subnav" id="editor-subnav" role="tablist" aria-label="Pipeline mode">
-              <button id="tab-btn-cached" class="editor-subnav-btn active" type="button" data-studio="cached">Saved
+            <div class="editor-subnav" id="editor-subnav" role="group" aria-label="Pipeline mode">
+              <button id="tab-btn-cached" class="editor-subnav-btn active" type="button" aria-pressed="true" data-studio="cached">Saved
                 Datasets</button>
-              <button id="tab-btn-live" class="editor-subnav-btn" type="button" data-studio="live">Live Corpus</button>
+              <button id="tab-btn-live" class="editor-subnav-btn" type="button" aria-pressed="false" data-studio="live">Live Corpus</button>
             </div>
           </div>
 
           <!-- Contextual Horizontal Sub-Nav inside Data -->
-          <div class="data-subnav-bar" id="data-section-nav" role="tablist" aria-label="Data workspace sections">
+          <div class="data-subnav-bar" id="data-section-nav" role="group" aria-label="Data workspace sections">
             <div class="data-section-tabs">
-              <button type="button" class="data-section-tab active" data-data-tab="datasets">Datasets</button>
-              <button type="button" class="data-section-tab" data-data-tab="import">Import</button>
-              <button type="button" class="data-section-tab" data-data-tab="publish">Publish</button>
-              <button type="button" class="data-section-tab" data-data-tab="embeddings">Embeddings</button>
+              <button type="button" class="data-section-tab active" aria-pressed="true" data-data-tab="datasets">Datasets</button>
+              <button type="button" class="data-section-tab" aria-pressed="false" data-data-tab="import">Import</button>
+              <button type="button" class="data-section-tab" aria-pressed="false" data-data-tab="publish">Publish</button>
+              <button type="button" class="data-section-tab" aria-pressed="false" data-data-tab="embeddings">Embeddings</button>
             </div>
           </div>
 
@@ -745,7 +750,7 @@
                   <span id="visualizer-progress-pct"
                     style="font-family:var(--font-mono);font-weight:700;color:var(--accent-primary);">0%</span>
                 </div>
-                <div class="progress-track">
+                <div class="progress-track" role="progressbar" aria-label="Saved dataset processing" aria-valuemin="0" aria-valuemax="100">
                   <div id="visualizer-progress-fill" class="progress-bar-fill"></div>
                 </div>
                 <div id="visualizer-status-msg" class="progress-message">Waiting to start…</div>
@@ -1030,6 +1035,7 @@
                   <span class="dz-sub">Streams into PostgreSQL cleanly without building offline recommendation
                     matrices.</span>
                   <input id="live-csv-file-input" type="file" accept=".csv" hidden />
+                  <button type="button" class="btn btn-sm">Select CSV file</button>
                 </div>
 
                 <div id="live-file-preview" class="file-preview hidden">
@@ -1043,12 +1049,12 @@
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
                   <strong id="live-csv-status-text">Streaming…</strong>
                   <div style="display:flex;gap:8px;align-items:center;">
-                    <span id="live-csv-stuck-badge" class="stat-badge warning hidden">Stalled</span>
+                    <span role="status" id="live-csv-stuck-badge" class="stat-badge warning hidden">Stalled</span>
                     <span id="live-csv-progress-pct"
                       style="font-family:var(--font-mono);font-weight:700;color:var(--accent-primary);">0%</span>
                   </div>
                 </div>
-                <div class="progress-track">
+                <div class="progress-track" role="progressbar" aria-label="Live import" aria-valuemin="0" aria-valuemax="100">
                   <div id="live-csv-progress-fill" class="progress-bar-fill"></div>
                 </div>
                 <div
@@ -1195,12 +1201,12 @@
                   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
                     <strong id="live-prep-status-text">Preparing vectors…</strong>
                     <div style="display:flex;gap:8px;align-items:center;">
-                      <span id="live-prep-stuck-badge" class="stat-badge warning hidden">Stalled</span>
+                      <span role="status" id="live-prep-stuck-badge" class="stat-badge warning hidden">Stalled</span>
                       <span id="live-prep-progress-pct"
                         style="font-family:var(--font-mono);font-weight:700;color:var(--accent-primary);">0%</span>
                     </div>
                   </div>
-                  <div class="progress-track">
+                  <div class="progress-track" role="progressbar" aria-label="Live preprocessing" aria-valuemin="0" aria-valuemax="100">
                     <div id="live-prep-progress-fill" class="progress-bar-fill"></div>
                   </div>
                   <div
@@ -1241,7 +1247,7 @@
             </div>
           </header>
           <nav class="desk-section-nav" aria-label="Monitoring sections"><a href="#mon-resources">Resources</a><a href="#mon-latency">Query latency</a><a href="#mon-storage">Storage</a><a href="#mon-history">Executions</a></nav>
-          <div class="desk-section-title" id="mon-resources"><h2>System resources</h2><span class="desk-rule"></span><span class="desk-sample" id="mon-sampled" role="status">Awaiting sample</span></div>
+          <div class="desk-section-title" id="mon-resources"><h2>System resources</h2><span class="desk-rule"></span><span class="desk-sample" id="mon-sampled">Awaiting sample</span><span class="sr-only" id="mon-resource-announcement" role="status"></span></div>
           <!-- 1. System Resources -->
           <div class="telemetry-grid">
             <div class="telemetry-card">
@@ -1405,7 +1411,6 @@
                   style="width:130px;" />
                 <input id="filter-date" class="select-input" type="date" aria-label="Date filter" />
                 <button id="filter-reset-btn" class="btn btn-sm" type="button">Reset</button>
-                <button id="btn-compare-selected" class="btn btn-sm" type="button" disabled>Compare selected</button>
                 <button id="btn-cleanup-modal-trigger" class="btn btn-sm" type="button">Clean old logs</button>
               </div>
             </div>
@@ -1422,7 +1427,6 @@
               <table id="execution-history-table" class="rec-table">
                 <thead>
                   <tr>
-                    <th><input type="checkbox" id="select-all-execs" aria-label="Select all" /></th>
                     <th>Job / Action</th>
                     <th>Version</th>
                     <th>Status</th>
@@ -1434,7 +1438,7 @@
                 </thead>
                 <tbody id="execution-history-body">
                   <tr>
-                    <td colspan="8" style="text-align:center;color:var(--ink-muted);padding:14px;">Loading execution
+                    <td colspan="7" style="text-align:center;color:var(--ink-muted);padding:14px;">Loading execution
                       history…</td>
                   </tr>
                 </tbody>
@@ -1451,13 +1455,6 @@
             </div>
           </section>
 
-          <div id="comparison-card" class="monitoring-card hidden">
-            <div class="monitoring-card-hdr">
-              <div class="monitoring-card-title">Execution comparison</div>
-              <button id="btn-close-comparison" class="btn btn-sm" type="button">Close</button>
-            </div>
-            <div id="comparison-grid"></div>
-          </div>
         </div>
       </section>
 
@@ -1746,6 +1743,7 @@
   <div id="toast-container" class="toast-container"></div>
 
   <!-- Preserved JS Load Order (app.js MUST stay last) -->
+  <script src="/js/request_activity.js"></script>
   <script src="/js/api.js"></script>
   <script src="/js/state.js"></script>
   <script src="/js/ui.js"></script>

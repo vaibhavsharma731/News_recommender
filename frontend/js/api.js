@@ -28,14 +28,19 @@ const ConnectionManager = (() => {
     return `${baseUrl()}/api`;
   }
 
+  const storageLabels = {online: 'Online', offline: 'Offline', unreachable: 'Unreachable', unconfigured: 'Not set', checking: 'Checking'};
+  const storageLabel = state => storageLabels[state] || 'Unknown';
+  const usesLaptop = () => localOrigin() || profile() === 'local';
+
   function updateBadge(state = 'checking') {
     const badge = document.getElementById('connection-status-badge');
     if (!badge) return;
     badge.dataset.state = state;
-    badge.dataset.host = localOrigin() ? 'laptop' : 'cloud';
+    const local = usesLaptop();
+    badge.dataset.host = local ? 'laptop' : 'cloud';
     const label = document.getElementById('connection-status-text');
-    if (label) label.textContent = `${localOrigin() ? 'Local' : 'RDS'} · ${state === 'online' ? 'Online' : state === 'offline' ? 'Offline' : 'Checking'}`;
-    badge.title = `${localOrigin() ? 'Local PostgreSQL' : 'AWS RDS'} status. Click to select cloud or local backend.`;
+    if (label) label.textContent = `${local ? 'Local' : 'RDS'} · ${storageLabel(state)}`;
+    badge.title = `${local ? 'Local PostgreSQL' : 'AWS RDS'} status. Click to select cloud or local backend.`;
   }
 
   async function refreshConnections() {
@@ -44,14 +49,14 @@ const ConnectionManager = (() => {
     const supabase = document.getElementById('supabase-status-badge');
     const supabaseText = document.getElementById('supabase-status-text');
     await Promise.all([
-      probe(sameOrigin(), '/api/admin/control/storage').then(data => {
-        updateBadge(data.stores?.primary?.state === 'online' ? 'online' : 'offline');
-        const state = data.stores?.supabase?.state || 'unconfigured';
-        if (supabase) supabase.dataset.state = state === 'online' ? 'online' : 'offline';
-        if (supabaseText) supabaseText.textContent = `Supabase · ${state === 'online' ? 'Online' : state === 'unconfigured' ? 'Not set' : 'Offline'}`;
+      probe(baseUrl(), '/api/admin/control/storage').then(data => {
+        updateBadge(data.stores?.primary?.state || 'unknown');
+        const state = data.stores?.supabase?.state || 'unknown';
+        if (supabase) supabase.dataset.state = state;
+        if (supabaseText) supabaseText.textContent = `Supabase · ${storageLabel(state)}`;
       }).catch(() => {
-        updateBadge('offline');
-        if (supabase) supabase.dataset.state = 'offline';
+        updateBadge('unknown');
+        if (supabase) supabase.dataset.state = 'unknown';
         if (supabaseText) supabaseText.textContent = 'Supabase · Unknown';
       }),
       (async () => {
@@ -61,6 +66,7 @@ const ConnectionManager = (() => {
         catch { return 'Unreachable'; }
       })().then(status => {
         if (!other) return;
+        other.dataset.state = status.toLowerCase();
         other.textContent = `Local · ${status}`;
         other.title = `Local backend: ${status.toLowerCase()}`;
       }),
@@ -163,15 +169,30 @@ const ConnectionManager = (() => {
   }
 
   queueMicrotask(bind);
-  function updateWorkerIndicator(active, modelState) {
+  function updateWorkerIndicator(workers, modelState, backend) {
     const indicator = document.getElementById('worker-live-indicator');
     if (!indicator) return;
-    indicator.dataset.state = active ? 'online' : 'idle';
-    const status = active ? 'Active' : modelState === 'unknown' ? 'Unknown' : 'Idle';
-    const label = `Kaggle · ${status}`;
-    indicator.textContent = label;
-    indicator.title = label;
-    indicator.setAttribute('aria-label', label);
+    let status = 'Unknown';
+    let detail = 'Worker health has not been reported.';
+    if (workers?.precompute && workers?.live) {
+      const roles = [['Precompute', workers.precompute], ['Live', workers.live]];
+      const configured = roles.filter(([, worker]) => worker.configured);
+      const online = configured.filter(([, worker]) => worker.online);
+      status = !configured.length ? 'Not set' : !online.length ? 'Offline'
+        : online.length === configured.length ? 'Online' : 'Partial';
+      detail = roles.map(([name, worker]) =>
+        name + ' · ' + (!worker.configured ? 'Not configured' : worker.online ? 'Online' : 'Offline')).join(' / ');
+    } else if (backend === 'remote' && modelState === 'ready') {
+      status = 'Active';
+      detail = 'Precompute is ready on the remote worker.';
+    } else if (modelState === 'loading') {
+      status = 'Checking';
+    }
+    const label = 'Kaggle · ' + status;
+    indicator.dataset.state = ({'Not set': 'unconfigured', Active: 'online'})[status] || status.toLowerCase();
+    if (indicator.textContent !== label) indicator.textContent = label;
+    indicator.title = detail;
+    indicator.setAttribute('aria-label', label + '. ' + detail);
   }
 
   async function useLocalLive(cachedStoreId) {
@@ -182,7 +203,7 @@ const ConnectionManager = (() => {
     await select('local', localUrl);
     return true;
   }
-  return {ready: () => readyPromise, apiBase, profile, show, select, updateBadge, updateWorkerIndicator, useLocalLive};
+  return {ready: () => readyPromise, apiBase, profile, usesLaptop, show, select, updateBadge, updateWorkerIndicator, useLocalLive};
 })();
 
 const Api = (() => {
@@ -194,19 +215,19 @@ const Api = (() => {
   };
 
   async function _fetch(path, opts = {}) {
-    let res;
-    try {
-      if (path.startsWith('/monitoring/') && document.getElementById('mon-store')?.value === 'cached') {
-        path += (path.includes('?') ? '&' : '?') + 'store=cached';
-      }
-      const method = String(opts.method || 'GET').toUpperCase();
-      const headers = method === 'GET' || method === 'HEAD'
-        ? {'Content-Type': 'application/json', ...(opts.headers || {})}
-        : mutationHeaders({'Content-Type': 'application/json', ...(opts.headers || {})});
-      res = await fetch(`${ConnectionManager.apiBase()}${path}`, {...opts, headers});
-    } catch (err) {
-      throw err;
+    return RequestActivity.track(() => requestJson(path, opts));
+  }
+
+  async function requestJson(path, opts) {
+    if (path.startsWith('/monitoring/') && document.getElementById('mon-store')?.value === 'cached') {
+      path += (path.includes('?') ? '&' : '?') + 'store=cached';
     }
+    const method = String(opts.method || 'GET').toUpperCase();
+    const defaults = opts.body instanceof FormData ? {} : {'Content-Type': 'application/json'};
+    const headers = {...defaults, ...opts.headers};
+    const res = await fetch(`${ConnectionManager.apiBase()}${path}`, {
+      ...opts, headers: method === 'GET' || method === 'HEAD' ? headers : mutationHeaders(headers),
+    });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: res.statusText }));
       let msg = err.error || err.message || `HTTP ${res.status}`;
@@ -341,16 +362,7 @@ const Api = (() => {
     const ds = dataset || (typeof State !== 'undefined' ? State.get().activeDataset : 'default') || 'default';
     const formData = new FormData();
     formData.append('file', file);
-    const res = await fetch(`${ConnectionManager.apiBase()}/db/upload-csv?dataset=${encodeURIComponent(ds)}`, {
-      method: 'POST',
-      headers: mutationHeaders(),
-      body: formData,
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || 'CSV upload failed');
-    }
-    return res.json();
+    return _fetch(`/db/upload-csv?dataset=${encodeURIComponent(ds)}`, {method: 'POST', body: formData});
   }
 
   async function jobStatus(jobId, dataset = null) {
@@ -360,21 +372,11 @@ const Api = (() => {
 
   async function cancelJob(jobId, dataset = null) {
     const params = dataset ? `?dataset=${encodeURIComponent(dataset)}` : '';
-    const res = await fetch(`${ConnectionManager.apiBase()}/db/jobs/${encodeURIComponent(jobId)}/cancel${params}`, { method: 'POST', headers: mutationHeaders() });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || `Cancel failed with status ${res.status}`);
-    }
-    return res.json();
+    return _fetch(`/db/jobs/${encodeURIComponent(jobId)}/cancel${params}`, {method: 'POST'});
   }
 
   async function resetStuckJobs() {
-    const res = await fetch(`${ConnectionManager.apiBase()}/db/jobs/reset-stuck`, { method: 'POST', headers: mutationHeaders() });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || `Reset failed with status ${res.status}`);
-    }
-    return res.json();
+    return _fetch(`/db/jobs/reset-stuck`, {method: 'POST'});
   }
 
   async function recentJobs(dataset = 'default', pipelineType = null) {
@@ -387,12 +389,7 @@ const Api = (() => {
   async function ingestDefault(limit = null, dataset = 'default') {
     const ds = dataset || (typeof State !== 'undefined' ? State.get().activeDataset : 'default') || 'default';
     const query = `?dataset=${encodeURIComponent(ds)}${limit ? `&limit=${limit}` : ''}`;
-    const res = await fetch(`${ConnectionManager.apiBase()}/db/ingest-default${query}`, { method: 'POST', headers: mutationHeaders() });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || 'Default dataset ingest failed');
-    }
-    return res.json();
+    return _fetch(`/db/ingest-default${query}`, {method: 'POST'});
   }
 
   /** Precomputed recommendations lookup — sub-5ms from PostgreSQL */
@@ -422,16 +419,7 @@ const Api = (() => {
     const ds = dataset || (typeof State !== 'undefined' ? State.get().activeDataset : 'default') || 'default';
     const formData = new FormData();
     formData.append('file', file);
-    const res = await fetch(`${ConnectionManager.apiBase()}/db/upload-live-csv?dataset=${encodeURIComponent(ds)}&batch_size=${batchSize}`, {
-      method: 'POST',
-      headers: mutationHeaders(),
-      body: formData,
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || 'Live CSV upload failed');
-    }
-    return res.json();
+    return _fetch(`/db/upload-live-csv?dataset=${encodeURIComponent(ds)}&batch_size=${batchSize}`, {method: 'POST', body: formData});
   }
 
   /** Live Preprocessing (Pipeline B) — embedding generation without CE reranker */
@@ -540,11 +528,6 @@ const Api = (() => {
     return _fetch(`/monitoring/records/${encodeURIComponent(recordId)}`);
   }
 
-  async function monitoringCompare(recordIds) {
-    const ids = Array.isArray(recordIds) ? recordIds.join(',') : recordIds;
-    return _fetch(`/monitoring/comparison?record_ids=${encodeURIComponent(ids)}`);
-  }
-
   async function monitoringStorage() {
     return _fetch('/monitoring/database/storage');
   }
@@ -616,7 +599,6 @@ const Api = (() => {
     monitoringLiveStats,
     monitoringRecords,
     monitoringRecord,
-    monitoringCompare,
     monitoringStorage,
     monitoringCleanup,
     adminStatus,

@@ -11,7 +11,6 @@ const Monitoring = (() => {
   let resourceRequest = 0;
   let latencyRequest = 0;
   const perPage = 15;
-  const selectedRecordIds = new Set();
 
   const dom = {};
 
@@ -28,6 +27,7 @@ const Monitoring = (() => {
 
     dom.ramVal = document.getElementById('tele-ram-val');
     dom.sample = document.getElementById('mon-sampled');
+    dom.resourceAnnouncement = document.getElementById('mon-resource-announcement');
     dom.ramVms = document.getElementById('tele-ram-vms');
     dom.pid = document.getElementById('tele-pid');
 
@@ -65,17 +65,10 @@ const Monitoring = (() => {
     dom.filterResetBtn = document.getElementById('filter-reset-btn');
 
     dom.historyBody = document.getElementById('execution-history-body');
-    dom.selectAllExecs = document.getElementById('select-all-execs');
     dom.paginationInfo = document.getElementById('exec-pagination-info');
     dom.prevBtn = document.getElementById('exec-prev-btn');
     dom.nextBtn = document.getElementById('exec-next-btn');
-    dom.compareBtn = document.getElementById('btn-compare-selected');
     dom.cleanupBtn = document.getElementById('btn-cleanup-modal-trigger');
-
-    // Comparison View
-    dom.comparisonCard = document.getElementById('comparison-card');
-    dom.comparisonGrid = document.getElementById('comparison-grid');
-    dom.closeComparisonBtn = document.getElementById('btn-close-comparison');
 
     // Modal
     dom.modal = document.getElementById('exec-details-modal');
@@ -135,30 +128,6 @@ const Monitoring = (() => {
       dom.nextBtn.addEventListener('click', () => {
         currentPage++;
         loadHistory();
-      });
-    }
-
-    dom.selectAllExecs?.addEventListener('change', () => {
-      dom.historyBody.querySelectorAll('.record-select-checkbox').forEach(box => {
-        box.checked = dom.selectAllExecs.checked;
-        if (box.checked) selectedRecordIds.add(box.dataset.id);
-        else selectedRecordIds.delete(box.dataset.id);
-      });
-      updateCompareButtonState();
-    });
-
-    // Compare button
-    if (dom.compareBtn) {
-      dom.compareBtn.addEventListener('click', () => {
-        if (selectedRecordIds.size >= 2) {
-          runComparison(Array.from(selectedRecordIds));
-        }
-      });
-    }
-
-    if (dom.closeComparisonBtn) {
-      dom.closeComparisonBtn.addEventListener('click', () => {
-        if (dom.comparisonCard) dom.comparisonCard.classList.add('hidden');
       });
     }
 
@@ -228,11 +197,16 @@ const Monitoring = (() => {
       if (dom.diskWrite) dom.diskWrite.textContent = Number.isFinite(snap.disk_write_mb) ? `${snap.disk_write_mb.toFixed(1)} MB` : '—';
       if (dom.threads) dom.threads.textContent = snap.active_threads ?? '—';
       const sampled = snap.timestamp_iso ? new Date(snap.timestamp_iso) : new Date();
+      if (dom.sample.dataset.state === 'stale') dom.resourceAnnouncement.textContent = 'Resource sampling resumed.';
+      dom.sample.dataset.state = 'current';
       dom.sample.textContent = 'Sampled ' + sampled.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'});
 
     } catch (e) {
       if (request !== resourceRequest) return;
-      dom.sample.textContent = 'Resource sample unavailable';
+      if (dom.sample.dataset.state === 'current') dom.sample.dataset.lastSample = dom.sample.textContent;
+      if (dom.sample.dataset.state !== 'stale') dom.resourceAnnouncement.textContent = 'Resource refresh failed.';
+      dom.sample.dataset.state = 'stale';
+      dom.sample.textContent = dom.sample.dataset.lastSample ? dom.sample.dataset.lastSample + ' · Refresh failed' : 'Resource sample unavailable';
       console.warn('Telemetry fetch error:', e);
     }
   }
@@ -410,10 +384,7 @@ const Monitoring = (() => {
 
       if (records.length === 0) {
         renderExecutionTrendChart([]);
-        dom.selectAllExecs.checked = false;
-        dom.selectAllExecs.indeterminate = false;
-        dom.selectAllExecs.disabled = true;
-        dom.historyBody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:20px;color:var(--text-muted)">No execution records found matching filters.</td></tr>';
+        dom.historyBody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:20px;color:var(--text-muted)">No execution records found matching filters.</td></tr>';
         return;
       }
 
@@ -421,33 +392,18 @@ const Monitoring = (() => {
       dom.historyBody.innerHTML = '';
       records.forEach(r => {
         const tr = document.createElement('tr');
-        const isChecked = selectedRecordIds.has(r.id);
-        const statusClass = r.status === 'completed' ? 'status-completed' : (r.status === 'failed' ? 'status-failed' : 'status-running');
 
         const id = escHtml(r.id);
         const duration = r.duration_ms == null ? '—' : r.duration_ms < 1000 ? `${r.duration_ms} ms` : `${(r.duration_ms / 1000).toFixed(2)} s`;
         tr.innerHTML = `
-          <td><input type="checkbox" class="record-select-checkbox" aria-label="Select execution ${id}" data-id="${id}" ${isChecked ? 'checked' : ''}></td>
           <td><strong>${escHtml(titleCase(r.job_type))}</strong><small class="desk-record-id">${id}</small></td>
           <td>${escHtml(r.pipeline_version || '—')}</td>
-          <td><span class="status-badge ${statusClass}">${escHtml(r.status)}</span></td>
+          <td><span class="status-badge" data-state="${escHtml(r.status || 'unknown')}">${escHtml(r.status || 'unknown')}</span></td>
           <td>${escHtml(r.articles_success ?? 0)} / ${escHtml(r.articles_total ?? 0)}</td>
           <td>${escHtml(duration)}</td>
           <td>${r.throughput_rps == null ? '—' : escHtml(r.throughput_rps) + ' rps'}</td>
           <td><button type="button" class="btn btn-sm btn-inspect-record" data-id="${id}">Inspect</button></td>`;
         dom.historyBody.appendChild(tr);
-      });
-
-      updateCompareButtonState();
-
-      // Bind row events
-      dom.historyBody.querySelectorAll('.record-select-checkbox').forEach(cb => {
-        cb.addEventListener('change', (e) => {
-          const id = e.target.dataset.id;
-          if (e.target.checked) selectedRecordIds.add(id);
-          else selectedRecordIds.delete(id);
-          updateCompareButtonState();
-        });
       });
 
       dom.historyBody.querySelectorAll('.btn-inspect-record').forEach(btn => {
@@ -458,24 +414,10 @@ const Monitoring = (() => {
 
     } catch (e) {
       if (request !== historyRequest) return;
-      dom.historyBody.innerHTML = '<tr><td colspan="8">Execution history unavailable.</td></tr>';
+      dom.historyBody.innerHTML = '<tr><td colspan="7">Execution history unavailable.</td></tr>';
       renderExecutionTrendChart([]);
       dom.paginationInfo.textContent = 'Page unavailable';
-      updateCompareButtonState();
       console.warn('Execution history load warning:', e);
-    }
-  }
-
-  function updateCompareButtonState() {
-    const boxes = [...dom.historyBody.querySelectorAll('.record-select-checkbox')];
-    const checked = boxes.filter(box => box.checked).length;
-    dom.selectAllExecs.disabled = !boxes.length;
-    dom.selectAllExecs.checked = boxes.length > 0 && checked === boxes.length;
-    dom.selectAllExecs.indeterminate = checked > 0 && checked < boxes.length;
-    const count = selectedRecordIds.size;
-    if (dom.compareBtn) {
-      dom.compareBtn.disabled = count < 2;
-      dom.compareBtn.textContent = `Compare selected (${count})`;
     }
   }
 
@@ -594,76 +536,6 @@ const Monitoring = (() => {
     }
   }
 
-  // ─── Side-by-Side Execution Comparison ──────────────────────────────────────
-
-  async function runComparison(recordIds) {
-    if (!dom.comparisonCard || !dom.comparisonGrid) return;
-    dom.comparisonCard.classList.remove('hidden');
-    dom.comparisonGrid.innerHTML = '<div style="padding:20px;color:var(--text-secondary);">Loading side-by-side comparison...</div>';
-
-    try {
-      const data = await Api.monitoringCompare(recordIds);
-      const records = data.records || [];
-
-      dom.comparisonGrid.innerHTML = '';
-      records.forEach(item => {
-        const r = item.record;
-        const col = document.createElement('div');
-        col.className = 'comparison-column';
-
-        let stageList = '';
-        if (r.stage_timings) {
-          stageList = Object.entries(r.stage_timings).map(([k, v]) => `
-            <div class="compare-metric-row">
-              <span style="color:var(--text-muted);">${k}:</span>
-              <strong>${v} ms</strong>
-            </div>
-          `).join('');
-        }
-
-        col.innerHTML = `
-          <div class="comparison-column-hdr">
-            <div>${r.id}</div>
-            <small style="color:var(--text-muted);font-weight:normal;">${r.job_type} (${r.status})</small>
-          </div>
-          <div class="compare-metric-row">
-            <span>Pipeline Version:</span>
-            <code>${r.pipeline_version ? r.pipeline_version.substring(0, 10) : '—'}</code>
-          </div>
-          <div class="compare-metric-row">
-            <span>Duration:</span>
-            <strong>${r.duration_s ? `${r.duration_s}s` : `${Math.round(r.duration_ms || 0)}ms`}</strong>
-          </div>
-          <div class="compare-metric-row">
-            <span>Throughput:</span>
-            <strong style="color:var(--color-success);">${r.throughput_rps ? `${r.throughput_rps} rps` : '—'}</strong>
-          </div>
-          <div class="compare-metric-row">
-            <span>Peak RAM:</span>
-            <strong>${r.ram_peak_mb ? `${Math.round(r.ram_peak_mb)} MB` : '—'}</strong>
-          </div>
-          <div class="compare-metric-row">
-            <span>Peak CPU:</span>
-            <strong>${r.cpu_peak_pct !== null && r.cpu_peak_pct !== undefined ? `${r.cpu_peak_pct}%` : '—'}</strong>
-          </div>
-          <div class="compare-metric-row">
-            <span>Articles Success:</span>
-            <strong>${r.articles_success || 0}/${r.articles_total || 0}</strong>
-          </div>
-
-          <div style="font-size:0.72rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin:12px 0 6px;">
-            Stage Breakdown
-          </div>
-          ${stageList || '<div style="color:var(--text-muted);font-size:0.75rem;">No stage timings</div>'}
-        `;
-        dom.comparisonGrid.appendChild(col);
-      });
-      dom.comparisonCard.scrollIntoView({ behavior: 'smooth' });
-    } catch (e) {
-      dom.comparisonGrid.innerHTML = `<div style="color:#ef4444;padding:20px;">Comparison failed: ${e.message}</div>`;
-    }
-  }
-
   // ─── Retention Cleanup ──────────────────────────────────────────────────────
 
   async function handleRetentionCleanup() {
@@ -730,9 +602,6 @@ const Monitoring = (() => {
   async function init() {
     document.getElementById('mon-store')?.addEventListener('change', () => {
       currentPage = 1;
-      selectedRecordIds.clear();
-      updateCompareButtonState();
-      dom.comparisonCard.classList.add('hidden');
       refreshAll();
     });
     Api.databaseConfig().then(data => {

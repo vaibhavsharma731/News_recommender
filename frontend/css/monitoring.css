@@ -304,32 +304,3 @@
   text-overflow: ellipsis;
   padding: 0 4px;
 }
-
-.comparison-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
-  gap: 14px;
-  margin-top: 14px;
-}
-.comparison-column {
-  background: var(--app-bg);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-  padding: 14px;
-}
-.comparison-column-hdr {
-  font-size: 0.9rem;
-  font-weight: 700;
-  color: var(--accent-primary);
-  border-bottom: 1px solid var(--border-color);
-  padding-bottom: 8px;
-  margin-bottom: 10px;
-}
-.compare-metric-row {
-  display: flex;
-  justify-content: space-between;
-  padding: 5px 0;
-  font-size: 0.82rem;
-  border-bottom: 1px solid var(--border-color);
-}
-.compare-metric-row:last-child { border-bottom: none; }

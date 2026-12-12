@@ -1,7 +1,7 @@
 """
 REST API endpoints for Centralised Performance Monitoring and Execution History.
 Exposes hardware resource telemetry, stage timings, persistent execution history,
-database storage diagnostics, and pipeline version comparisons.
+and database storage diagnostics.
 """
 from __future__ import annotations
 
@@ -230,49 +230,6 @@ def get_execution_record(record_id: str, db: Session = Depends(get_db)):
     return {
         "record": rec.to_dict(),
         "stages": [s.to_dict() for s in stages],
-    }
-
-
-@router.get("/comparison")
-def compare_executions(
-    record_ids: str = Query(..., description="Comma-separated list of record IDs to compare"),
-    db: Session = Depends(get_db),
-):
-    """
-    Side-by-side comparison of 2 or more execution runs.
-    Enables comparing old vs new pipelines, datasets, resource consumption, and stage timings.
-    """
-    ids = [i.strip() for i in record_ids.split(",") if i.strip()]
-    if not ids:
-        raise HTTPException(status_code=400, detail="Provide at least one record ID")
-
-    records = []
-    for rid in ids:
-        rec = MonitoringRepository.get_record(db, rid)
-        if rec:
-            stages = MonitoringRepository.get_stages(db, rid)
-            records.append({
-                "record": rec.to_dict(),
-                "stages": [s.to_dict() for s in stages],
-            })
-
-    if not records:
-        raise HTTPException(status_code=404, detail="None of the requested records were found")
-
-    # Generate comparison summary
-    comparison_summary = {
-        "count": len(records),
-        "durations_ms": {r["record"]["id"]: r["record"]["duration_ms"] for r in records},
-        "throughputs_rps": {r["record"]["id"]: r["record"]["throughput_rps"] for r in records},
-        "ram_peaks_mb": {r["record"]["id"]: r["record"]["ram_peak_mb"] for r in records},
-        "cpu_peaks_pct": {r["record"]["id"]: r["record"]["cpu_peak_pct"] for r in records},
-        "gpu_peaks_mem_mb": {r["record"]["id"]: r["record"]["gpu_peak_mem_mb"] for r in records},
-        "stage_timings": {r["record"]["id"]: r["record"]["stage_timings"] for r in records},
-    }
-
-    return {
-        "records": records,
-        "summary": comparison_summary,
     }
 
 

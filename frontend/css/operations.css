@@ -1,0 +1,112 @@
+/* Operator workspaces share paper surfaces, ink rules and a compact transfer indicator. */
+.request-activity { display: none; }
+#app[data-masthead] .request-activity {
+  --signal: #55715c;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-height: 28px;
+  padding: 4px max(4vw, calc((100% - 1280px) / 2));
+  background: #eeeee6;
+  border-bottom: 1px solid #d7d9cd;
+  color: #454b40;
+  font: 500 .71rem/1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.request-route { display: flex; align-items: center; gap: .55rem; white-space: nowrap; }
+.request-route i { position: relative; width: 46px; height: 2px; background: #9da79b; }
+.request-route i::before, .request-route i::after {
+  content: ''; position: absolute; top: -2px; width: 6px; height: 6px;
+  border-radius: 50%; background: var(--signal);
+}
+.request-route i::after { right: 0; }
+#request-summary { padding-left: 1rem; border-left: 1px solid #bdc3b5; }
+#app[data-masthead] .request-activity[data-state="busy"] { --signal: #94411e; background: #f6ebd9; color: #613516; }
+#app[data-masthead] .request-activity[data-state="error"] { --signal: #9f3829; background: #f8e8e2; color: #822f25; }
+#app[data-masthead] .status-pill:is([data-state="checking"],[data-state="unknown"],[data-state="partial"]) .status-dot { background: #efc882; }
+#app[data-masthead] .status-pill[data-state="unreachable"] .status-dot { background: #ef927c; }
+#app[data-masthead] .status-pill[data-state="unconfigured"] .status-dot { background: transparent; border: 1px solid #b9beaf; }
+
+#app[data-desk] .status-badge {
+  display: inline-flex; align-items: center; gap: .4em; border: 1px solid #c7c9bc;
+  background: #f1f1e9; color: #4e5248; line-height: 1.35;
+}
+#app[data-desk] .status-badge::before { content: ''; width: .48em; height: .48em; border-radius: 50%; background: currentColor; }
+#app[data-desk] .status-badge[data-state="completed"] { background: #e7f0e5; color: #335b3f; border-color: #b8ceb9; }
+#app[data-desk] .status-badge[data-state="failed"] { background: #fae7e2; color: #922f26; border-color: #e3b6ab; }
+#app[data-desk] .status-badge:is([data-state="processing"],[data-state="running"]) { background: #faecd8; color: #744115; border-color: #d7bf97; }
+#app[data-desk] .status-badge:is([data-state="pending"],[data-state="queued"])::before { background: transparent; border: 1px solid currentColor; }
+#overview-view:is([data-registry="unavailable"],[data-registry="partial"]) .home-stat-cell:first-child {
+  background: #f8ebdd; box-shadow: inset 3px 0 #b07543;
+}
+#admin-refresh[aria-busy="true"] { cursor: progress; }
+@media (prefers-reduced-motion: no-preference) {
+  #admin-refresh[aria-busy="true"] .desk-icon { animation: desk-refresh .85s linear infinite; }
+}
+#mon-sampled { padding: .28em .6em; border-radius: 4px; }
+#mon-sampled[data-state="current"] { background: #e8eee4; color: #3f5942; }
+#mon-sampled[data-state="stale"] { background: #f8e8da; color: #754024; }
+#mon-resources:has([data-state="stale"]) + .telemetry-grid .telemetry-card { border-style: dashed; }
+#admin-dashboard[data-stale] .admin-control-grid { border-color: #c19476; }
+#admin-view [data-online="unknown"] { color: #696758; }
+#admin-view [data-online="pending"] { color: #865221; }
+
+#editor-view .upload-dropzone > button { margin-top: 12px; }
+#editor-view .pipeline-visualizer-card[data-state="unavailable"] .node-status::before { animation: none; }
+#editor-view .editor-container { max-width: none; min-width: 0; gap: 16px; }
+#editor-view .editor-hero-header {
+  align-items: center; background: #28382f; border: 1px solid #31483b; border-radius: 10px;
+  padding: clamp(20px, 3vw, 38px); gap: 20px;
+}
+#editor-view .editor-hero-title { flex: 1 1 340px; }
+#editor-view .editor-hero-title h1 { font: 500 clamp(2.6rem, 5vw, 4.2rem)/1 var(--font-serif); color: #fff9e9; letter-spacing: -.04em; }
+#editor-view .editor-hero-title p { margin-top: 10px; color: #dce3d7; max-width: 62ch; line-height: 1.5; }
+#editor-view .editor-subnav { background: #1c2b23; padding: 4px; border: 1px solid #687869; border-radius: 7px; }
+#editor-view .editor-subnav-btn { background: transparent; color: #e1e8d9; min-height: 36px; }
+#editor-view .editor-subnav-btn.active { background: #f4f3e7; color: #21392a; }
+#editor-view .data-subnav-bar { padding: 0; border-bottom: 1px solid var(--border-strong); }
+#editor-view .data-section-tabs { gap: 4px; max-width: 100%; }
+#editor-view .data-section-tab { margin: 0; padding: 10px clamp(7px, 2vw, 18px); }
+#editor-view :is(.datasets-table-card,.active-dataset-toolbar,.pipeline-visualizer-card,.editor-stat-card) { border-radius: 8px; }
+#editor-view .editor-stat-card { border-top: 3px solid #84917a; }
+#editor-view .editor-stat-card .stat-value { font-family: var(--font-serif); font-variant-numeric: tabular-nums; }
+#editor-view .upload-dropzone { background: #f5f4eb; border-color: #adb6a0; }
+#editor-view .upload-dropzone:is(:hover,.dragover,:focus-within) { background: #eaf0e3; border-color: #476c4c; }
+#editor-view .pipeline-visualizer-card { min-width: 0; border-top: 3px solid #576e57; }
+#editor-view .pipeline-node { position: relative; min-width: 120px; min-height: 68px; justify-content: center; }
+#editor-view .pipeline-node.active { background: #f6ecdb; border-color: #b18145; }
+#editor-view .pipeline-node.active .node-status { color: #673a18; background: #fff8eb; }
+#editor-view .pipeline-node[data-state="Failed"] { background: #fae9e3; border-color: #bd6b55; }
+#editor-view .pipeline-node:is([data-state="Skipped"],[data-state="Cancelled"]) { border-style: dashed; }
+#editor-view .pipeline-node[data-state="Reused"] { background: #e9f0ec; border-color: #9bb8a5; }
+#editor-view .pipeline-visualizer-card[data-state="unavailable"] .pipeline-node.active { border-style: dashed; background: var(--surface-muted); }
+#editor-view .progress-bar-fill { background: #526f51; }
+#editor-view .pipeline-visualizer-card[data-state="failed"] .progress-bar-fill { background: #a44637; }
+#editor-view .select-input { max-width: 100%; }
+#editor-view .rec-table-wrap { overflow-x: auto; }
+@keyframes request-packet { from { transform: translateX(0); } to { transform: translateX(40px); } }
+@keyframes stage-travel { from { background-position: 0 0; } to { background-position: 24px 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .request-activity[data-state="busy"] .request-route i::before { animation: request-packet 1.15s ease-in-out infinite; }
+  #editor-view .pipeline-visualizer-card:is([data-state="processing"],[data-state="running"]) .progress-bar-fill {
+    background-image: repeating-linear-gradient(115deg, transparent 0 8px, #ffffff30 8px 14px, transparent 14px 22px);
+    background-size: 24px 100%; animation: stage-travel 1.4s linear infinite;
+  }
+  #editor-view .editor-stat-card { transition: border-color .2s; }
+  #editor-view .editor-stat-card:hover { border-top-color: #476c4c; }
+}
+@media (max-width: 760px) {
+  #editor-view .editor-stats-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #editor-view .editor-hero-header { align-items: flex-start; }
+  #editor-view .editor-hero-title { flex-basis: 100%; }
+  #editor-view .active-dataset-toolbar > div { min-width: 0; max-width: 100%; }
+  #editor-view .pipeline-diagram { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #editor-view .pipeline-node { min-width: 0; }
+  #editor-view .pipeline-connector { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #app[data-masthead] :is(.role-view,.spinner,.pipeline-node,.progress-bar-fill,.node-status)::before,
+  #app[data-masthead] :is(.role-view,.spinner,.progress-bar-fill,.node-status,.telemetry-progress-fill) {
+    animation: none !important; transition: none !important;
+  }
+}
