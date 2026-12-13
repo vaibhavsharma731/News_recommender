@@ -3,6 +3,8 @@
 > **High-Precision Multi-Modal News Recommendation System**  
 > Powered by **FastAPI + PostgreSQL/pgvector + BGE-Small (384-D) + MiniLM cross-encoder + Okapi BM25**.
 
+For **Live V2-C**, see the [local dashboard, Kaggle setup and production review](docs/LIVE_V2C.md). Open **Data → V2-C Compute** to build its index and **Live V2-C → Run live** to test recommendations. The [generic V2 CLI and research API](docs/LIVE_PIPLINE_V2.md) share its V2 schema. Registered Live and Precompute keep their own data.
+
 ---
 
 ## ⚡ Overview

@@ -996,12 +996,19 @@ const Editor = (() => {
 
       const res = await Api.addManualLiveArticle(payload);
       window.refreshReaderAfterIngest?.("live", targetDs);
+      const entityNote = {
+        ok: 'Related stories can use the saved entities.',
+        reused: 'Existing entities are up to date.',
+        no_entities: 'GLiNER found no entities. Story and text matching remain available.',
+        disabled: 'Entity extraction is off.',
+        failed: 'Entity extraction failed. Run Backfill entities in Live recommendations to retry.',
+      }[res.entity_status] || '';
       dom.manualLiveAlert.className = 'alert alert-success';
       dom.manualLiveAlert.innerHTML = `
-        <div style="font-weight:700;margin-bottom:4px;">⚡ Article Ingested &amp; Embedded Successfully!</div>
+        <div style="font-weight:700;margin-bottom:4px;">Article published to Live</div>
         <div style="font-size:0.83rem;">
-          <strong>ID:</strong> ${res.article_id} | <strong>Live Dataset:</strong> ${targetDs} | <strong>Execution:</strong> ${res.duration_ms} ms<br/>
-          <em>Article is immediately searchable in live semantic and hybrid search without precomputation table overhead.</em>
+          <strong>ID</strong> ${escHtml(res.article_id)} · <strong>Dataset</strong> ${escHtml(targetDs)} · ${escHtml(res.duration_ms)} ms<br/>
+          The article is searchable. ${escHtml(entityNote)}
         </div>
       `;
 
@@ -1009,7 +1016,7 @@ const Editor = (() => {
       loadRecentLiveJobs();
     } catch (err) {
       dom.manualLiveAlert.className = 'alert alert-danger';
-      dom.manualLiveAlert.innerHTML = `<strong>Error Publishing Article:</strong> ${err.message}`;
+      dom.manualLiveAlert.textContent = `Could not publish the article. ${err.message}`;
     } finally {
       if (dom.manualLiveSubmitBtn) dom.manualLiveSubmitBtn.disabled = false;
     }

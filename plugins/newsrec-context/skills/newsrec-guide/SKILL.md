@@ -5,7 +5,7 @@ description: Use for questions or changes about the Indian Express NewsRec news 
 
 # NewsRec project guide
 
-Start with the user's symptom or question. Identify the backend (laptop or Render), the dataset and its registered pipeline (cached or live), and the operation (ingest, serve, backfill or benchmark) when those distinctions affect the answer.
+Start with the user's symptom or question. Identify the backend (laptop or Render), registered dataset (cached or live) or separate `live_pipline_v2` corpus, and the operation (ingest, serve, backfill or benchmark). For the separate Live V2-C dashboard, Compute, Kaggle and production review start with `docs/LIVE_V2C.md`. For the generic Live V2 CLI start with `docs/LIVE_PIPLINE_V2.md`. For V2 comparisons, GLiNER 2.5 trials and the 500 ms target see `docs/LIVE_V2_TRIALS.md`. For V2-A/B/C/D event and narrative clustering, the default decision, refresh and rollback see `docs/LIVE_V2_CLUSTERING.md`. The earlier Precompute worker also uses the name V2.
 
 | If the question concerns | Start here |
 | --- | --- |

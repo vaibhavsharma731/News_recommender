@@ -191,6 +191,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       return { title: 'Recommend · Saved', label: 'Saved DB', sourceSelect: precompSelectTab, showDataset: true };
     }
+    if (currentRole === 'v2c') {
+      return { title: 'Live V2-C', sourceSelect: null, showDataset: false };
+    }
     if (currentRole === 'editor') {
       const liveStudio = !document.getElementById('editor-panel-live')?.classList.contains('hidden');
       return {
@@ -475,12 +478,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     window.checkReaderDatabaseState = refreshReaderStatus;
 
     async function setAppRole(role) {
-      const normalized = ['overview', 'reader', 'search', 'editor', 'monitor', 'admin'].includes(role)
+      const normalized = ['overview', 'reader', 'search', 'editor', 'monitor', 'admin', 'v2c'].includes(role)
         ? role
         : 'overview';
       currentRole = normalized;
       const app = document.getElementById('app');
-      const desk = ['overview', 'editor', 'monitor', 'admin'].includes(normalized);
+      const desk = ['overview', 'editor', 'monitor', 'admin', 'v2c'].includes(normalized);
       if (desk) app.dataset.desk = normalized;
       else delete app.dataset.desk;
       const masthead = desk;
@@ -507,6 +510,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       else settingsButton.removeAttribute('aria-current');
 
       overviewView?.classList.toggle('hidden', !isOverview);
+      document.getElementById('v2c-view')?.classList.toggle('hidden', normalized !== 'v2c');
+      if (normalized === 'v2c') V2C.activate();
+      else window.V2C?.deactivate();
       editorView?.classList.toggle('hidden', !isEditor);
       readerView?.classList.toggle('hidden', !(isReader || isSearch));
       monitorView?.classList.toggle('hidden', !isMonitor);
@@ -539,7 +545,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (State.get().activeTab === 'similar') Tabs.populateArticlePicker();
       }
       syncNewsroomHeader();
-      if (isReader || isSearch) {
+      if (isReader || isSearch || normalized === 'v2c') {
         const tab = document.querySelector('.wb-nav-tab.active');
         const group = tab.parentElement;
         const link = tab.getBoundingClientRect();
@@ -550,6 +556,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     window.setAppRole = setAppRole;
+    document.querySelectorAll('[data-open-v2c]').forEach(button => {
+      button.addEventListener('click', () => {
+        setAppRole('v2c');
+        V2C.panel('compute');
+      });
+    });
     window.openReaderRecommendations = id => {
       applyReaderDataset(false, id);
       if (State.get().activeTab !== 'similar') Tabs.switchTab('similar');
@@ -580,7 +592,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('tab-btn-live')?.addEventListener('click', () => setTimeout(syncNewsroomHeader, 20));
 
     const savedRole = localStorage.getItem('app_role');
-    const initialRole = (!statusData || statusData.database_empty || statusData.total_articles === 0)
+    const initialRole = savedRole === 'v2c' ? 'v2c' : (!statusData || statusData.database_empty || statusData.total_articles === 0)
       ? 'overview'
       : (savedRole || 'overview');
     setAppRole(initialRole);

@@ -379,6 +379,7 @@ class GLiNERClient:
         self.stats["worker_ms"] += float(data.get("server_ms") or 0.0)
         self.stats["last_batch"] = expected
         return {
+            "ids": data.get("ids"),
             "vectors": vectors_out,
             "entities": entities_out,
             "concurrent": bool(data.get("concurrent")),

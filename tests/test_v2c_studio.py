@@ -1,0 +1,172 @@
+import json
+import os
+import re
+import time
+
+import numpy as np
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from deploy.build_kaggle_v2c import TARGET, notebook
+from live_pipline_v2 import build, studio
+from live_pipline_v2.ingestion import cursor
+from live_pipline_v2.storage import web_url
+
+
+def test_notebook_matches_live_source():
+    artifact = json.loads(TARGET.read_text(encoding="utf8"))
+    assert artifact == notebook()
+    code = "".join(artifact["cells"][1]["source"])
+    assert code.index("if not TOKEN:") < code.index("def run_tunnels")
+    assert '"v2c_version": 1' in code and 'payload["ids"] = req.ids' in code
+    assert '"sentencepiece"' in code and "return m.inference(" in code
+
+
+@pytest.mark.parametrize("url", ["javascript:alert(1)", "https://x@host", "data:text/plain,foo",
+                                "https://[invalid", "//local", "http://host/a b"])
+def test_bad_images(url):
+    assert not web_url(url)
+
+
+CSV = """articleId,title,description,postPublishDate,articleFeaturedImage,section
+001,Chennai council approves road repair funding,District work,2025-03-05T10:00:00Z,https://example.com/a.jpg,City
+002,Chennai council debates road repair funding,District work,2025-03-05T10:00:00Z,https://example.com/b.jpg,City
+"""
+
+
+class Worker:
+    calls = 0
+    bad = False
+
+    def process_batch(self, ids, embedding_texts, entity_texts):
+        self.calls += 1
+        assert len(ids) == len(embedding_texts) == len(entity_texts)
+        return {"vectors": np.ones((len(ids), 384)), "ids": None if self.bad else ids,
+                "entities": [[{"label": "district", "surface": "Chennai"}] for i in ids]}
+
+    def close(self):
+        pass
+
+
+@pytest.fixture()
+def local(monkeypatch):
+    from db.connection import engine
+    from src import data_loader
+
+    name = os.environ.get("DB_TEST_NAME")
+    if not name:
+        pytest.skip("Requires a dedicated loopback probe database")
+    assert re.fullmatch(r"newsrec_probe_[0-9a-f]{12}", name)
+    assert engine.url.database == name and engine.url.host in studio.LOCAL
+    with cursor(engine) as cur:
+        cur.execute("SELECT current_database(), to_regnamespace('live_pipline_v2')")
+        current, prior = cur.fetchone()
+        assert current == name
+        if prior:
+            cur.execute("ALTER SCHEMA live_pipline_v2 RENAME TO v2_preserved_for_test")
+    worker = Worker()
+    monkeypatch.setattr(build, "connect", lambda: worker)
+    monkeypatch.setattr(build, "verify_worker", lambda w: {"v2c_version": 1})
+    monkeypatch.setattr(data_loader, "get_embedder_tokenizer", lambda: object())
+    monkeypatch.setattr(data_loader, "build_sentence_budgeted_texts",
+                        lambda titles, *a, **k: (titles, [8]*len(titles), [False]*len(titles)))
+    monkeypatch.delenv("RENDER", raising=False)
+    monkeypatch.setenv("NEWSREC_V2C_COMPUTE", "1")
+    app = FastAPI()
+    app.include_router(studio.router)
+    try:
+        with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 1234)) as client:
+            yield engine, client, worker
+    finally:
+        with cursor(engine) as cur:
+            cur.execute("DROP SCHEMA IF EXISTS live_pipline_v2 CASCADE")
+            if prior:
+                cur.execute("ALTER SCHEMA v2_preserved_for_test RENAME TO live_pipline_v2")
+
+
+def test_atomic_build_and_studio(local, tmp_path, monkeypatch):
+    engine, client, worker = local
+    path = tmp_path / "stories.csv"
+    path.write_text(CSV)
+    assert not client.get("/api/v2c/status").json()["ready"]
+    first = build.build_c(engine, path, 1)
+    assert first["changed"] == 2 and first["clusters"]["events"] == 1
+    assert build.build_c(engine, path, 1)["reused"] == 2 and worker.calls == 2
+    assert client.get("/api/v2c/status").json()["ready"]
+    page = client.get("/api/v2c/articles?q=chennai&size=1").json()
+    article = page["articles"][0]
+    assert page["more"] and article["id"] == "002" and article["image"].endswith("b.jpg")
+    next_page = client.get("/api/v2c/articles", params=dict(
+        before=article["published"], last_id="002", q="chennai")).json()
+    assert not next_page["more"] and next_page["articles"][0]["id"] == "001"
+    assert client.get("/api/v2c/articles?q=001").json()["articles"][0]["id"] == "001"
+    route = "/api/v2c/recommend?article_id=001"
+    result = client.get(route)
+    assert "retrieve;dur=" in result.headers["server-timing"]
+    data = result.json()
+    assert data["timing_ms"]["server"] >= data["timing_ms"]["total"]
+    best = data["results"][0]
+    assert best["reasons"]["cluster"] == "event" and best["image"].endswith("b.jpg")
+    assert sum(best["reasons"]["weights"].values()) == pytest.approx(best["score"], abs=1e-6)
+    options = dict.fromkeys(data["controls"], False)
+    assert client.get("/api/v2c/recommend", params={"article_id": "001", **options}).json()["considered"] == 0
+    options["ann"] = True
+    alt = client.get("/api/v2c/recommend", params={"article_id": "001", **options}).json()["results"][0]["reasons"]
+    assert not alt["entities"] and set(alt["weights"]) == {"similarity", "headline"}
+    assert client.get(route + "&top_k=21").status_code == 422
+
+    path.write_text(CSV.replace("approves", "rejects"))
+    worker.bad = True
+    with pytest.raises(ValueError, match="order"):
+        build.build_c(engine, path)
+    worker.bad = False
+    monkeypatch.setattr(build, "activate", lambda cur: pytest.fail("index failed"))
+    with pytest.raises(pytest.fail.Exception, match="index failed"):
+        build.build_c(engine, path)
+    assert "approves" in client.get(route).json()["source"]["title"]
+    path.write_text(CSV.replace("002,", "001,"))
+    with pytest.raises(ValueError, match="repeated"):
+        build.build_c(engine, path, 1)
+
+
+def test_local_compute(local, monkeypatch):
+    _, client, _ = local
+    path = "/api/v2c/compute"
+    assert client.post(path).status_code == 403
+    headers = {"X-NewsRec-Compute": "v2c", "Content-Type": "text/csv"}
+    assert client.post(path, headers={**headers, "Origin": "https://remote.invalid"}).status_code == 403
+    assert client.post(path, headers=headers, content=b"").status_code == 422
+    for url in (path, path + "?refresh_only=true"):
+        assert client.post(url, headers=headers, content=CSV).status_code == 202
+        for i in range(200):
+            status = client.get("/api/v2c/status").json()
+            if not status["job"]["running"]:
+                break
+            time.sleep(.05)
+        assert status["ready"] and status["job"]["phase"] == "Complete", status
+    monkeypatch.setenv("RENDER", "true")
+    assert client.post(path, headers=headers, content=CSV).status_code == 403
+
+
+def test_invalid_input_and_legacy_read(local, tmp_path, monkeypatch):
+    from src import data_loader
+    from live_pipline_v2.retrieval import recommend
+    engine, client, _ = local
+    path = tmp_path / "articles.csv"
+    path.write_text(CSV)
+    build.build_c(engine, path)
+    with cursor(engine) as cur:
+        cur.execute("ALTER TABLE live_pipline_v2.state DROP COLUMN snapshot")
+        assert recommend(cur, "001")["article_id"] == "001"
+    assert not client.get("/api/v2c/status").json()["ready"]
+    assert client.get("/api/v2c/articles").status_code == 503
+    assert client.get("/api/v2c/recommend?article_id=001").status_code == 503
+    for invalid in (CSV.replace(",City", ",City,extra"), CSV.replace("2025-", "2099-"),
+                    CSV.replace("title,", "articleId,"), CSV.replace("2025-", "wrong-")):
+        path.write_text(invalid)
+        with pytest.raises(ValueError):
+            list(build.read_csv(path, 128))
+    monkeypatch.setattr(data_loader, "get_embedder_tokenizer", lambda: None)
+    with pytest.raises(ValueError, match="tokenizer"):
+        list(build.read_csv(path, 128))

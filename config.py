@@ -69,30 +69,42 @@ if PRECOMPUTE_MODEL_URL:
 REMOTE_MODEL_TOKEN = os.getenv("REMOTE_MODEL_TOKEN", "").strip()
 
 # ─── Live entity intelligence (GLiNER, Live pipeline only) ──────────────────
-# Extraction and ranking are independent switches.  Turning ranking off never
-# deletes extracted entities; they remain available for evidence cards, audits
-# and a later re-enable. Live ingestion extracts by default.
+# Ingest once, then score eligible Live stories from stored, current entities.
+# Disable the score adjustment independently to roll back without re-ingesting.
 LIVE_ENTITY_EXTRACTION_ENABLED = os.getenv("NEWSREC_LIVE_ENTITY_EXTRACT", "1") == "1"
-LIVE_ENTITY_RANKING_ENABLED = os.getenv("NEWSREC_LIVE_ENTITY_RANK", "0") == "1"
-GLINER_MODEL = os.getenv("NEWSREC_GLINER_MODEL", "urchade/gliner_small-v2.1")
-# Verified against the local HuggingFace cache; re-verify before changing.
-GLINER_REVISION = os.getenv("NEWSREC_GLINER_REVISION", "4e091416cf7c3481db542c2a3d26156916f3a47f")
+LIVE_ENTITY_RANKING_ENABLED = os.getenv("NEWSREC_LIVE_ENTITY_RANK", "1") == "1"
+# These pins identify existing v1 rows as well as the original worker recipe.
+_GLINER_V1_MODEL = "urchade/gliner_small-v2.1"
+_GLINER_V1_REVISION = "4e091416cf7c3481db542c2a3d26156916f3a47f"
+GLINER_MODEL = os.getenv("NEWSREC_GLINER_MODEL", _GLINER_V1_MODEL)
+GLINER_REVISION = os.getenv("NEWSREC_GLINER_REVISION", _GLINER_V1_REVISION)
 GLINER_THRESHOLD = float(os.getenv("NEWSREC_GLINER_THRESHOLD", "0.5"))
 GLINER_LABELS = (
     "person", "organization", "location", "political party", "company",
     "product", "government scheme", "legislation", "legal case", "sports team",
     "tournament", "date", "acronym", "event",
 )
-ENTITY_EXTRACTION_VERSION = f"gliner_small_v2_1_t{GLINER_THRESHOLD:g}_v1"
+
+
+def entity_extraction_version(model, revision, threshold):
+    """Preserve existing pinned extractions and isolate custom model versions."""
+    import hashlib
+    if ((model, revision) == (_GLINER_V1_MODEL, _GLINER_V1_REVISION)
+            and float(f"{threshold:g}") == threshold):
+        return f"gliner_small_v2_1_t{threshold:g}_v1"
+    key = f"{model}\n{revision}\n{threshold!r}".encode("utf-8")
+    return f"gliner_{hashlib.sha256(key).hexdigest()[:20]}_v1"
+
+
+ENTITY_EXTRACTION_VERSION = entity_extraction_version(GLINER_MODEL, GLINER_REVISION, GLINER_THRESHOLD)
 ENTITY_TEXT_MAX_CHARS = 2400
 ENTITY_MAX_PER_ARTICLE = 80
 LIVE_HTTP_BATCH_SIZE = int(os.getenv("NEWSREC_LIVE_HTTP_BATCH", "64"))
 ENTITY_MICROBATCH_SIZE = int(os.getenv("NEWSREC_ENTITY_MICROBATCH", "32"))
 ENTITY_BATCH_SIZE = int(os.getenv("NEWSREC_ENTITY_BATCH", str(LIVE_HTTP_BATCH_SIZE)))
 LIVE_ENTITY_CPU_FALLBACK = os.getenv("NEWSREC_LIVE_ENTITY_CPU_FALLBACK", "0") == "1"
-# Conservative, bounded entity adjustment.  Shared entities may raise a score by
-# at most +8%, conflicting entities lower it by at most -5%.  No unconditional
-# boost and no corpus scan are used.
+# Default shared-entity bonus up to 8%. Conflicts can cancel up to five
+# percentage points of that bonus. They cannot lower the baseline score.
 LIVE_ENTITY_MAX_BOOST = float(os.getenv("NEWSREC_LIVE_ENTITY_MAX_BOOST", "0.08"))
 LIVE_ENTITY_MAX_PENALTY = float(os.getenv("NEWSREC_LIVE_ENTITY_MAX_PENALTY", "0.05"))
 LIVE_ENTITY_MIN_SHARED = 1

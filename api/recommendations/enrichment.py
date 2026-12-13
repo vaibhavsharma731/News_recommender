@@ -1,8 +1,9 @@
-"""Optional entity and experimental relationship adjustments for eligible live stories."""
+"""Score eligible Live stories with stored entities and an optional experimental ranker."""
 
 import time
 
 import numpy as np
+from sqlalchemy.exc import DBAPIError
 
 
 def apply_live_enrichment(db, source, source_id, eligible, feature_settings, mark_stage):
@@ -34,26 +35,34 @@ def apply_live_enrichment(db, source, source_id, eligible, feature_settings, mar
     entity_map: dict[str, list[dict]] = {}
     entity_ms = 0.0
     l2_ms = 0.0
-    need_entities = feature_settings["entity_requested"] or feature_settings["l2_requested"]
+    adjust = feature_settings["entity_requested"] and feature_settings["entity_strength"] > 0
+    if feature_settings["entity_requested"] and not adjust:
+        entity_runtime["status"] = "zero_strength"
+    elif adjust and not eligible:
+        entity_runtime["status"] = "no_candidates"
+    need_entities = adjust or feature_settings["l2_requested"]
     if need_entities and eligible:
         t_entity = time.perf_counter()
         try:
             from db.entities import bulk_get_entities
-            entity_map = bulk_get_entities(
-                db, [source_id] + [str(c["id"]) for c in eligible])
+            with db.begin_nested():
+                entity_map = bulk_get_entities(
+                    db, [source_id] + [str(c["id"]) for c in eligible], current_only=True)
             source_entities = entity_map.get(source_id, [])
-        except Exception as exc:  # noqa: BLE001 - storage is an optional feature
-            entity_runtime["status"] = "unavailable"
-            l2_runtime["status"] = "unavailable"
-            entity_runtime["reason"] = f"entity storage unavailable ({type(exc).__name__})"
-            l2_runtime["reason"] = entity_runtime["reason"]
+        except DBAPIError as exc:
+            if exc.connection_invalidated:
+                raise
+            for runtime in (entity_runtime, l2_runtime):
+                if runtime["status"] == "pending":
+                    runtime.update(status="unavailable",
+                                   reason=f"Entity storage unavailable ({type(exc).__name__})")
         entity_ms += (time.perf_counter() - t_entity) * 1000
         if entity_map:
             covered = sum(1 for c in eligible if entity_map.get(str(c["id"])))
             entity_runtime["source_entity_count"] = len(source_entities)
             entity_runtime["candidate_coverage"] = round(covered / max(1, len(eligible)), 4)
 
-    if feature_settings["entity_requested"] and eligible:
+    if adjust and eligible:
         from src.live_features import entity_adjustment
         t_entity = time.perf_counter()
         applied = 0
@@ -77,111 +86,97 @@ def apply_live_enrichment(db, source, source_id, eligible, feature_settings, mar
         if entity_runtime["status"] != "unavailable":
             if not source_entities:
                 entity_runtime["status"] = "no_source_entities"
-                entity_runtime["reason"] = (
-                    "Source article has no extracted entities; entity ranking stays off. "
-                    "Run the entity backfill to enable it.")
+                entity_runtime["reason"] = "No current entities for this source. Scores are unchanged."
             elif applied:
                 entity_runtime["status"] = "active"
                 entity_runtime["enabled"] = True
             else:
                 entity_runtime["status"] = "no_overlap"
-                entity_runtime["reason"] = "No candidate shared an entity; scores are unchanged."
+                entity_runtime["reason"] = "No qualifying entity match. Scores are unchanged."
     mark_stage("entity_ranking")
 
-    # ── Experimental 5-class relationship ranker (research-only, shadow-first) ──
-    if feature_settings["l2_requested"]:
-        from src.experimental_ranker import apply_shadow, blend_scores, get_ranker, predict_proba, utility
-        from src.live_features import build_feature_rows
-
-        ranker = get_ranker()
-        l2_runtime["ready"] = bool(ranker.ready)
-        l2_runtime["artifact_sha256"] = ranker.artifact_sha256 or None
-        l2_runtime["status"] = "ready" if ranker.ready else "not_ready"
-        l2_runtime["reason"] = ranker.reason or None
-        if ranker.ready and eligible and source_entities and entity_runtime["status"] != "unavailable":
-            from db.entities import bulk_get_entity_corpus_df
-            from db.live_bm25 import load_idf_lookup
-            from src.live_features import check_feature_parity, tokens as l2_tokens
-
-            t_l2 = time.perf_counter()
-            all_words: set[str] = l2_tokens(
-                f"{source.get('title') or ''}. {source.get('description') or ''}"
-            )
-            all_entity_keys: set[str] = {str(e.get("entity_key") or "") for e in source_entities}
-            for cand in eligible:
-                all_words |= l2_tokens(f"{cand.get('title') or ''}. {cand.get('description') or ''}")
-                for ent in entity_map.get(str(cand["id"]), []):
-                    all_entity_keys.add(str(ent.get("entity_key") or ""))
-            idf_lookup, bm25_corpus_n = load_idf_lookup(db, terms=all_words)
-            entity_df, entity_corpus_n = bulk_get_entity_corpus_df(db, sorted(all_entity_keys))
-            effective_corpus_n = bm25_corpus_n or entity_corpus_n
-            parity_ok, parity_reason = check_feature_parity(
-                eligible, idf_lookup=idf_lookup, entity_df=entity_df, corpus_n=effective_corpus_n
-            )
-            if not parity_ok:
-                l2_runtime["status"] = "incompatible_features"
-                l2_runtime["mode"] = "off"
-                l2_runtime["reason"] = parity_reason
-                l2_ms += (time.perf_counter() - t_l2) * 1000
-            else:
-                rows = build_feature_rows(
-                    source, eligible, source_entities,
-                    {str(c["id"]): entity_map.get(str(c["id"]), []) for c in eligible},
-                    columns=ranker.columns,
-                    idf_lookup=idf_lookup,
-                    entity_df=entity_df,
-                    corpus_n=effective_corpus_n,
-                )
-                features_ms = (time.perf_counter() - t_l2) * 1000
-                t_predict = time.perf_counter()
-                probs = predict_proba(rows, ranker)
-                predict_ms = (time.perf_counter() - t_predict) * 1000
-                l2_runtime["features_ms"] = round(features_ms, 3)
-                l2_runtime["predict_ms"] = round(predict_ms, 3)
-                if probs.size == 0:
-                    l2_runtime["status"] = "not_ready"
-                    l2_runtime["reason"] = "Ranker returned no probabilities; baseline used."
-                else:
-                    utilities = utility(probs)
-                    l2_runtime["probs"] = probs
-                    l2_runtime["utilities"] = utilities
-                    if feature_settings["l2_shadow"]:
-                        l2_runtime["mode"] = "shadow"
-                        l2_runtime["status"] = "shadow"
-                        l2_runtime["shadow_result"] = apply_shadow(
-                            np.asarray([c["final_score"] for c in eligible]), probs)
-                    elif feature_settings["l2_influence"] <= 0.0:
-                        l2_runtime["mode"] = "off"
-                        l2_runtime["status"] = "off"
-                        l2_runtime["reason"] = "Influence is 0%; baseline ordering is unchanged."
-                    else:
-                        base_scores = np.asarray(
-                            [float(c["final_score"]) for c in eligible], dtype=np.float32)
-                        blended, blend_info = blend_scores(
-                            base_scores, probs, feature_settings["l2_influence"])
-                        if blend_info.get("applied"):
-                            for i, cand in enumerate(eligible):
-                                cand["l2_utility"] = float(utilities[i])
-                                cand["l2_probabilities"] = [round(float(x), 6) for x in probs[i]]
-                                cand["l2_applied"] = True
-                                cand["final_score"] = float(blended[i])
-                            l2_runtime["mode"] = "active"
-                            l2_runtime["status"] = "active"
-                        else:
-                            l2_runtime["mode"] = "off"
-                            l2_runtime["status"] = "off"
-                l2_ms += (time.perf_counter() - t_l2) * 1000
-        elif ranker.ready:
-            if not eligible:
-                l2_runtime["status"] = "no_candidates"
-            elif not source_entities:
-                l2_runtime["status"] = "no_source_entities"
-                l2_runtime["reason"] = (
-                    "Source article has no extracted entities; experimental ranker stays off.")
-            elif entity_runtime["status"] == "unavailable":
-                l2_runtime["status"] = "unavailable"
-            else:
-                l2_runtime["status"] = "not_ready"
+    if l2_runtime["status"] == "pending":
+        t_l2 = time.perf_counter()
+        try:
+            _run_ranker(db, source, eligible, source_entities, entity_map, l2_runtime)
+        except Exception as exc:
+            # Optional model failures must leave the entire baseline intact.
+            if isinstance(exc, DBAPIError) and exc.connection_invalidated:
+                raise
+            l2_runtime.update(status="unavailable", mode="off", ready=False,
+                              reason=f"Ranker failed ({type(exc).__name__}). Baseline retained.",
+                              probs=None, utilities=None)
+        l2_ms = (time.perf_counter() - t_l2) * 1000
     mark_stage("experimental_ranker")
-
     return entity_runtime, l2_runtime, entity_ms, l2_ms
+
+
+def _run_ranker(db, source, eligible, source_entities, entity_map, runtime):
+    from db.entities import bulk_get_entity_corpus_df
+    from db.live_bm25 import load_idf_lookup
+    from src.experimental_ranker import (
+        CLASS_LABELS, apply_shadow, blend_scores, get_ranker, predict_proba, utility,
+    )
+    from src.live_features import build_feature_rows, check_feature_parity, tokens
+
+    ranker = get_ranker()
+    runtime.update(ready=bool(ranker.ready), artifact_sha256=ranker.artifact_sha256 or None,
+                   reason=ranker.reason or None)
+    if not ranker.ready:
+        runtime["status"] = "not_ready"
+        return
+    if not eligible:
+        runtime["status"] = "no_candidates"
+        return
+    if not source_entities:
+        runtime.update(status="no_source_entities", reason="No current entities for this source.")
+        return
+
+    started = time.perf_counter()
+    # Skip expensive corpus queries if this run used the PostgreSQL baseline.
+    if any(c.get("bm25_raw") is None or c.get("self_bm25") is None for c in eligible):
+        runtime.update(status="incompatible_features", reason="Complete corpus BM25 scores are required.")
+        return
+    words = set()
+    for item in [source, *eligible]:
+        words.update(tokens(f"{item.get('title') or ''}. {item.get('description') or ''}"))
+    keys = {e["entity_key"] for group in entity_map.values() for e in group}
+    with db.begin_nested():
+        idf, corpus_n = load_idf_lookup(db, terms=words)
+        df = None
+        if corpus_n:
+            df, _ = bulk_get_entity_corpus_df(db, sorted(keys), corpus_n=corpus_n)
+    ok, reason = check_feature_parity(eligible, idf_lookup=idf, entity_df=df, corpus_n=corpus_n)
+    if not ok:
+        runtime.update(status="incompatible_features", reason=reason)
+        return
+    rows = build_feature_rows(source, eligible, source_entities, entity_map,
+                              columns=ranker.columns, idf_lookup=idf, entity_df=df,
+                              corpus_n=corpus_n)
+    runtime["features_ms"] = round((time.perf_counter() - started) * 1000, 3)
+    started = time.perf_counter()
+    probs = predict_proba(rows, ranker)
+    runtime["predict_ms"] = round((time.perf_counter() - started) * 1000, 3)
+    if (probs.shape != (len(eligible), len(CLASS_LABELS)) or not np.isfinite(probs).all()
+            or (probs < 0).any() or (probs > 1).any()
+            or not np.allclose(probs.sum(axis=1), 1.0, atol=1e-5)):
+        runtime.update(status="not_ready", ready=False, reason="Invalid ranker probabilities. Baseline retained.")
+        return
+    utilities = utility(probs)
+    runtime.update(probs=probs, utilities=utilities)
+    scores = np.asarray([c["final_score"] for c in eligible], dtype=np.float32)
+    if runtime["shadow"]:
+        runtime.update(mode="shadow", status="shadow", shadow_result=apply_shadow(scores, probs))
+        return
+    blended, info = blend_scores(scores, probs, runtime["influence"])
+    if not info.get("applied"):
+        runtime.update(mode="off", status="off", reason="No ranker influence. Baseline retained.")
+        return
+    updates = [
+        dict(l2_utility=float(utilities[i]), l2_probabilities=[round(float(x), 6) for x in probs[i]],
+             l2_applied=True, final_score=float(blended[i]))
+        for i in range(len(eligible))
+    ]
+    for candidate, fields in zip(eligible, updates):
+        candidate.update(fields)
+    runtime.update(mode="active", status="active")

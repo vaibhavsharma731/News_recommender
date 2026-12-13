@@ -26,22 +26,23 @@ def publication_year_bounds(year, zone):
 _LIVE_FILTERS = "AND (:exclude IS NULL OR id <> :exclude) AND (:section IS NULL OR section = :section)"
 
 
-def live_lexical_query(db, query, *, year_filter="", rank_arms=None, use_weighted=False):
+def _story_search_columns(db):
+    """Read this schema's search layout once for the focused and relaxed queries."""
+    return set(db.scalars(text("""
+        SELECT attname FROM pg_catalog.pg_attribute
+        WHERE attrelid = to_regclass(format('%I.article_story_search', current_schema()))
+          AND attnum > 0 AND NOT attisdropped
+    """)))
+
+
+def live_lexical_query(db, query, *, year_filter="", rank_arms=None, use_weighted=False,
+                       search_columns=None):
     """Build the lexical branch used by serving and EXPLAIN. Bind exclude, section and limit at execution."""
     params = {"q": query}
-    compact = db.execute(text(
-        "SELECT to_regclass(format('%I.article_story_search', current_schema())) IS NOT NULL"
-    )).scalar()
-    has_weighted = bool(
-        use_weighted
-        and compact
-        and db.execute(text("""
-            SELECT 1 FROM information_schema.columns
-            WHERE table_schema = current_schema()
-              AND table_name = 'article_story_search'
-              AND column_name = 'weighted_document'
-        """)).scalar()
-    )
+    if search_columns is None:
+        search_columns = _story_search_columns(db)
+    compact = "document" in search_columns
+    has_weighted = use_weighted and "weighted_document" in search_columns
     if compact:
         source = "article_story_search"
         document = "weighted_document" if has_weighted else "document"
@@ -396,8 +397,8 @@ class ArticleRepository:
         return rows
 
     @staticmethod
-    def bulk_upsert_articles_fast(db: Session, rows: List[dict], chunk: int = 500):
-        """One INSERT ... ON CONFLICT per chunk instead of a SELECT per article."""
+    def bulk_upsert_articles_fast(db: Session, rows: List[dict], chunk: int = 500, *, commit: bool = True):
+        """Upsert articles and links. Pass commit=False to publish accompanying signals atomically."""
         if not rows:
             return
         from src.story_signals import extract_story_signals
@@ -430,7 +431,8 @@ class ArticleRepository:
                     INSERT INTO article_links (source_article_id, target_article_id)
                     VALUES (:source, :target) ON CONFLICT DO NOTHING
                 """), links)
-        db.commit()
+        if commit:
+            db.commit()
 
     @staticmethod
     def retrieve_live_story_candidates(
@@ -438,6 +440,8 @@ class ArticleRepository:
         source_id: Optional[str] = None, section: Optional[str] = None,
         branch_limit: int = 50, final_limit: int = 80, mark_stage=None,
         focus_lexical: bool = False, year: Optional[int] = None,
+        as_of: Optional[datetime] = None, include_links: bool = True,
+        diagnostics: Optional[dict] = None,
     ) -> List[Dict[str, Any]]:
         """Independent bounded HNSW, lexical, identifier and editorial-link branches."""
         from src.story_signals import lexical_tsquery, focused_story_query, relaxed_story_tsquery
@@ -476,8 +480,10 @@ class ArticleRepository:
                     item["linked"] = True
 
         year_filter = "AND date >= :year_start AND date < :year_end" if year else ""
-        common = f"{_LIVE_FILTERS} {year_filter}"
         params = {"exclude": source_id, "section": section, "limit": branch_limit}
+        year_filter += " AND (date IS NULL OR date <= :as_of)"
+        params["as_of"] = as_of or datetime.now(timezone.utc)
+        common = f"{_LIVE_FILTERS} {year_filter}"
         if year:
             params["year_start"], params["year_end"] = publication_year_bounds(year, LIVE_PUBLICATION_ZONE)
         if mark_stage:
@@ -485,7 +491,8 @@ class ArticleRepository:
         if vec:
             ef_search = config.LIVE_V2_EF_SEARCH
             db.execute(text(f"SET LOCAL hnsw.ef_search = {max(40, min(400, ef_search))}"))
-            has_vector_filter = bool(section or year)
+            # Ordinary "now" requests shouldn't count 12k rows to choose an index.
+            has_vector_filter = bool(section or year or as_of is not None)
             if has_vector_filter:
                 threshold = int(config.LIVE_EXACT_KNN_MAX_ROWS)
                 pool_probe = int(db.execute(text(f"""
@@ -504,7 +511,7 @@ class ArticleRepository:
                         SELECT id, 1.0 - (embedding <=> CAST(:v AS vector)) AS score,
                                'exact'::text AS vector_strategy
                         FROM exact_pool
-                        ORDER BY embedding <=> CAST(:v AS vector) LIMIT :limit
+                        ORDER BY embedding <=> CAST(:v AS vector), id LIMIT :limit
                     """
                 else:
                     db.execute(text("SET LOCAL hnsw.iterative_scan = 'relaxed_order'"))
@@ -520,11 +527,11 @@ class ArticleRepository:
                         )
                         SELECT id, 1.0 - distance AS score,
                                'hnsw'::text AS vector_strategy
-                        FROM ann_scan ORDER BY distance + 0
+                        FROM ann_scan ORDER BY distance + 0, id
                     """
                 vector_params = {**params, "v": vec}
             else:
-                db.execute(text("SET LOCAL hnsw.iterative_scan = 'off'"))
+                db.execute(text("SET LOCAL hnsw.iterative_scan = 'strict_order'"))
                 vector_sql = f"""
                     SELECT id, 1.0 - (embedding <=> CAST(:v AS vector)) AS score,
                            'hnsw'::text AS vector_strategy
@@ -536,24 +543,20 @@ class ArticleRepository:
             add(rows, "dense", "dense_score")
             if mark_stage:
                 mark_stage("dense")
+        lexical_rows = []
+        identifier_rows = []
+        link_rows = []
         if lex_q:
-            has_weighted = bool(
-                focus_lexical
-                and db.execute(text("""
-                    SELECT 1 FROM information_schema.columns
-                    WHERE table_schema = current_schema()
-                      AND table_name = 'article_story_search'
-                      AND column_name = 'weighted_document'
-                """)).scalar()
-            )
+            search_columns = _story_search_columns(db)
             sql, lex_params = live_lexical_query(
-                db, lex_q, year_filter=year_filter, rank_arms=rank_arms, use_weighted=has_weighted
+                db, lex_q, year_filter=year_filter, rank_arms=rank_arms,
+                use_weighted=focus_lexical, search_columns=search_columns,
             )
             rows = list(db.execute(text(sql), {**params, **lex_params}).fetchall())
             if focus_lexical and len(rows) < min(10, branch_limit) and relaxed_q and relaxed_q != lex_q:
-                rem_limit = max(1, branch_limit - len(rows))
                 rel_sql, rel_params = live_lexical_query(
-                    db, relaxed_q, year_filter=year_filter, rank_arms=None, use_weighted=has_weighted
+                    db, relaxed_q, year_filter=year_filter, use_weighted=focus_lexical,
+                    search_columns=search_columns,
                 )
                 rel_rows = db.execute(text(rel_sql), {**params, **rel_params, "limit": branch_limit}).fetchall()
                 seen_ids = {str(r.id) for r in rows}
@@ -565,19 +568,7 @@ class ArticleRepository:
                         relaxed_fallback_used = True
                         if len(rows) >= branch_limit:
                             break
-            if rows and config.BUILD_LIVE_BM25 and db.scalar(text(
-                "SELECT to_regclass(format('%I.bm25_doc',current_schema())) IS NOT NULL"
-            )):
-                from db.live_bm25 import rank_candidates
-                raw_terms_str = " ".join(str(t) for t in (story_terms or [])) or lex_q
-                words = [w for w in dict.fromkeys(re.findall(r"[a-z0-9]+", raw_terms_str.lower())) if len(w) >= 2]
-                if not words:
-                    words = [w for w in dict.fromkeys(re.findall(r"[a-z0-9]+", lex_q.lower())) if len(w) >= 2]
-                bm25_ids = ([source_id] if source_id else []) + [r.id for r in rows]
-                bm25_scores = rank_candidates(db, bm25_ids, words)
-                self_bm25 = bm25_scores.get(source_id) if source_id else None
-                rows.sort(key=lambda r: -bm25_scores.get(r.id, 0.0))
-            add(rows, "distinctive_lexical", "lexical_score")
+            lexical_rows = rows
             if mark_stage:
                 mark_stage("lexical")
         if identifiers:
@@ -587,10 +578,10 @@ class ArticleRepository:
                 FROM articles WHERE story_identifiers && CAST(:ids AS text[]) {common}
                 ORDER BY score DESC, date DESC NULLS LAST, id ASC LIMIT :limit
             """), {**params, "ids": identifiers}).fetchall()
-            add(rows, "story_identifier", "identifier_score")
+            identifier_rows = rows
             if mark_stage:
                 mark_stage("identifiers")
-        if source_id and db.execute(text("SELECT to_regclass('article_links')")).scalar():
+        if include_links and source_id and db.execute(text("SELECT to_regclass('article_links')")).scalar():
             rows = db.execute(text(f"""
                 SELECT a.id,
                        1.0::float AS score
@@ -598,13 +589,37 @@ class ArticleRepository:
                 JOIN articles a ON a.id = CASE WHEN l.source_article_id=:source
                                                 THEN l.target_article_id ELSE l.source_article_id END
                 WHERE (l.source_article_id=:source OR l.target_article_id=:source)
-                  AND (:section IS NULL OR a.section=:section) {year_filter}
+                  AND a.id <> :source AND (:section IS NULL OR a.section=:section) {year_filter}
                 ORDER BY a.id ASC LIMIT :limit
             """), {**params, "source": source_id}).fetchall()
-            add(rows, "editorial_link", "identifier_score")
+            link_rows = rows
 
         if source_id and mark_stage:
             mark_stage("editorial_links")
+
+        # BM25 is a scorer, never a second keyword vote in reciprocal rank fusion.
+        bm25_status = "disabled" if not config.BUILD_LIVE_BM25 else "no_query"
+        if config.BUILD_LIVE_BM25 and lex_q:
+            from db.live_bm25 import score_live_pool
+            pool = set(merged)
+            for branch in (lexical_rows, identifier_rows, link_rows):
+                pool.update(str(r.id) for r in branch)
+            if source_id:
+                pool.add(source_id)
+            terms = " ".join(str(t) for t in (story_terms or [])) or lex_q
+            bm25_scores, bm25_status = score_live_pool(db, pool, terms)
+            if bm25_scores is not None:
+                self_bm25 = bm25_scores.get(source_id)
+                lexical_rows.sort(key=lambda r: -bm25_scores[str(r.id)])
+            if mark_stage:
+                mark_stage("bm25")
+        if diagnostics is not None:
+            diagnostics["bm25_status"] = bm25_status
+            diagnostics["lexical_method"] = ("candidate_bm25" if bm25_scores is not None
+                                              else "ts_rank_cd" if lex_q else "none")
+        add(lexical_rows, "distinctive_lexical", "lexical_score")
+        add(identifier_rows, "story_identifier", "identifier_score")
+        add(link_rows, "editorial_link", "identifier_score")
 
         # High-precision branches and a bounded lexical reserve cannot be crowded out by dense neighbours.
         priority_items = [
@@ -652,12 +667,12 @@ class ArticleRepository:
             r = article_map.get(item["id"])
             if not r:
                 continue
-            item["lexical_method"] = "candidate_bm25" if bm25_scores is not None else "ts_rank_cd"
+            item["lexical_method"] = ("candidate_bm25" if bm25_scores is not None
+                                      else "ts_rank_cd" if lex_q else "none")
             item["focused_query_run"] = bool(lex_q and focus_lexical)
             item["relaxed_fallback_used"] = relaxed_fallback_used
             item["self_bm25"] = self_bm25
-            item["bm25_raw"] = (bm25_scores.get(item["id"], 0.0) if bm25_scores is not None
-                                and "distinctive_lexical" in item["branches"] else None)
+            item["bm25_raw"] = bm25_scores[item["id"]] if bm25_scores is not None else None
             item["lexical_score"] = max(item["lexical_score"], float(r.exact_lexical))
             item.update({
                 "title": r.title or "", "description": r.description or "",

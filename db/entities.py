@@ -54,16 +54,23 @@ def ensure_entity_table(db, schema: str) -> None:
     ))
 
 
-def bulk_get_entities(db, article_ids: Sequence[str]) -> dict[str, list[dict]]:
-    """One query returning entities for every requested article id."""
+def bulk_get_entities(db, article_ids: Sequence[str], *, current_only=False) -> dict[str, list[dict]]:
+    """Serving reads require successful extraction with the current recipe."""
     ids = [str(x) for x in article_ids if str(x)]
     if not ids:
         return {}
-    rows = db.execute(text("""
+    current = """
+        AND extraction_version = :version
+        AND EXISTS (
+            SELECT 1 FROM articles a WHERE a.id = article_entities.article_id
+            AND a.entity_signal_version = :version AND a.entity_extraction_status = 'ok'
+        )
+    """ if current_only else ""
+    rows = db.execute(text(f"""
         SELECT article_id, entity_key, surface, label, score, extraction_version
         FROM article_entities
-        WHERE article_id = ANY(:ids)
-    """), {"ids": ids}).mappings().all()
+        WHERE article_id = ANY(:ids) {current}
+    """), {"ids": ids, "version": config.ENTITY_EXTRACTION_VERSION}).mappings().all()
     grouped: dict[str, list[dict]] = {aid: [] for aid in ids}
     for row in rows:
         grouped.setdefault(str(row["article_id"]), []).append({
@@ -194,18 +201,20 @@ def bulk_replace_entities_batch(
     return len(payload), failed_count
 
 
-def bulk_get_entity_corpus_df(db, entity_keys: Sequence[str]) -> tuple[dict[str, int], int]:
+def bulk_get_entity_corpus_df(db, entity_keys: Sequence[str], *, corpus_n=None) -> tuple[dict[str, int], int]:
     """Bounded corpus document-frequency lookup for a set of entity keys."""
     keys = sorted({str(k) for k in entity_keys if str(k)})
-    corpus_n = int(db.execute(text("SELECT COUNT(*) FROM articles")).scalar() or 0)
+    if corpus_n is None:
+        corpus_n = int(db.execute(text("SELECT COUNT(*) FROM articles")).scalar() or 0)
     if not keys:
         return {}, corpus_n
     rows = db.execute(text("""
         SELECT entity_key, COUNT(DISTINCT article_id) AS df
-        FROM article_entities
-        WHERE entity_key = ANY(:keys)
+        FROM article_entities e JOIN articles a ON a.id = e.article_id
+        WHERE entity_key = ANY(:keys) AND e.extraction_version = :version
+          AND a.entity_signal_version = :version AND a.entity_extraction_status = 'ok'
         GROUP BY entity_key
-    """), {"keys": keys}).fetchall()
+    """), {"keys": keys, "version": config.ENTITY_EXTRACTION_VERSION}).fetchall()
     return {str(r[0]): int(r[1] or 0) for r in rows}, corpus_n
 
 
@@ -233,27 +242,29 @@ def set_article_entity_status(db, article_id: str, status: str, *,
 def _candidate_where(force: bool, retry_failed: bool) -> str:
     if force:
         return "TRUE"
-    clauses = ["(entity_signal_version IS NULL OR entity_signal_version <> :version)"]
+    clauses = ["(entity_signal_version IS NULL OR entity_signal_version <> :version)",
+               "entity_extraction_status IS NULL", "entity_extraction_status = 'pending'"]
     if retry_failed:
         clauses.append("entity_extraction_status = 'failed'")
     return " OR ".join(clauses)
 
 
 def entity_backfill_candidates(db, *, version: str, limit: int = 200,
-                               force: bool = False, retry_failed: bool = True) -> list[str]:
+                               force: bool = False, retry_failed: bool = True,
+                               after_id: str | None = None) -> list[str]:
     """Resumable, bounded selection.  No embeddings or indexes are touched.
 
-    The caller must commit immediately after this returns so the row locks are
-    released *before* any slow remote inference runs.
+    Mark this page pending and commit before remote inference. Advance by ID
+    so a failed, pending or forced first page cannot starve the rest of a job.
     """
     where = _candidate_where(force, retry_failed)
     rows = db.execute(text(f"""
         SELECT id FROM articles
-        WHERE {where}
+        WHERE ({where}) {"AND id > :after_id" if after_id is not None else ""}
         ORDER BY id
         LIMIT :limit
         FOR UPDATE SKIP LOCKED
-    """), {"version": version, "limit": max(1, int(limit))}).fetchall()
+    """), {"version": version, "limit": max(1, int(limit)), "after_id": after_id}).fetchall()
     return [str(r[0]) for r in rows]
 
 
@@ -280,6 +291,10 @@ def entity_stats(db, version: str | None = None) -> dict:
         SELECT
             COUNT(*) AS total,
             COUNT(*) FILTER (WHERE entity_signal_version = :version) AS current_version,
+            COUNT(*) FILTER (WHERE entity_signal_version = :version
+                              AND entity_extraction_status IN ('ok', 'no_entities')) AS current_complete,
+            COUNT(*) FILTER (WHERE entity_signal_version = :version
+                              AND entity_extraction_status = 'ok' AND entity_count > 0) AS current_with_entities,
             COUNT(*) FILTER (WHERE entity_extraction_status = 'ok') AS ok,
             COUNT(*) FILTER (WHERE entity_extraction_status = 'no_entities') AS no_entities,
             COUNT(*) FILTER (WHERE entity_extraction_status = 'failed') AS failed,

@@ -1,5 +1,45 @@
 # Runtime observations and evidence
 
+## Live V2-C release checks, 14 December 2026
+
+Render's `News_recommender` service in My Workspace uses the GitHub repository `vaibhavsharma731/News_recommender`, branch `feature/newsrec-trays-worker`, with automatic deployment off. Before the V2-C release it served `d58e7a6` using `requirements-serving.txt` and `api.production_server:app`. Check the latest live deploy against that branch, then compare the live root, `/js/v2c.js` and `/css/v2c.css` with the deployed revision. Check `/api/connection-health` and `/api/v2c/status` separately. The second route returns 404 with default Render settings. A code deploy leaves corpus migration separate.
+
+On the laptop, 90 production and existing pipeline checks and 54 V2 checks passed on disposable databases. A clean Git archive ran the production entry point with Render settings against local pgvector. Tested disabled routes and enabled reads with no C index. In both cases web builds stayed unavailable. Chrome checked both the unavailable status and local setup controls with simulated status responses.
+
+## Live V2-C dashboard on the laptop, 14 December 2026
+
+The new dashboard selects C. The earlier A decision below still applies to a fresh generic V2 index. Local checks used temporary databases. On 100,000 synthetic articles, 1,000 warm loopback HTTP requests succeeded within 500 ms. Single and four-client p95 were 11.32 and 30.86 ms. Raw ANN recall@10 was 97.6% across 25 exact checks. The 445-story replay found 22/22 known direct pairs in the top five but 19 of 60 sources returned nothing and some results referred to different events or locations. See `docs/LIVE_V2C.md` for evidence and limits.
+
+Checked dashboard flows in Chrome including a narrow viewport, a real three-article CPU worker build and reuse, rollback, and a refresh without GPU. The notebook has yet to run on Kaggle GPU. No persistent corpus, Render or AWS changes were made for this dashboard.
+
+## Live V2 clustering on the laptop, 14 December 2026
+
+Implemented optional B, C and D in the local checkout. Keep A as the V2 default. On 30 positive validation lists, C improved nDCG@5 from 0.80756 to 0.81106 with one gain and one decline. D scored 0.80390. On two 4,593-story PostgreSQL replays D recovered 15 of 17 known diagnostic direct pairs versus 14 for A. All modes recovered 22/22 in the separate 445-story replay. On a disposable synthetic database with 100,000 articles, all 4,000 local HTTP measurements and 500 more during a D refresh succeeded within 500 ms. C refresh took 17.01 seconds. See `docs/LIVE_V2_CLUSTERING.md` for partial labels, cost, staleness and release checks. No change to the persistent database, Reader, registered pipelines, cloud deployment or worker.
+
+## V2 ranking and latency revision on the laptop, 13 December 2026
+
+Replayed 445 archived stories using the Live worker on CPU and temporary PostgreSQL databases. The revised scorer retained 22/22 known direct pairs, reduced known poor results from 36 to 24 and increased empty sources from 13 to 19 of 60. Diagnostic NDCG@5 rose from 0.6676 to 0.8055, still below the archived 0.8519 dense/BM25 proxy. GLiNER 2.5 Small, Base and Multi ran offline. No worker or default pipeline change. On a fresh 100,000-row synthetic fixture, local top-five HTTP p95 was 18.28 ms with one client and 30.09 ms with four. All 1,000 measured responses succeeded within 500 ms. See `docs/LIVE_V2_TRIALS.md` for limitations. No cloud, GPU or independent editorial validation.
+
+## Initial independent Live V2 on the laptop, 13 December 2026
+
+The opt-in `live_pipline_v2` package and GET endpoint were tested in temporary loopback databases. No change to the selected Reader pipeline, deployed services or persistent article data. The 100,000-row synthetic test used both HNSW and ordered postings. Final warm HTTP p95 was 9.17 ms for one client and 25.71 ms for four. Raw ANN recall@10 was 96.4% over 50 checks. A small local dump and restore preserved ranked results. CPU execution of the Kaggle worker processed 445 archived stories. A repeat import changed zero. V2 found all 22 labeled direct matches on that development replay with 13 empty sources. On 11 positive groups from an older AI-labeled diagnostic, V2 NDCG@5 trailed the archived dense/BM25 baseline. Keep Live as default pending independent evaluation. See `docs/LIVE_PIPLINE_V2.md` for limitations, mixed writes, capacity and release checks. No V2 deployment, GPU or AWS performance was verified.
+
+## Live default rollout in the local checkout, 13 December 2026
+
+The checkout and Render blueprint default to hybrid Live article retrieval, PostgreSQL text scoring and a bounded bonus for matching stored entities. Corpus BM25 and the experimental ranker remain off. The laptop passed 87 targeted tests in an isolated PostgreSQL database and repeated them with `NEWSREC_LIVE_ENTITY_RANK=0`. A Node DOM simulation checked Hybrid Lab inheritance, overrides, coverage and request JSON with both server defaults and unavailable status. There was no visual browser check.
+
+The Live notebook worker ran on loopback CPU. The test used six CSV articles, a repeat upload and two manually published test stories. The related pair received the maximum 8% bonus. Article ranking made zero embedding, entity or combined worker requests. Both manual monitoring records finished with separate stage timings. Strict export checks and a local restore preserved eight vectors, eight search rows and 69 entity rows. A fresh `api.production_server` test client with `NEWSREC_NEURAL=0` returned the expected follow-up first from the restored database without importing Torch, GLiNER or XGBoost. These checks used disposable databases. Remote Kaggle, RDS and Render were unchanged.
+
+## Live retrieval and local export checks, 13 December 2026
+
+The laptop ran 81 targeted tests on disposable databases. A loopback CPU run of the Live notebook worker ingested six real articles, reused both model outputs on re-upload and restored six 384-dimensional vectors and 53 entity rows with matching checksums. The export check accepted the configured entity version and rejected a wrong version. Transformers warned about the DeBERTa tokenizer regex and the local GLiNER batch API reported deprecation. The pinned extraction recipe was unchanged. This check did not exercise Kaggle GPUs, RDS or Render.
+
+A separate [local replay](../../../../../docs/LIVE_ENTITY_L2.md#local-replay-on-13-december-2026) used 445 articles, 60 sources and partial judgments. All 22 labeled direct pairs remained in the top five. Stricter broader-topic matching reduced labeled unrelated results from 12 to 6 and increased empty story lists from 5 to 8. Typed entity ranking raised PostgreSQL MRR@5 from 0.8778 to 0.9667 on the 15 sources with direct judgments, matching the older adjustment. The same data informed tuning. Independent editorial review and full-size load tests remain outstanding. The primary database was excluded from the experiments.
+
+## Laptop Live data cleanup, 13 December 2026
+
+The laptop PostgreSQL database had no Live schemas or dataset registrations after removing `live_render_demo` and `TEST1` (50,001 articles combined). The cleanup also removed 136 Live execution records, 60 related events and two local `live_db1` dump files, one of which was empty. A fresh connection verified that the 10 Precompute execution records and their two events were unchanged. This observation covers local storage only. Check `public.datasets` and the current schema list again before relying on it.
+
 ## Operator status and motion checks, 12–13 December 2026
 
 On the laptop, Chromium captured 40 baseline and 84 updated views at 1440 and 390 pixels using controlled API responses. Walkthroughs covered both Data pipelines, stale telemetry and recovery, simultaneous requests, an unavailable registry, protected Settings, and the separate Reader and Search surfaces. Reduced-motion mode retained the active request count. The [browser capture index](../../../../../docs/operator-ui-audit.md) groups the evidence by feature. The 213 Python tests passed across four disposable PostgreSQL configurations. These checks describe the tested checkout. Read Render deployment history for production status.

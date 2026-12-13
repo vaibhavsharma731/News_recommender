@@ -155,6 +155,13 @@ app.include_router(model_router)
 app.include_router(monitoring_router)
 app.include_router(dataset_router)
 app.include_router(admin_router)
+if os.getenv("NEWSREC_LIVE_V2_ENABLED") == "1":
+    from live_pipline_v2.routes import router as live_v2_router
+    app.include_router(live_v2_router)
+
+if os.getenv("NEWSREC_V2C_ENABLED", "0" if os.getenv("RENDER") else "1") == "1":
+    from live_pipline_v2.studio import router as v2c_router
+    app.include_router(v2c_router)
 
 # ─── Globals & PostgreSQL Sync ────────────────────────────────────────────────
 rec: Optional[Recommender] = None
@@ -535,7 +542,7 @@ def live_features(dataset: str = Query("default")):
             "max_penalty": config.LIVE_ENTITY_MAX_PENALTY,
             "client": get_entity_extractor().status(),
         },
-        "experimental_ranker": ranker.status(),
+        "experimental_ranker": {**ranker.status(), "enabled": config.LIVE_L2_ENABLED},
         "workers": {
             "live_configured": bool(config.LIVE_MODEL_URL),
             "precompute_configured": bool(config.PRECOMPUTE_MODEL_URL),
@@ -978,6 +985,8 @@ def recommend(body: RecommendRequest):
     cached_payload = None if body.fresh_live_run else _rec_cache.get(cache_key)
     if cached_payload:
         cached_copy = dict(cached_payload)
+        if live_article:
+            cached_copy["requested_settings"] = body.requested_live_settings()
         prev_timings = cached_payload.get("timings") or {}
         cached_copy["notes"] = list(cached_copy.get("notes", [])) + ["⚡ Instant Cache Hit (< 1ms)"]
         cached_copy["timings"] = {

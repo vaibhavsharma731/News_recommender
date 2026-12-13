@@ -1,9 +1,13 @@
 # Kaggle workers
 
-Two independent remote workers are supported. The backend reads
-`PRECOMPUTE_MODEL_URL` and `LIVE_MODEL_URL`; the UI sets both independently.
-If either is absent, that pipeline falls back to the legacy `REMOTE_MODEL_URL`
-or local CPU behavior.
+The registered pipelines use separate workers. Precompute can fall back from
+`PRECOMPUTE_MODEL_URL` to `REMOTE_MODEL_URL`. Live uses `LIVE_MODEL_URL` or its CPU configuration.
+
+## Live V2-C
+
+Import [kaggle_live_v2c.ipynb](kaggle_live_v2c.ipynb) into a private Kaggle GPU session with Internet and the `WORKER_TOKEN` secret enabled. Set the matching `REMOTE_MODEL_TOKEN` and the printed `NEWSREC_V2C_WORKER_URL` locally. This separate URL preserves the existing Live connection. The dashboard can also use the shared Live URL if it points to a V2-C worker. Check the [build steps and exposure limits](../docs/LIVE_V2C.md) before uploading.
+
+Regenerate with `python deploy/build_kaggle_v2c.py` after editing the shared Python source. The generator checks its replacement points and compiles the new cell. The notebook requires authentication for inference, reports `v2c_version=1` and echoes ordered article IDs. Keep the original workers available.
 
 ## Precompute worker
 

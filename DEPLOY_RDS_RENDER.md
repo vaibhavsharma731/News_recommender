@@ -68,14 +68,33 @@ The full dump contains `public.datasets` plus every isolated cached/live schema.
 The example writes the dump to Windows' temporary directory, outside this Git
 repository.
 
-First run the safety check. It stops if a dataset has missing embeddings or a
-cached dataset does not have its saved top-10 rows:
+First run the safety check. It requires registered, populated datasets,
+complete embeddings, matching Live search rows and sufficient cached
+recommendation and candidate totals. The cached checks use aggregate counts.
 
 ```powershell
 psql -h localhost -p 5432 -U postgres -d news_recommender -f deploy/rds/preflight.sql
 ```
 
-Do not continue until it prints `RDS export preflight passed.`
+The default Live article pipeline uses stored GLiNER entities. Run the
+stricter check below for this configuration. Backfill incomplete rows before
+export. The serving defaults are `NEWSREC_LIVE_ENTITY_RANK=1`,
+`NEWSREC_LIVE_BM25=0` and `NEWSREC_L2_ENABLED=0`. Check the target service
+for existing environment overrides.
+Use the version configured on the laptop for the new import. Every Live
+dataset must have that version, successful extraction states and matching
+entity counts. A successful extraction with zero entities is valid.
+
+```powershell
+$entityVersion = .\venv\Scripts\python.exe -c "import config; print(config.ENTITY_EXTRACTION_VERSION)"
+psql -h localhost -p 5432 -U postgres -d news_recommender -v "live_entity_version=$entityVersion" -f deploy/rds/preflight.sql
+if ($LASTEXITCODE -ne 0) { throw 'Database preflight failed' }
+```
+
+Wait for `RDS export preflight passed.` before exporting. Keep ingestion
+paused through the dump and repeat the same check on the restored copy
+before directing traffic to it. See [Live ranking and evaluation](docs/LIVE_ENTITY_L2.md)
+for the separate relevance and performance checks.
 
 Open PowerShell and run:
 

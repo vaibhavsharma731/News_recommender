@@ -34,6 +34,7 @@
   <link rel="stylesheet" href="/css/archive.css" />
   <link rel="stylesheet" href="/css/workspace.css" />
   <link rel="stylesheet" href="/css/operations.css" />
+  <link rel="stylesheet" href="/css/v2c.css" />
 </head>
 
 <body>
@@ -102,6 +103,7 @@
         <div class="wb-subnav-links">
           <button type="button" class="wb-nav-tab active" id="nav-btn-overview" data-wb-section="overview">Home</button>
           <button type="button" class="wb-nav-tab" id="role-btn-reader" data-wb-section="reader">Recommend</button>
+          <button type="button" class="wb-nav-tab" id="role-btn-v2c" data-wb-section="v2c">Live V2-C</button>
           <button type="button" class="wb-nav-tab" id="nav-btn-search" data-wb-section="search">Search</button>
           <button type="button" class="wb-nav-tab" id="role-btn-editor" data-wb-section="editor">Data</button>
           <button type="button" class="wb-nav-tab" id="role-btn-monitor" data-wb-section="monitor">Monitor</button>
@@ -375,8 +377,8 @@
               <div class="live-heading">
                 <div>
                   <h2>Live recommendations</h2>
-                  <p>Real-time PostgreSQL hybrid retrieval combining dense vectors, lexical GIN search, identifier
-                    overlap, and editorial links.</p>
+                  <p>Find stories by meaning, keywords, identifiers and editorial links. After story checks,
+                    shared GLiNER entities can raise a match’s score.</p>
                 </div>
               </div>
 
@@ -428,13 +430,19 @@
                   </fieldset>
                   <fieldset class="live-options">
                     <legend>Entity intelligence (GLiNER, Live only)</legend>
-                    <label><input type="checkbox" id="live-entity-ranking" /> Rank with shared entities</label>
+                    <label class="live-inline-field">Rank with shared entities
+                      <select id="live-entity-ranking" class="select-input select-input-sm">
+                        <option value="default" selected>Pipeline default</option>
+                        <option value="on">On</option>
+                        <option value="off">Off</option>
+                      </select>
+                    </label>
                     <label class="live-count-control" for="live-entity-strength">
-                      <span>Entity influence</span>
+                      <span>Entity bonus strength</span>
                       <input id="live-entity-strength" type="range" min="0" max="100" value="100" />
                       <output id="live-entity-strength-value">100%</output>
                     </label>
-                    <p id="live-entity-status" class="live-feature-note">Entity data is read-only on requests; extraction runs at ingestion.</p>
+                    <p id="live-entity-status" class="live-feature-note">Ranking reads entities saved during ingestion. Missing matches leave scores unchanged.</p>
                   </fieldset>
                   <fieldset class="live-options">
                     <legend>Experimental 5-class ranker (research only)</legend>
@@ -449,7 +457,7 @@
                   </fieldset>
                   <div class="live-entity-admin">
                     <button type="button" id="live-entity-backfill" class="btn btn-secondary btn-sm">Backfill entities</button>
-                    <span id="live-entity-backfill-status" class="live-feature-note">Extraction runs remotely; embeddings and indexes are reused.</span>
+                    <span id="live-entity-backfill-status" class="live-feature-note">Backfill reuses stored embeddings and indexes.</span>
                   </div>
                 </details>
               </section>
@@ -603,6 +611,103 @@
         </div>
       </section>
 
+      <section id="v2c-view" class="role-view hidden" aria-label="Live V2-C recommendations">
+        <header class="vc-cover">
+          <svg class="vc-art" viewBox="0 0 470 180" fill="none" aria-hidden="true">
+            <g stroke="currentColor">
+              <circle cx="220" cy="84" r="52"/><circle cx="220" cy="84" r="100"/><circle cx="220" cy="84" r="149"/>
+              <path d="M25 174 96 51 220 84 285 6 374 28 463 132 M50 2 152 133 220 84 328 146 374 28 M96 51 152 133 328 146 463 132"/>
+              <path class="vc-pulse" d="M25 174 96 51 220 84 328 146 374 28 463 132"/>
+            </g>
+            <g fill="currentColor">
+              <circle cx="96" cy="51" r="5"/><circle cx="152" cy="133" r="4"/><circle cx="328" cy="146" r="6"/>
+              <circle cx="374" cy="28" r="7"/><circle cx="285" cy="6" r="4"/>
+              <circle cx="220" cy="84" r="9" fill="#ff9c79"/><circle cx="220" cy="84" r="18" fill="none" stroke="#ff9c79"/>
+            </g>
+          </svg>
+          <div><div class="vc-kicker">Live V2-C &nbsp; / &nbsp; Story recommendations</div>
+            <h1>Related stories</h1>
+            <div class="vc-status"><span id="vc-ready" role="status">Checking index…</span>
+              <button type="button" id="vc-refresh">Refresh</button></div>
+          </div>
+          <div class="vc-stats">
+            <div><strong id="vc-total">—</strong>Articles</div>
+            <div><strong id="vc-events">—</strong>Events</div>
+            <div><strong id="vc-grouped">—</strong>Grouped</div>
+          </div>
+        </header>
+        <div class="vc-tabs" role="group" aria-label="V2-C tools">
+          <button type="button" id="vc-lab-tab" aria-pressed="true">Run live</button>
+          <button type="button" id="vc-compute-tab" aria-pressed="false">Compute</button>
+          <span id="vc-updated"></span>
+        </div>
+        <div id="vc-lab" class="vc-grid">
+          <div>
+            <section class="vc-box vc-picker">
+              <div class="vc-row"><h2>Source article</h2><button type="button" class="vc-link" id="vc-browse">Browse latest</button></div>
+              <form id="vc-search-form" role="search" class="vc-search">
+                <svg class="desk-icon" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg>
+                <input type="search" id="vc-q" autocomplete="off" maxlength="160" aria-label="Search V2-C by headline or ID" placeholder="Search headlines or enter an article ID"/>
+                <button type="submit">Search</button>
+              </form>
+              <div id="vc-options" hidden>
+                <div id="vc-list" aria-label="Article matches"></div>
+                <div class="vc-row"><button id="vc-more" class="vc-link" type="button">Show more</button>
+                  <button id="vc-close" class="vc-link" type="button">Close list</button></div>
+              </div>
+              <div id="vc-source"></div>
+              <div class="vc-actions">
+                <label for="vc-limit">Results</label>
+                <select id="vc-limit"><option>3</option><option selected>5</option><option>10</option><option>20</option></select>
+                <button type="button" id="vc-run" class="vc-primary" disabled>Run live <span aria-hidden="true">→</span></button>
+              </div>
+            </section>
+            <p id="vc-message" role="status"></p>
+            <div id="vc-results"></div>
+          </div>
+          <aside>
+            <details id="vc-time" class="vc-box">
+              <summary><span>Request time</span><strong id="vc-ms">— ms</strong></summary>
+              <div id="vc-timing">Run live to measure the complete recommendation request.</div>
+            </details>
+            <section class="vc-box vc-controls">
+              <div class="vc-row"><h2>Signals</h2><button type="button" class="vc-link" id="vc-default">Reset defaults</button></div>
+              <div id="vc-switches"></div>
+              <p>Switches affect this dashboard until reset or reload. Similarity checks, date rules, conflicts and duplicate filters always apply.</p>
+            </section>
+          </aside>
+        </div>
+        <div id="vc-compute" class="vc-grid" hidden>
+          <section class="vc-box">
+            <div class="vc-kicker">V2-C only</div><h2>Build the local index</h2>
+            <p>New article IDs are added. Matching IDs are updated and unchanged text can reuse existing vectors. Articles missing from this file stay in the index.</p>
+            <p id="vc-worker"></p>
+            <button type="button" id="vc-settings" class="vc-link" hidden>Open worker settings ↗</button>
+            <form id="vc-build" hidden>
+              <label for="vc-file">Article CSV · UTF-8 · up to 512 MiB</label>
+              <input id="vc-file" type="file" accept=".csv,text/csv" required/>
+              <div class="vc-actions"><label for="vc-batch">Batch size</label>
+                <select id="vc-batch"><option>32</option><option>64</option><option selected>128</option><option>256</option><option>512</option></select>
+                <button type="submit" id="vc-submit" class="vc-primary" disabled>Build V2-C</button>
+              </div>
+            </form>
+            <p>Article IDs and text go to the configured Kaggle worker. The database stays on this computer.</p>
+            <button type="button" id="vc-rebuild" class="vc-link" hidden disabled>Refresh event groups without GPU</button>
+            <div id="vc-job" role="status"></div>
+          </section>
+          <aside class="vc-box">
+            <h2>Compute stages</h2>
+            <ol class="vc-steps">
+              <li><b>Prepare articles</b><p>Use unique IDs, headlines and publication dates. Include image URLs for photos.</p></li>
+              <li><b>Run Kaggle</b><p>BGE creates 384-dimensional vectors. GLiNER extracts typed entities.</p></li>
+              <li><b>Group events</b><p>V2-C links articles about the same event using text, entities and time.</p></li>
+              <li><b>Publish locally</b><p>After index checks pass, run recommendations without a GPU.</p></li>
+            </ol>
+            <button type="button" id="vc-back" class="vc-link">Go to live recommendations →</button>
+          </aside>
+        </div>
+      </section>
+
       <!-- ═══ 3. DATA STUDIO WORKSPACE ═══════════════════════════════════════ -->
       <section id="editor-view" class="role-view hidden" data-data-section="datasets" aria-label="Data Management">
         <div class="editor-container">
@@ -616,6 +721,7 @@
               <button id="tab-btn-cached" class="editor-subnav-btn active" type="button" aria-pressed="true" data-studio="cached">Saved
                 Datasets</button>
               <button id="tab-btn-live" class="editor-subnav-btn" type="button" aria-pressed="false" data-studio="live">Live Corpus</button>
+              <button id="tab-btn-v2c" class="editor-subnav-btn" type="button" data-open-v2c>V2-C Compute</button>
             </div>
           </div>
 
@@ -1632,6 +1738,7 @@
                   </details>
                   <hr />
                   <h3>Live embedding worker</h3>
+                  <button class="btn btn-sm" type="button" data-open-v2c>Open V2-C Compute</button>
                   <p id="admin-live-worker-detail" class="admin-note">—</p>
                   <label class="admin-label" for="admin-live-worker-url">Live Kaggle worker URL</label>
                   <div class="admin-inline">
@@ -1756,6 +1863,7 @@
   <script src="/js/admin.js"></script>
   <script src="/js/archive_navigator.js"></script>
   <script src="/js/overview.js"></script>
+  <script src="/js/v2c.js"></script>
   <script src="/js/app.js"></script>
 </body>
 

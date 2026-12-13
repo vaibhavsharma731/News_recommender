@@ -16,6 +16,25 @@ from db.repository import ArticleRepository
 client = TestClient(app)
 
 
+def test_live_replay_preserves_unjudged_results_and_direct_denominator(tmp_path):
+    from research.event_entity.evaluate_live import judgments, summarize
+    pairs = tmp_path / "pairs.csv"
+    pairs.write_text("source,candidate,relationship\ns,a,development\nt,b,unrelated\n")
+    labels = judgments(pairs)
+    response = {
+        "recommendations": [{"article": {"id": "unknown"}}, {"article": {"id": "a"}}],
+        "retrieval_diagnostics": {"candidate_ids": ["unknown", "a"], "eligible_ids": ["unknown", "a"]},
+        "entity_diagnostics": {"status": "disabled"},
+    }
+    stats = summarize([(labels["s"], response, 4), (labels["t"], dict(response, recommendations=[]), 8)])
+    assert stats["sources_with_direct"] == stats["empty"] == stats["top5_direct"] == 1
+    assert stats["direct_mrr_at_5"] == 0.5
+    assert stats["top5_unjudged"] == 1 and stats["top5_unrelated"] == 0
+    pairs.write_text(pairs.read_text() + "s,a,unrelated\n")
+    with pytest.raises(ValueError, match="duplicate"):
+        judgments(pairs)
+
+
 def _vec(cosine=None):
     if cosine is None:
         return None
@@ -206,6 +225,18 @@ def test_noncrime_conflicting_elections_are_rejected():
                 DatasetRepository.delete_dataset(db, dataset_id)
             except Exception:
                 db.rollback()
+
+
+def test_broad_topics_require_independent_subjects():
+    from api.recommendations.live_story import _eligible_candidates
+    from src.story_signals import independent_story_terms
+    name = {"rupert murdoch", "rupert", "murdoch", "2024"}
+    assert independent_story_terms(name, name) == ["rupert murdoch"]
+    source = {"story_identifiers": [], "story_election_years": [], "story_terms_list": list(name)}
+    candidate = {"id": "other", "story_terms_list": list(name), "dense_score": .75, "rrf_score": .03}
+    assert not _eligible_candidates([candidate], source, "source", name, None, False, 5)[0]
+    candidate["story_terms_list"].append("chairman")
+    assert _eligible_candidates([candidate], source, "source", name | {"chairman"}, None, False, 5)[0]
 
 
 def test_all_weak_pool_returns_zero():

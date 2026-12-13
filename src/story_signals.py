@@ -261,6 +261,21 @@ def relaxed_story_tsquery(terms: Iterable[str], limit: int = 6) -> str:
     return " | ".join(single_words)
 
 
+def independent_story_terms(source_terms: set[str], candidate_terms: Iterable[str]) -> list[str]:
+    """Count a phrase and its component words once. A year alone supplies no subject."""
+    other = set(candidate_terms)
+    shared = source_terms & other
+    phrases = {t for t in source_terms | other if " " in t and set(t.split()) <= shared}
+    # Nested phrases such as "New York" and "New York City" are one subject.
+    used, distinct = set(), []
+    for term in sorted(shared | phrases, key=lambda t: (-len(t), t)):
+        words = {w for w in term.split() if not w.isdecimal()}
+        if words and words.isdisjoint(used):
+            distinct.append(term)
+            used.update(words)
+    return distinct
+
+
 def classify_story_match(source: dict, candidate: dict, dense: float, lexical: float,
                          linked: bool = False, lexical_only: bool = False) -> dict:
     src_ids, cand_ids = set(parse_array(source.get("story_identifiers"))), set(parse_array(candidate.get("story_identifiers")))

@@ -20,7 +20,7 @@ from src.entities import entity_aliases
 
 _TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
 _STOP = set(ENGLISH_STOP_WORDS) - {"no", "not", "never", "without"}
-_GENERIC_ENTITY_LABELS = {"date", "acronym"}
+_GENERIC_ENTITY_LABELS = {"date", "acronym", "location"}
 
 
 def tokens(text: str) -> set[str]:
@@ -70,7 +70,7 @@ def check_feature_parity(
             "Level 2 unavailable: corpus entity document-frequency statistics are required; "
             "candidate-pool DF substitution is disabled.",
         )
-    if candidates and not any(
+    if candidates and not all(
         c.get("bm25_raw") is not None and c.get("self_bm25") is not None
         for c in candidates
     ):
@@ -203,8 +203,8 @@ def entity_adjustment(source_entities: Sequence[dict] | None,
     ``strength == 0`` is exactly OFF (multiplier 1.0, ``applied`` False).  Missing
     entity data on either side is reported as unavailable rather than guessed.
     """
-    boost_cap = float(config.LIVE_ENTITY_MAX_BOOST if max_boost is None else max_boost)
-    penalty_cap = float(config.LIVE_ENTITY_MAX_PENALTY if max_penalty is None else max_penalty)
+    boost_cap = max(0.0, float(config.LIVE_ENTITY_MAX_BOOST if max_boost is None else max_boost))
+    penalty_cap = max(0.0, float(config.LIVE_ENTITY_MAX_PENALTY if max_penalty is None else max_penalty))
     need = int(config.LIVE_ENTITY_MIN_SHARED if min_shared is None else min_shared)
     scale = max(0.0, min(1.0, float(strength)))
     base = {
@@ -227,37 +227,43 @@ def entity_adjustment(source_entities: Sequence[dict] | None,
         base["unavailable"] = True
         return base
 
-    shared = src["all"] & cand["all"]
     surf = {str(e.get("entity_key")): str(e.get("surface") or e.get("entity_key"))
             for e in list(source_entities or []) + list(candidate_entities or [])}
-    shared_list = sorted(shared)
+    shared = {}
     conflicting = []
     for label in config.GLINER_LABELS:
+        if label in _GENERIC_ENTITY_LABELS:
+            continue
         a, b = src["by_label"].get(label, set()), cand["by_label"].get(label, set())
-        if a and b and not (a & b) and label not in _GENERIC_ENTITY_LABELS:
+        for key in a & b:
+            shared.setdefault(key, label)
+        if a and b and not (a & b):
             conflicting.append(label)
+    matches = [{"key": k, "surface": surf.get(k, k), "label": shared[k]} for k in sorted(shared)]
 
     if len(shared) < max(1, need):
         # No overlap is not itself a penalty; the baseline already lacks the signal.
         base.update({
-            "reason": "no shared entity above the minimum",
-            "shared": [{"key": k, "surface": surf.get(k, k)} for k in shared_list],
-            "shared_count": len(shared_list),
+            "reason": "no matching specific entity with the same label",
+            "shared": matches,
+            "shared_count": len(matches),
             "conflicting_labels": conflicting,
         })
         return base
 
     boost = boost_cap * min(1.0, len(shared) / 3.0) * scale
-    penalty = penalty_cap * min(1.0, len(conflicting) / 2.0) * scale
-    multiplier = max(1.0 - penalty_cap, min(1.0 + boost_cap, 1.0 + boost - penalty))
+    # A follow-up can name new people. Different mentions can cancel a bonus,
+    # but they are insufficient evidence to demote the underlying story.
+    penalty = min(boost, penalty_cap * min(1.0, len(conflicting) / 2.0) * scale)
+    multiplier = round(1.0 + boost - penalty, 6)
     return {
-        "applied": True,
+        "applied": multiplier > 1.0,
         "strength": scale,
-        "multiplier": round(multiplier, 6),
+        "multiplier": multiplier,
         "boost": round(boost, 6),
         "penalty": round(penalty, 6),
-        "shared": [{"key": k, "surface": surf.get(k, k)} for k in shared_list],
-        "shared_count": len(shared_list),
+        "shared": matches,
+        "shared_count": len(matches),
         "conflicting_labels": conflicting,
         "reason": (f"{len(shared)} shared entities"
                    + (f"; conflicting {', '.join(conflicting)}" if conflicting else "")),

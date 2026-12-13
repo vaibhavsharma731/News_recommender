@@ -13,7 +13,7 @@ from db.repository import ArticleRepository, LIVE_PUBLICATION_ZONE
 from src.calibration import ConfidenceCalibrator
 from src.duplicates import distinct_candidates
 from src.scoring import boost_parts, mmr
-from src.story_signals import classify_story_match
+from src.story_signals import classify_story_match, independent_story_terms
 
 
 def _eligible_candidates(candidates, source, source_id, source_terms, as_of, lexical_only, top_k):
@@ -38,11 +38,11 @@ def _eligible_candidates(candidates, source, source_id, source_terms, as_of, lex
         if not match["eligible"]:
             # Keep exact case/election matching strict. For ordinary reporting,
             # independent semantic and subject evidence can support further reading.
-            overlap = source_terms.intersection(cand.get("story_terms_list") or [])
+            overlap = independent_story_terms(source_terms, cand.get("story_terms_list") or [])
             dense = float(cand.get("dense_score") or 0)
             lexical = float(cand.get("lexical_score") or 0)
             if (not source["story_identifiers"] and not source["story_election_years"]
-                    and overlap and ((dense >= 0.72) or (lexical_only and lexical > 0))):
+                    and len(overlap) >= 2 and ((dense >= 0.72) or (lexical_only and lexical > 0))):
                 cand["qualification"] = {
                     "class": "broader_topic", "strength": dense if not lexical_only else min(1.0, lexical / (lexical + 0.15)),
                     "reason": "Similar coverage sharing story terms: " + ", ".join(sorted(overlap)[:5]),
@@ -143,14 +143,19 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
                               "lexical_only": "lexical_only"}[body.retrieval_mode]
     dense_only = requested_strategy == "dense_only"
     lexical_only = requested_strategy == "lexical_only"
+    as_of = body.as_of or datetime.now(timezone.utc)
+    if as_of.tzinfo is None:
+        as_of = as_of.replace(tzinfo=timezone.utc)
+    retrieval_details = {}
     candidates = ArticleRepository.retrieve_live_story_candidates(
         db, embedding=None if lexical_only else source_art.embedding,
         story_terms=[] if dense_only else (source_art.story_terms or []),
         story_identifiers=[] if dense_only else (source_art.story_identifiers or []),
-        source_id=None if dense_only else str(source_art.id),
+        source_id=str(source_art.id), include_links=not dense_only,
         section=body.section, branch_limit=getattr(config, "LIVE_BRANCH_LIMIT", 50),
         final_limit=getattr(config, "LIVE_CANDIDATE_LIMIT", 80), mark_stage=mark_stage,
-        focus_lexical=True, year=body.year,
+        focus_lexical=True, year=body.year, as_of=as_of if body.as_of else None,
+        diagnostics=retrieval_details,
     )
     vector_strategies = sorted({
         str(c.get("vector_strategy")) for c in candidates
@@ -159,9 +164,6 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
     candidates = list(distinct_candidates(source, candidates, lambda row: row))
     mark_stage("candidate_merge_and_load")
     retrieval_ms = (time.perf_counter() - retrieval_start) * 1000
-    as_of = body.as_of or datetime.now(timezone.utc)
-    if as_of.tzinfo is None:
-        as_of = as_of.replace(tzinfo=timezone.utc)
 
     source_terms = set(source["story_terms_list"])
     eligible, eligibility_rejections = _eligible_candidates(
@@ -350,14 +352,7 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
         "device": "Database/CPU", "is_gpu": False, "source": "live", "dataset": body.dataset or "default",
         "source_article": source_display, "low_confidence": direct_count == 0,
         "best_relevance": recs[0]["boosted_score"] if recs else 0.0,
-        "requested_settings": {
-            "use_entity_ranking": body.use_entity_ranking,
-            "entity_strength": body.entity_strength,
-            "use_experimental_ranker": body.use_experimental_ranker,
-            "experimental_influence": body.experimental_influence,
-            "experimental_shadow": body.experimental_shadow,
-            "retrieval_mode": body.retrieval_mode,
-        },
+        "requested_settings": body.requested_live_settings(),
         "effective_settings": {
             "use_entity_ranking": bool(entity_runtime["enabled"]),
             "entity_status": entity_runtime["status"],
@@ -375,6 +370,7 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
                     "algorithm": body.algorithm, "source": "postgresql_live_story", "stages_ms": stages},
         "notes": notes,
         "retrieval_diagnostics": {
+            **retrieval_details,
             "candidate_ids": [c["id"] for c in candidates],
             "eligible_ids": [c["id"] for c in eligible],
             "gin_hit_count": sum(1 for c in candidates if "distinctive_lexical" in c.get("branches", [])),

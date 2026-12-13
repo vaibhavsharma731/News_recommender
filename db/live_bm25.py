@@ -2,6 +2,7 @@
 import re
 
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 import config
 
@@ -73,19 +74,47 @@ def ensure_live_bm25(db, schema):
     """))
 
 
-def rank_candidates(db, ids, terms):
-    """Return raw BM25 over the supplied IDs using corpus-wide statistics."""
+def rank_candidates(db, ids, terms, *, include_zero=False):
+    """A missing document or missing DF is different from a genuine zero match."""
     clean_terms = [t for t in dict.fromkeys(str(x).lower() for x in (terms or [])) if 2 <= len(t) <= 100]
     if not ids or not clean_terms:
         return {}
-    return dict(db.execute(text("""
-        SELECT d.id, sum(ln(1+(c.n-f.df+0.5)/(f.df+0.5)) *
+    rows = db.execute(text("""
+        SELECT d.id, coalesce(sum(ln(1+(c.n-f.df+0.5)/(f.df+0.5)) *
             (d.tf->>f.term)::float * (1+:k1) /
-            ((d.tf->>f.term)::float + :k1*(1-:b+:b*d.dl*c.n::float/greatest(c.tokens,1))))
-        FROM bm25_doc d CROSS JOIN bm25_corpus c JOIN bm25_df f ON f.term=ANY(:terms)
-        WHERE d.id=ANY(:ids) AND d.tf ? f.term GROUP BY d.id
+            ((d.tf->>f.term)::float + :k1*(1-:b+:b*d.dl*c.n::float/greatest(c.tokens,1)))), 0)
+        FROM bm25_doc d CROSS JOIN bm25_corpus c
+        LEFT JOIN unnest(CAST(:terms AS text[])) w(term) ON d.tf ? w.term
+        LEFT JOIN bm25_df f ON f.term=w.term AND f.df BETWEEN 1 AND c.n
+        WHERE d.id=ANY(:ids) AND c.n > 0 GROUP BY d.id
+        HAVING count(w.term) = count(f.term)
     """), {"ids": ids, "terms": clean_terms, "k1": config.LIVE_BM25_K1,
-           "b": config.LIVE_BM25_B}).all())
+           "b": config.LIVE_BM25_B})
+    return {aid: float(score) for aid, score in rows if include_zero or score}
+
+
+def score_live_pool(db, ids, terms):
+    """Use one lexical scale for the whole pool, including the source."""
+    words = list(dict.fromkeys(w for w in re.findall(r"[a-z0-9]+", terms.lower())
+                               if 2 <= len(w) <= 100))
+    if not words or not ids:
+        return None, "no_terms_or_candidates"
+    try:
+        with db.begin_nested():
+            ready = db.scalar(text("""
+                SELECT bool_and(to_regclass(format('%I.%I', current_schema(), t)) IS NOT NULL)
+                FROM unnest(ARRAY['bm25_doc','bm25_df','bm25_corpus']) t
+            """))
+            if not ready:
+                return None, "missing_tables"
+            scores = rank_candidates(db, sorted(ids), words, include_zero=True)
+    except DBAPIError as exc:
+        if exc.connection_invalidated:
+            raise
+        return None, f"storage_error_{type(exc).__name__}"
+    if scores.keys() != set(ids):
+        return None, "incomplete_statistics"
+    return scores, "active"
 
 
 def load_idf_lookup(db, terms=None):

@@ -32,14 +32,24 @@ class RecommendRequest(BaseModel):
     # working; an explicit candidate_strategy always wins when both are supplied.
     retrieval_mode: Optional[Literal["hybrid", "dense_only", "lexical_only"]] = None
     as_of: Optional[datetime] = None
-    # Live entity intelligence (article path only).  ``None`` means "use the
-    # deployment default", so an old request is byte-identical to the baseline.
+    # Live articles inherit the server default. False explicitly opts out.
     use_entity_ranking: Optional[bool] = None
     entity_strength: float = Field(1.0, ge=0.0, le=1.0)
     # Experimental 5-class relationship ranker (research-only, default OFF).
     use_experimental_ranker: Optional[bool] = None
     experimental_influence: Optional[float] = Field(None, ge=0.0, le=config.LIVE_L2_MAX_INFLUENCE)
     experimental_shadow: Optional[bool] = None
+
+    def requested_live_settings(self) -> dict:
+        """Keep the caller's raw overrides separate from the shared score cache."""
+        return {
+            "use_entity_ranking": self.use_entity_ranking,
+            "entity_strength": self.entity_strength,
+            "use_experimental_ranker": self.use_experimental_ranker,
+            "experimental_influence": self.experimental_influence,
+            "experimental_shadow": self.experimental_shadow,
+            "retrieval_mode": self.retrieval_mode,
+        }
 
 
 def live_feature_settings(body: RecommendRequest) -> dict:
@@ -74,7 +84,8 @@ def live_cache_feature_token(settings: dict) -> str:
         l2_sha = get_ranker().artifact_sha256 or "missing"
     return repr((
         config.ENTITY_EXTRACTION_VERSION,
-        settings["entity_requested"], round(settings["entity_strength"], 4),
-        settings["l2_requested"], round(settings["l2_influence"], 4), settings["l2_shadow"],
+        config.BUILD_LIVE_BM25, config.LIVE_BM25_K1, config.LIVE_BM25_B,
+        settings["entity_requested"], settings["entity_strength"],
+        settings["l2_requested"], settings["l2_influence"], settings["l2_shadow"],
         config.GLINER_MODEL, config.GLINER_REVISION, l2_sha,
     ))

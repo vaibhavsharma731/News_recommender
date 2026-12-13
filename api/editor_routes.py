@@ -12,6 +12,7 @@ import threading
 from contextvars import copy_context
 from pathlib import Path
 from typing import Optional, List, Any, Union
+import numpy as np
 import pandas as pd
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query
@@ -478,6 +479,46 @@ def preprocess_live(payload: LivePreprocessPayload, db: Session = Depends(get_db
     }
 
 
+def _live_reusable_signals(db, rows):
+    """Invalidate stale signals in the upsert transaction, even if inference is interrupted."""
+    from src.entities import extraction_text
+
+    incoming = {r["id"]: r for r in rows}
+    keep_embeddings, keep_entities = set(), set()
+    stale_embeddings, stale_entities = [], []
+    previous = db.execute(text("""
+        SELECT id, text_embed, embedding IS NOT NULL AS has_emb, title, description,
+               left(ltrim(body), :chars) AS lead, entity_signal_version, entity_extraction_status
+        FROM articles WHERE id = ANY(:ids) ORDER BY id FOR UPDATE
+    """), {"ids": list(incoming), "chars": config.ENTITY_TEXT_MAX_CHARS}).mappings()
+    for old in previous:
+        aid = old["id"]
+        row = incoming[aid]
+        if old["has_emb"]:
+            if old["text_embed"] == row["text_embed"]:
+                keep_embeddings.add(aid)
+            else:
+                stale_embeddings.append(aid)
+        if extraction_text(old["title"], old["description"], old["lead"]) != extraction_text(
+                row["title"], row["description"], row["body"]):
+            stale_entities.append(aid)
+        elif (old["entity_signal_version"] == config.ENTITY_EXTRACTION_VERSION
+              and old["entity_extraction_status"] in {"ok", "no_entities"}):
+            keep_entities.add(aid)
+    if stale_embeddings:
+        db.execute(text("UPDATE articles SET embedding = NULL WHERE id = ANY(:ids)"),
+                   {"ids": stale_embeddings})
+    if stale_entities:
+        db.execute(text("DELETE FROM article_entities WHERE article_id = ANY(:ids)"),
+                   {"ids": stale_entities})
+        db.execute(text("""
+            UPDATE articles SET entity_signal_version = NULL, entity_extraction_status = 'pending',
+                entity_count = 0, entity_error = NULL, entity_extracted_at = NULL
+            WHERE id = ANY(:ids)
+        """), {"ids": stale_entities})
+    return keep_embeddings, keep_entities
+
+
 def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_size: int = 64):
     """Background worker for live CSV ingestion: cleans, stores and embeds (never reranks)."""
     from db.connection import SessionLocal
@@ -602,39 +643,22 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
                     "story_signal_version": str(r.get("story_signal_version") or ""),
                 })
 
-            # Fingerprint check BEFORE upsert so unchanged text_embed + up-to-date
-            # embeddings/entities are skipped without redundant neural work.
-            chunk_ids = [r["id"] for r in rows_to_insert]
-            existing_fp = {}
-            for fp_row in db.execute(text("""
-                SELECT id, text_embed, (embedding IS NOT NULL) AS has_emb,
-                       entity_signal_version, entity_extraction_status
-                FROM articles WHERE id = ANY(:ids)
-            """), {"ids": chunk_ids}).mappings().all():
-                existing_fp[str(fp_row["id"])] = fp_row
-
+            keep_embeddings, keep_entities = set(), set()
             progress.set(stage="STORAGE", detail=f"Storing {chunk_n:,} cleaned articles...")
             for chunk_start in range(0, len(rows_to_insert), 500):
                 _check_cancel(job_id)
-                ArticleRepository.bulk_upsert_articles_fast(db, rows_to_insert[chunk_start:chunk_start + 500])
+                batch = rows_to_insert[chunk_start:chunk_start + 500]
+                embeddings, entities = _live_reusable_signals(db, batch)
+                ArticleRepository.bulk_upsert_articles_fast(db, batch)
+                keep_embeddings.update(embeddings)
+                keep_entities.update(entities)
 
             both_rows = []
             emb_only_rows = []
             ent_only_rows = []
-            ent_ver = config.ENTITY_EXTRACTION_VERSION
             for r in rows_to_insert:
-                fp = existing_fp.get(r["id"])
-                same_text = bool(fp and fp["text_embed"] == r["text_embed"])
-                need_emb = not (same_text and fp and fp["has_emb"])
-                need_ent = bool(
-                    config.LIVE_ENTITY_EXTRACTION_ENABLED
-                    and not (
-                        same_text
-                        and fp
-                        and fp["entity_signal_version"] == ent_ver
-                        and fp["entity_extraction_status"] in {"ok", "no_entities"}
-                    )
-                )
+                need_emb = r["id"] not in keep_embeddings
+                need_ent = config.LIVE_ENTITY_EXTRACTION_ENABLED and r["id"] not in keep_entities
                 if not need_emb:
                     reused_emb += 1
                 if config.LIVE_ENTITY_EXTRACTION_ENABLED and not need_ent:
@@ -912,22 +936,19 @@ def _run_entity_backfill_worker(dataset_id: str, job_id: str, batch_size: int,
             return
 
         extractor = get_entity_extractor(role="live")
-        seen: set[str] = set()
+        after_id = None
         while processed < target:
             _check_cancel(job_id)
             want = max(1, min(batch_size, target - processed))
-            ids = [
-                i for i in entity_backfill_candidates(
-                    db, version=version, limit=want, force=force,
-                    retry_failed=retry_failed)
-                if i not in seen
-            ]
-            db.commit()  # release the FOR UPDATE locks before any remote call
+            ids = entity_backfill_candidates(
+                db, version=version, limit=want, force=force,
+                retry_failed=retry_failed, after_id=after_id)
             if not ids:
+                db.commit()
                 break
-            seen.update(ids)
+            after_id = ids[-1]
             mark_entities_pending(db, ids, version)
-            db.commit()
+            db.commit()  # release row locks before remote inference
 
             rows = db.execute(
                 text("SELECT id, title, description, body FROM articles "
@@ -1652,11 +1673,45 @@ class ManualLiveArticlePayload(BaseModel):
     dataset: Optional[str] = Field("default", description="Target dataset")
 
 
+def _store_manual_live_article(db: Session, row: dict) -> tuple[str, float]:
+    """Publish the vector and entity state together, without holding locks during inference."""
+    from db.entities import bulk_replace_entities_batch
+    from src.entities import extraction_text, get_entity_extractor
+
+    aid = row["id"]
+    predictions = []
+    failure = None
+    entity_ms = 0.0
+    if config.LIVE_ENTITY_EXTRACTION_ENABLED:
+        started = time.perf_counter()
+        content = extraction_text(row["title"], row["description"], row["body"])
+        try:
+            predictions, = get_entity_extractor(role="live").extract([content], ids=[aid])
+        except Exception as exc:
+            # A usable vector can go live while backfill retries this article.
+            failure = type(exc).__name__
+        entity_ms = (time.perf_counter() - started) * 1000
+
+    _, reusable = _live_reusable_signals(db, [row])
+    ArticleRepository.bulk_upsert_articles_fast(db, [row], commit=False)
+    if aid in reusable:
+        status = "reused"
+    elif config.LIVE_ENTITY_EXTRACTION_ENABLED:
+        count, _ = bulk_replace_entities_batch(
+            db, {aid: predictions}, status_overrides={aid: ("failed", failure)} if failure else None,
+        )
+        status = "failed" if failure else ("ok" if count else "no_entities")
+    else:
+        status = "disabled"
+    db.commit()
+    return status, round(entity_ms, 2)
+
+
 @router.post("/articles/manual-live", dependencies=[Depends(require_live_models)])
 def add_manual_live_article(payload: ManualLiveArticlePayload, db: Session = Depends(get_db)):
     """
     Pipeline B: Fast Single Article Live Ingestion.
-    Cleans text representations, generates 384d BGE embedding, and stores into PostgreSQL.
+    Stores story signals, a 384d BGE embedding and GLiNER results in PostgreSQL.
     Completely skips Cross-Encoder reranking and precomputed recommendation tables.
     Uses ``clean_dataframe_live`` so no reranker text is tokenised either.
     """
@@ -1727,14 +1782,20 @@ def add_manual_live_article(payload: ManualLiveArticlePayload, db: Session = Dep
     }
 
     # Generate 384d dense vector embedding before inserting for atomic storage
+    embed_started = time.perf_counter()
     try:
         embedder = get_embedder(role="live")
-        vector = embedder.encode([str(r["text_embed"])], normalize_embeddings=True)[0]
-        row_dict["embedding"] = vector.tolist()
+        vectors = np.asarray(embedder.encode([row_dict["text_embed"]], normalize_embeddings=True),
+                             dtype=np.float32)
+        if (vectors.shape != (1, config.EMBEDDING_DIM)
+                or not np.isfinite(vectors).all() or not vectors.any()):
+            raise ValueError("Invalid Live embedding")
+        row_dict["embedding"] = vectors[0].tolist()
     except Exception as e:
-        print(f"[Manual Live Article] Embedding generation failed: {e}")
+        raise HTTPException(status_code=503, detail="Live embedding failed. Article was not saved.") from e
 
-    ArticleRepository.bulk_upsert_articles_fast(db, [row_dict])
+    embed_ms = round((time.perf_counter() - embed_started) * 1000, 2)
+    entity_status, entity_ms = _store_manual_live_article(db, row_dict)
 
     try:
         _reload_live_engine(dataset_id=target_ds)
@@ -1750,25 +1811,23 @@ def add_manual_live_article(payload: ManualLiveArticlePayload, db: Session = Dep
             pipeline_version=config.get_pipeline_version(),
             dataset_id=target_ds,
             articles_total=1,
-            metadata={"article_id": art_id, "title": title, "schema": schema},
+            metadata={"article_id": art_id, "title": title, "schema": schema, "entity_status": entity_status},
         )
-        MonitoringRepository.close_record(
+        MonitoringRepository.finish_record(
             db,
             exec_rec.id,
-            status="completed",
+            status="partial" if entity_status == "failed" else "completed",
             duration_ms=dur_ms,
             articles_success=1,
             articles_failed=0,
+            error_message="Entity extraction failed. Retry with backfill." if entity_status == "failed" else None,
             resource_summary={
                 "cpu_start_pct": snap_start.cpu_percent,
-                "cpu_peak_pct": snap_end.cpu_percent,
-                "ram_start_mb": snap_start.ram_rss_mb,
-                "ram_peak_mb": snap_end.ram_rss_mb,
-                "ram_end_mb": snap_end.ram_rss_mb,
+                "ram_start_mb": snap_start.ram_mb,
+                "ram_end_mb": snap_end.ram_mb,
                 "gpu_available": snap_end.gpu_available,
-                "gpu_peak_mem_mb": snap_end.gpu_memory_used_mb,
             },
-            stage_timings={"total_ms": dur_ms, "embed_ms": dur_ms},
+            stage_timings={"total_ms": dur_ms, "embed_ms": embed_ms, "entity_ms": entity_ms},
         )
     except Exception as mon_err:
         print(f"[Manual Live Monitoring] {mon_err}")
@@ -1777,6 +1836,7 @@ def add_manual_live_article(payload: ManualLiveArticlePayload, db: Session = Dep
         "status": "success",
         "pipeline_type": "live",
         "message": f"Article '{art_id}' successfully ingested and embedded for live retrieval.",
+        "entity_status": entity_status,
         "article_id": art_id,
         "article": {
             "id": art_id,
