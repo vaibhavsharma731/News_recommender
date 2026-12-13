@@ -54,12 +54,15 @@ Open **Admin Control**, click **Switch AWS / Local**, then select **AWS RDS**.
 The page reloads using the Render backend and RDS datasets. The laptop and tunnel
 can then be stopped.
 
-## Kaggle GPU worker
+## GPU notebooks
 
-Paste the current Kaggle/Cloudflare worker URL into **Admin Control → Kaggle model
-worker**. A healthy worker must provide compatible `/health`, `/embed`, and
-`/rerank` endpoints. Kaggle sessions and quick-tunnel URLs stop or change, so
-check the displayed GPU status before ingestion or precomputation.
+Choose a pipeline in **Data**, then use **Settings > Notebook control** to turn Kaggle on. Power starts off. **Start model only** works with the laptop running the pipeline against local PostgreSQL. [Full CSV jobs](deploy/README.md#full-csv-jobs-on-kaggle) require a PostgreSQL host reachable by the private notebook. Do not expose laptop PostgreSQL for this. Off blocks new starts and requests shutdown. Check any unconfirmed session in Kaggle.
+
+Use **Settings > Notebook control** for [automatic pairing and job controls](deploy/README.md#settings-and-notebook-control).
+For a manual connection choose the [notebook for your pipeline](deploy/README.md).
+Precomputation uses `PRECOMPUTE_MODEL_URL`, Live uses `LIVE_MODEL_URL` and
+Live V2-C uses `NEWSREC_V2C_WORKER_URL`. Match `REMOTE_MODEL_TOKEN` on the
+laptop to `WORKER_TOKEN` in the notebook. Refresh the URL after a new session.
 
 ## What must remain running
 

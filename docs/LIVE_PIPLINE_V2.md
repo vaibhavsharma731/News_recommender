@@ -44,7 +44,7 @@ Use the project virtual environment, PostgreSQL with pgvector and the primary co
 .\venv\Scripts\python.exe -m live_pipline_v2 init
 ~~~
 
-2. Choose one ingestion path. For new exports use the existing `deploy/kaggle_live_worker.ipynb` with matching `WORKER_TOKEN` and `REMOTE_MODEL_TOKEN`, a configured `LIVE_MODEL_URL` and the pinned revisions from `config.py`. Use an approved worker for the content. The worker receives article text. V2 checks its role, model names, revisions and dimension. Supply a stable article ID, title and timezone-stamped publication date, ideally with description, body, URL, section and linked IDs. The shared CSV parser interprets naive dates as UTC. Use one authoritative row per ID to avoid ambiguity across batches.
+2. Choose one ingestion path. For new exports use the existing Live worker for [Kaggle](../deploy/live_pipeline/kaggle_live_worker.ipynb) or [Colab](../deploy/live_pipeline/colab_live_worker.ipynb) in [worker mode](../deploy/README.md#run-a-notebook) with matching `WORKER_TOKEN` and `REMOTE_MODEL_TOKEN`, a configured `LIVE_MODEL_URL` and the pinned revisions from `config.py`. Use an approved worker for the content. The worker receives article text. V2 checks its role, model names, revisions and dimension. Supply a stable article ID, title and timezone-stamped publication date, ideally with description, body, URL, section and linked IDs. The shared CSV parser interprets naive dates as UTC. Use one authoritative row per ID to avoid ambiguity across batches.
 
 ~~~powershell
 .\venv\Scripts\python.exe -m live_pipline_v2 ingest "path\articles.csv" --batch-size 128

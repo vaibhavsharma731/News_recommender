@@ -42,6 +42,7 @@ from api.model_routes import router as model_router, model_status, require_model
 from api.monitoring_routes import router as monitoring_router, record_live_query
 from api.dataset_routes import router as dataset_router
 from api.admin_routes import router as admin_router
+from api.gpu_routes import router as gpu_router
 
 from db.connection import SessionLocal, ensure_schema, resolve_schema, set_search_path
 from db.repository import ArticleRepository, LIVE_PUBLICATION_ZONE
@@ -155,6 +156,7 @@ app.include_router(model_router)
 app.include_router(monitoring_router)
 app.include_router(dataset_router)
 app.include_router(admin_router)
+app.include_router(gpu_router)
 if os.getenv("NEWSREC_LIVE_V2_ENABLED") == "1":
     from live_pipline_v2.routes import router as live_v2_router
     app.include_router(live_v2_router)

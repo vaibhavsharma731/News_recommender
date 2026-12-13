@@ -284,7 +284,8 @@ def test_notebook_restart_closes_its_own_server(worker):
     import urllib.request
     from urllib.parse import urlsplit
 
-    notebook = json.loads(WORKER.with_suffix(".ipynb").read_text(encoding="utf8"))
+    notebook_path = WORKER.parent / "live_pipeline" / "kaggle_live_worker.ipynb"
+    notebook = json.loads(notebook_path.read_text(encoding="utf8"))
     source = "".join(notebook["cells"][1]["source"])
     assert source == WORKER.read_text(encoding="utf8")
     serve = next(n for n in ast.parse(source).body

@@ -486,6 +486,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const desk = ['overview', 'editor', 'monitor', 'admin', 'v2c'].includes(normalized);
       if (desk) app.dataset.desk = normalized;
       else delete app.dataset.desk;
+      window.GpuDesk?.header();
       const masthead = desk;
       app.toggleAttribute('data-masthead', masthead);
       document.getElementById('nav-btn-overview').textContent = masthead ? 'Overview' : 'Home';
@@ -527,6 +528,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (typeof AdminControl !== 'undefined') {
         if (isAdmin) AdminControl.activate();
         else AdminControl.deactivate();
+        if (isEditor) window.GpuDesk?.access(true);
       }
 
       if (isOverview) {
@@ -595,7 +597,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     const initialRole = savedRole === 'v2c' ? 'v2c' : (!statusData || statusData.database_empty || statusData.total_articles === 0)
       ? 'overview'
       : (savedRole || 'overview');
-    setAppRole(initialRole);
+    const localCompute = new URLSearchParams(location.search).get('compute');
+    if (['precompute', 'live', 'v2c'].includes(localCompute) && ConnectionManager.usesLaptop()) {
+      setAppRole('admin');
+      window.GpuDesk?.select(localCompute);
+    } else {
+      setAppRole(initialRole);
+    }
 
     if (loadingOverlay) loadingOverlay.classList.add('fade-out');
     if (appContainer) appContainer.classList.remove('hidden');

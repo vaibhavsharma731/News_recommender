@@ -623,12 +623,17 @@ def _finish_monitoring(
 
 # ─── Main pipeline ───────────────────────────────────────────────────────────
 
+from src import compute_control
+
+
+@compute_control.managed("precompute")
 def run_ingestion_pipeline(
     csv_source: Union[str, Path, io.BytesIO],
     job_id: str,
     limit: Optional[int] = None,
     recompute_all_recommendations: bool = False,
     dataset_id: str = "default",
+    embedding_batch_size: int = 128,
 ):
     """
     CSV -> clean -> PostgreSQL -> embeddings -> full-corpus BM25+dense -> RRF -> rerank
@@ -663,11 +668,13 @@ def run_ingestion_pipeline(
         def upd(**kw):
             if data_connection is not None and kw.get("status") == "completed":
                 # Serialize publication with the cancel endpoint. Both lock the job row.
+                compute_control.boundary(job_id)
                 job_cancel.check(db, job_id, lock=True)
                 ArticleRepository.update_job(db, job_id, **kw)
                 data_connection.commit()
-                from api.server import invalidate_dataset_runtime
-                invalidate_dataset_runtime(dataset_id)
+                if not config.KAGGLE_CHILD:
+                    from api.server import invalidate_dataset_runtime
+                    invalidate_dataset_runtime(dataset_id)
             else:
                 if data_connection is not None:
                     job_cancel.check(control, job_id)
@@ -819,7 +826,7 @@ def run_ingestion_pipeline(
             emb_ids = [r["id"] for r in emb_records]
             emb_texts = [r["text_embed"] for r in emb_records]
 
-            chunk_size, t0 = 128, time.time()
+            chunk_size, t0 = embedding_batch_size, time.time()
             for i in range(0, len(emb_texts), chunk_size):
                 if data_connection is not None:
                     job_cancel.check(control, job_id)
@@ -920,13 +927,16 @@ def run_ingestion_pipeline(
         microbatch = max(1, int(getattr(config, "PRECOMPUTE_GPU_MICROBATCH", 128)))
         done = 0
 
+        next_poll = 0.0
         for group_start in range(0, len(target_positions), group_size):
             group = target_positions[group_start:group_start + group_size]
             prepared_list = []
             pending = []  # (prepared_index, candidate_index, source_text, target_text)
             for pos in group:
-                if data_connection is not None:
+                # Keep responsive cancellation without one network round trip per article.
+                if data_connection is not None and time.monotonic() >= next_poll:
                     job_cancel.check(control, job_id)
+                    next_poll = time.monotonic() + 0.5
                 prepared = _prepare_article(pos, full_records, bm25, full_emb, n_retrieve, n_cand)
                 prepared_list.append(prepared)
                 if prepared is not None:

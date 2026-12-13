@@ -1,5 +1,6 @@
 import asyncio
 import io
+from unittest.mock import Mock
 
 from fastapi import UploadFile
 
@@ -26,8 +27,10 @@ def test_old_ui_batch_is_accepted_and_bounded(monkeypatch, tmp_path):
     monkeypatch.setattr(editor_routes.threading, "Thread", FakeThread)
 
     file = UploadFile(filename="small.csv", file=io.BytesIO(b"id,title\n1,Example\n"))
+    db = Mock()
     result = asyncio.run(editor_routes.upload_live_csv(
-        file=file, dataset="live_test", batch_size=1000, db=object()))
+        file=file, dataset="live_test", batch_size=1000, db=db))
+    assert "pg_advisory_xact_lock" in str(db.execute.call_args.args[0])
 
     assert result["status"] == "processing"
     assert result["batch_size"] == 256

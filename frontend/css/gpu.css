@@ -1,0 +1,74 @@
+#gpu-desk { scroll-margin-top: 100px; min-width: 0; }
+#gpu-desk [hidden] { display: none; }
+#gpu-desk h2 { font-size: 1.35rem; margin: 4px 0; }
+#gpu-desk h3 { display: flex; align-items: center; gap: 10px; font-size: 1rem; margin: 0; color: var(--ink-primary); }
+#gpu-desk small { font-size: .66rem; letter-spacing: .11em; font-weight: 700; color: var(--ink-secondary); }
+#gpu-desk p { margin: 0; line-height: 1.55; font-size: .82rem; overflow-wrap: anywhere; }
+#gpu-desk label, #gpu-desk a, #gpu-desk .gpu-link { display: inline-flex; align-items: center; gap: 8px; font-size: .8rem; font-weight: 600; }
+#gpu-desk select { padding: 8px; border-radius: 7px; border: 1px solid var(--border-color); background: var(--surface-paper); font: inherit; color: inherit; }
+#gpu-desk input[type=checkbox] { margin: 0; width: 16px; height: 16px; accent-color: #168368; }
+#gpu-desk a, #gpu-desk .gpu-link { border: none; background: transparent; color: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+#gpu-desk button:disabled { opacity: .5; cursor: not-allowed; }
+.gpu-heading, .gpu-actions, .gpu-route { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+.gpu-actions { justify-content: flex-start; margin-top: auto; gap: 8px; }
+.gpu-route { margin: 12px 0 16px; padding: 12px 14px; border-radius: 9px; background: color-mix(in srgb, #248972 9%, transparent); font-size: .84rem; }
+.gpu-providers, .gpu-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(345px,100%), 1fr)); gap: 16px; }
+.gpu-provider, .gpu-run { border: 1px solid var(--border-color); border-radius: 12px; display: flex; flex-direction: column; gap: 14px; padding: 18px; min-width: 0; }
+.gpu-kaggle { --provider: #117da7; }
+.gpu-colab { --provider: #b46609; }
+.gpu-provider { background: linear-gradient(145deg, color-mix(in srgb, var(--provider) 7%, transparent), transparent 55%); }
+.gpu-provider i { font: 700 1.1rem system-ui; border-radius: 9px; background: var(--provider); color: white; width: 32px; height: 32px; display: grid; place-items: center; }
+.gpu-track { display: flex; background: var(--border-color); border-radius: 6px; height: 7px; overflow: hidden; }
+.gpu-track span { background: var(--provider); width: 0; transition: width .4s; }
+#gpu-held { background: #cf841e; }
+.gpu-run { margin-top: 16px; }
+.gpu-facts { grid-template-columns: 1.5fr 1fr 1fr 1fr; border-block: 1px solid var(--border-color); padding: 14px 0; }
+.gpu-facts b { display: block; margin-top: 6px; font-size: .88rem; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#gpu-state::before { content: ''; width: 9px; height: 9px; background: #88919f; border-radius: 50%; }
+#gpu-state[data-active=yes]::before { background: #128369; box-shadow: 0 0 0 4px #12836922; }
+#gpu-notice:empty { display: none; }
+#gpu-notice { font-size: .85rem; }
+@media (max-width: 760px) { .gpu-facts { grid-template-columns: 1fr 1fr; } }
+@media (prefers-reduced-motion: reduce) { .gpu-track span { transition: none; } }
+
+.kg-card, .kg-power {
+  --signal: #14785e;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  padding: clamp(14px, 2vw, 24px);
+  border-radius: 16px;
+  border: 1px solid var(--border-color);
+  background: linear-gradient(105deg, color-mix(in srgb, var(--signal) 6%, transparent), transparent 64%), var(--surface-paper);
+  color: var(--ink-primary);
+  scroll-margin-top: 100px;
+  font-size: .86rem;
+  font-variant-numeric: tabular-nums;
+}
+.kg-card { margin-bottom: 20px; }
+.kg-power { margin-top: 16px; --signal: #677787; }
+.kg-power[data-state=on] { --signal: #117959; }
+.kg-power[data-state=pending] { --signal: #af691d; }
+.kg-power[data-state=error] { --signal: #b33838; }
+#gpu-data [hidden], #gpu-job-error:empty, #gpu-error:empty, #gpu-session:empty { display: none; }
+#gpu-data h2 { font-size: 1.22rem; margin: 5px 0 0; letter-spacing: -.03em; }
+#gpu-data small { letter-spacing: .12em; font-size: .67rem; font-weight: 750; color: var(--ink-secondary); }
+#gpu-data p, #gpu-session, #gpu-throughput { font-size: .82rem; margin: 0; color: var(--ink-secondary); line-height: 1.55; overflow-wrap: anywhere; }
+#gpu-data #gpu-job-error, #gpu-error { color: #be4444; }
+.kg-inputs, .kg-time { display: grid; grid-template-columns: 1.15fr 1.25fr .75fr 1.6fr auto; gap: 12px; align-items: end; }
+.kg-inputs label { display: grid; gap: 6px; font-weight: 600; font-size: .79rem; min-width: 0; }
+.kg-inputs :is(input,select) { font: inherit; color: inherit; width: 100%; min-width: 0; height: 41px; padding: 8px; border: 1px solid var(--border-color); border-radius: 9px; background: var(--surface-paper); }
+.kg-inputs button { min-height: 41px; }
+.kg-card :disabled { opacity: .58; cursor: not-allowed; }
+.kg-time { grid-template-columns: repeat(4,1fr); align-items: start; border-block: 1px solid var(--border-color); padding: 15px 0; }
+.kg-time strong { display: block; margin-top: 5px; font-size: 1.05rem; }
+#gpu-power-status { margin-top: 6px; }
+#gpu-power-status::before { content: ''; width: 9px; height: 9px; background: var(--signal); border-radius: 50%; box-shadow: 0 0 0 4px color-mix(in srgb, var(--signal) 15%, transparent); }
+#gpu-power { display: inline-flex; align-items: center; gap: 12px; border: 0; border-radius: 30px; background: var(--signal); color: white; font: 700 .92rem system-ui; padding: 9px 15px; cursor: pointer; }
+#gpu-power::before { content: ''; display: block; box-sizing: border-box; width: 36px; height: 20px; border-radius: 20px; background: #ffffff42; border: 2px solid transparent; box-shadow: inset 16px 0 white; transition: box-shadow .2s; }
+#gpu-power[aria-checked=true]::before { box-shadow: inset -16px 0 white; }
+#gpu-bar { width: 100%; height: 9px; accent-color: var(--signal); margin: 12px 0; }
+#gpu-stop-job { color: #b33838; border: 1px solid currentColor; }
+@media (max-width: 1080px) { .kg-inputs { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 660px) { .kg-inputs { grid-template-columns: minmax(0,1fr); } .kg-time { grid-template-columns: repeat(2,1fr); } }
+@media (prefers-reduced-motion: reduce) { #gpu-power::before { transition: none; } }

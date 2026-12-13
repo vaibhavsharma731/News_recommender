@@ -1,0 +1,238 @@
+"""Admission, monitoring and cleanup for full CSV jobs on Kaggle."""
+import codecs
+import csv
+import hashlib
+import os
+import sys
+from datetime import datetime, timezone
+from threading import Lock, Thread
+from time import time, sleep
+from uuid import uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
+from api import kaggle_provider as kaggle
+from db import connection as stores, kaggle_queue as queue
+
+_LOCK = Lock()
+_ready = None
+_watching = set()
+_local_power = False
+TERMINAL = {"COMPLETE", "ERROR", "CANCEL_ACKNOWLEDGED", "CANCELED", "CANCELLED"}
+
+
+def full():
+    return os.getenv("NEWSREC_KAGGLE_JOBS") == "1"
+
+
+def available(role):
+    return role != "v2c" or os.getenv("NEWSREC_KAGGLE_V2C") == "1"
+
+
+def database():
+    global _ready
+    engine = stores.engine
+    with _LOCK:
+        if engine is None:
+            raise HTTPException(503, "Primary database unavailable")
+        if _ready is not engine:
+            queue.bootstrap(engine)
+            _ready = engine
+    return engine
+
+
+def change_power(enabled):
+    global _local_power
+    if full():
+        queue.switch(database(), enabled)
+    else:
+        _local_power = enabled
+
+
+def close_ingestion(job):
+    if job["role"] == "v2c":
+        return
+    from db.repository import ArticleRepository
+    with stores.use_store("cached" if job["split"] else "live"), stores.SessionLocal() as db:
+        if queue.fingerprint(stores.active_engine().url) != job["target"]:
+            raise queue.Conflict("Database target changed")
+        stores.set_search_path(db, stores.resolve_schema(db, job["dataset"]))
+        key = "kg-" + job["id"]
+        row = ArticleRepository.get_job(db, key)
+        if row and row.status in ("pending", "processing"):
+            ArticleRepository.update_job(db, key, status="cancelled" if job["command"] == "stop" else "failed",
+                                         message="Kaggle session ended before the last batch completed.")
+        if "api.server" in sys.modules:
+            sys.modules["api.server"].invalidate_dataset_runtime(job["dataset"])
+
+
+def reconcile(engine, job):
+    age = (datetime.now(timezone.utc) - job["created"]).total_seconds()
+    status = "UNKNOWN"
+    if job["version"]:
+        try:
+            status = kaggle.status(job["role"], job["version"])
+        except Exception:
+            status = "UNREACHABLE"
+    if status in TERMINAL:
+        if job["claimed"]:
+            close_ingestion(job)
+        queue.finish(engine, job["id"], "stopped" if job["command"] == "stop" else "failed", provider=status)
+        return True
+    with queue.tx(engine) as db:
+        # Abandon unclaimed input after 30 min. A late notebook cannot claim it.
+        if not job["claimed"] and age > 1800:
+            expired = db.execute(text("""UPDATE public.newsrec_runs SET command='stop'
+                WHERE id=:id AND claimed IS NULL AND confirmed IS NULL"""), dict(id=job["id"]))
+            if expired.rowcount:
+                db.execute(text("DELETE FROM public.newsrec_payload WHERE run=:id"), dict(id=job["id"]))
+        db.execute(text("UPDATE public.newsrec_runs SET provider=:p WHERE id=:id AND confirmed IS NULL"),
+                   dict(id=job["id"], p=status))
+    return False
+
+
+def watch(engine, key):
+    try:
+        while True:
+            try:
+                with queue.tx(engine) as db:
+                    job = queue.latest(db)
+                if not job or job["id"] != key or job["confirmed"]:
+                    return
+                if reconcile(engine, job):
+                    return
+                if not job["version"] and time() - job["created"].timestamp() > 1800:
+                    return
+            except Exception:
+                # A transient DB/provider outage cannot be interpreted as a release.
+                pass
+            sleep(10)
+    finally:
+        with _LOCK:
+            _watching.discard(key)
+
+
+def monitor(engine, job):
+    if not job or job.get("confirmed"):
+        return
+    key = job["id"]
+    with _LOCK:
+        if key not in _watching:
+            _watching.add(key)
+            Thread(target=watch, args=(engine, key), daemon=True, name="kaggle-status").start()
+
+
+def status(include_targets=False):
+    if not full():
+        return dict(full=False, enabled=_local_power, job=None)
+    try:
+        engine = database()
+        with queue.tx(engine) as db:
+            data = queue.power(db)
+            latest = queue.latest(db)
+        monitor(engine, latest)
+        data.update(full=True, job=None, v2c=available("v2c"))
+        if latest:
+            job = {k: v for k, v in latest.items() if k not in ("target", "digest")}
+            if not job["confirmed"] and job["command"] == "stop":
+                job["state"] = "stopping"
+            if job["state"] == "running" and job["command"] == "pause":
+                job["state"] = "paused" if job["metrics"].get("work") == "paused" else "pausing"
+            job["notebook"] = f"https://www.kaggle.com/code/{kaggle.owner()}/{kaggle.slug(job['role'])}"
+            data["job"] = job
+        if include_targets and data["enabled"]:
+            from db.models import Dataset
+            data["targets"] = {}
+            for role, store in (("live", "live"), ("precompute", "cached")):
+                try:
+                    with stores.use_store(store), stores.SessionLocal() as db:
+                        data["targets"][role] = [dict(id=d.id, name=d.name) for d in
+                            db.query(Dataset).filter_by(pipeline_type=store).order_by(Dataset.name)]
+                except SQLAlchemyError:
+                    data["targets"][role] = []
+        return data
+    except (SQLAlchemyError, HTTPException):
+        return dict(full=True, enabled=None, job=None, error="Database unreachable. Check Kaggle sessions.")
+
+
+def validate_file(upload, role):
+    from api.editor_routes import MAX_FILE_SIZE, MAX_LIVE_FILE_SIZE
+    maximum = {"live": MAX_LIVE_FILE_SIZE, "precompute": MAX_FILE_SIZE, "v2c": 512 * 2**20}[role]
+    if not (upload.filename or "").lower().endswith(".csv"):
+        raise HTTPException(422, "Choose a .csv file.")
+    stream = upload.file
+    digest = hashlib.sha256()
+    decoder = codecs.getincrementaldecoder("utf-8-sig")()
+    try:
+        while block := stream.read(2**20):
+            if stream.tell() > maximum:
+                raise HTTPException(413, f"File exceeds {maximum // 2**20} MB.")
+            if b"\x00" in block:
+                raise ValueError
+            decoder.decode(block)
+            digest.update(block)
+        decoder.decode(b"", final=True)
+        size = stream.tell()
+        stream.seek(0)
+        header = [s.strip() for s in next(csv.reader([stream.readline(65536).decode("utf-8-sig")], strict=True))]
+        if len(header) < 2 or not all(header) or len(header) != len(set(header)) or not stream.read(1):
+            raise ValueError
+        from src.data_loader import _ID_CANDIDATES, _TITLE_CANDIDATES
+        if not set(header).intersection(_TITLE_CANDIDATES):
+            raise HTTPException(422, "Expected an article title column.")
+        if role == "v2c" and not set(header).intersection(_ID_CANDIDATES):
+            raise HTTPException(422, "V2-C requires an article ID column.")
+    except (ValueError, StopIteration, csv.Error):
+        raise HTTPException(422, "Use a UTF-8 CSV with unique column names and article rows.") from None
+    stream.seek(0)
+    return size, digest.hexdigest()
+
+
+def reachable(url):
+    return url.host not in {None, "localhost", "127.0.0.1", "::1"}
+
+
+def submit(role, dataset, batch, minutes, generation, upload):
+    if not full() or not available(role) or not kaggle.configured():
+        raise HTTPException(409, "Enable full Kaggle jobs and this pipeline on the backend first.")
+    engine = database()
+    with queue.tx(engine) as db:
+        gate = queue.power(db)
+        if not gate["enabled"] or generation != gate["generation"]:
+            raise queue.Conflict("Turn Kaggle on in Settings and refresh before starting.")
+    split = role == "precompute" and stores.cached_engine is not None
+    with stores.use_store("cached" if split else "live"):
+        target = stores.active_engine().url
+        if not all(map(reachable, (target, engine.url))):
+            raise HTTPException(409, "Kaggle cannot reach laptop localhost. Select a reachable database.")
+        if role != "v2c":
+            from api.editor_routes import _require_idle, _require_live_dataset, _precompute_strategy
+            with stores.SessionLocal() as db:
+                (_precompute_strategy if role == "precompute" else _require_live_dataset)(db, dataset)
+                _require_idle(db, dataset)
+    size, digest = validate_file(upload, role)
+    key = uuid4().hex
+    fields = dict(id=key, role=role, dataset=dataset if role != "v2c" else "v2c",
+                  target=queue.fingerprint(target), split=split, batch=batch, minutes=minutes,
+                  bytes=size, digest=digest)
+    queue.stage(engine, fields, upload.file, generation)
+    with queue.tx(engine) as db:
+        gate = queue.power(db)
+        job = queue.latest(db)
+    if not gate["enabled"] or gate["generation"] != generation or job["command"] == "stop":
+        queue.finish(engine, key, "stopped", provider="NOT_SUBMITTED")
+        raise queue.Conflict("Submission cancelled.")
+    try:
+        version = kaggle.submit(role, key, minutes, job=split)
+    except Exception:
+        queue.command(engine, key, "stop")
+        monitor(engine, fields)
+        raise HTTPException(502, "Submission unconfirmed. Check the private notebook before clearing this run.") from None
+    with queue.tx(engine) as db:
+        db.execute(text("""UPDATE public.newsrec_runs SET version=:version,
+            state=CASE WHEN state='submitting' THEN 'queued' ELSE state END WHERE id=:id"""),
+            dict(id=key, version=version))
+    monitor(engine, fields)
+    return dict(id=key, version=version)

@@ -1,6 +1,6 @@
 # Project file catalog
 
-325 application, operations, research, configuration and local artifact paths.
+343 application, operations, research, configuration and local artifact paths.
 Paths are relative to the project root. The catalog omits the navigator itself. The lookup can enumerate installed dependencies, model caches, bytecode and Git internals by filename with --files and --all-files.
 
 ## Repository root
@@ -59,6 +59,10 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | api/admin_routes.py | Protected operational controls for the NewsRec deployment. |
 | api/dataset_routes.py | Dataset management REST API routes. |
 | api/editor_routes.py | Editor endpoints, Live CSV ingestion, manual publication, preprocessing and entity backfill. |
+| api/gpu_routes.py | Notebook dashboard, protected job controls, verified pairing and worker monitoring. |
+| api/kaggle_bundle.py | Package reviewed pipeline sources in one private Kaggle notebook. |
+| api/kaggle_jobs.py | Full Kaggle CSV admission, target checks, provider monitoring and cleanup. |
+| api/kaggle_provider.py | Kaggle SDK adapter for private runs, quota, notebook downloads and session logs. |
 | api/model_routes.py | Process-wide model controls for the NewsRec web application. |
 | api/monitoring_routes.py | REST API endpoints for Centralised Performance Monitoring and Execution History. |
 | api/production_server.py | Production ASGI entrypoint with protected editor mutations. |
@@ -189,6 +193,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | db/dataset_repository.py | DatasetRepository — CRUD and schema isolation manager for NewsRec datasets. |
 | db/entities.py | Versioned entity persistence for Live datasets. |
 | db/job_cancel.py | Cached ingestion cancellation and per-job inference activity. |
+| db/kaggle_queue.py | Persistent power, run ownership, temporary CSV chunks and worker commands. |
 | db/live_bm25.py | Optional per-live-schema BM25 statistics. The existing GIN index nominates candidates. |
 | db/live_readiness.py | Warm live search pages without loading a corpus or model into Python. |
 | db/models.py | SQLAlchemy ORM models for news articles, precomputed recommendations, and ingestion jobs. |
@@ -201,13 +206,33 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 
 | Path | Contents |
 | --- | --- |
+| deploy/build_colab.py | Generate three standalone Colab notebooks with optional dashboard workers. |
 | deploy/build_kaggle_v2c.py | Generate the authenticated Live V2-C notebook from the Live worker. |
 | deploy/install-render.sh | Serving dependencies and optional CPU model installation. |
-| deploy/kaggle_live_v2c.ipynb | Kaggle GPU worker for V2-C builds with ordered article IDs. |
-| deploy/kaggle_live_worker.ipynb | Runnable Live Kaggle worker and tunnel. |
+| deploy/kaggle_job.py | Single-run Kaggle CPU and GPU executor with direct PostgreSQL writes. |
 | deploy/kaggle_live_worker.py | NewsRec live worker notebook source. |
-| deploy/kaggle_v2_worker.ipynb | Runnable Precompute Kaggle embedder, cross-encoder and tunnel. |
-| deploy/KAGGLE_WORKERS.md | Kaggle workers |
+| deploy/README.md | Full Kaggle jobs, notebook pairing, database grants, recovery and manual URLs. |
+
+## deploy/live_pipeline
+
+| Path | Contents |
+| --- | --- |
+| deploy/live_pipeline/colab_live_worker.ipynb | Colab Live embedding and entity extraction with optional worker. |
+| deploy/live_pipeline/kaggle_live_worker.ipynb | Runnable Live Kaggle worker and tunnel. |
+
+## deploy/live_v2c
+
+| Path | Contents |
+| --- | --- |
+| deploy/live_v2c/colab_live_v2c.ipynb | Colab V2-C embedding and extraction with ordered IDs and optional worker. |
+| deploy/live_v2c/kaggle_live_v2c.ipynb | Kaggle GPU worker for V2-C builds with ordered article IDs. |
+
+## deploy/precomputation
+
+| Path | Contents |
+| --- | --- |
+| deploy/precomputation/colab_precomputation.ipynb | Colab Precompute embeddings and cross-encoder with optional worker. |
+| deploy/precomputation/kaggle_precomputation.ipynb | Runnable Precompute Kaggle embedder, cross-encoder and tunnel. |
 
 ## deploy/rds
 
@@ -240,6 +265,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/css/cards.css | Styles for cards. |
 | frontend/css/editor.css | Styles for editor. |
 | frontend/css/evaluator.css | Styles for evaluator. |
+| frontend/css/gpu.css | Responsive Kaggle power, CSV job controls, timings and GPU quota bar. |
 | frontend/css/header.css | Styles for header. |
 | frontend/css/hero.css | Styles for hero. |
 | frontend/css/layout.css | Styles for layout. |
@@ -277,6 +303,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/js/archive_navigator.js | Date, filter and pagination state within a dataset archive. |
 | frontend/js/editor.js | Editor Studio upload, manual publication with Live entity status, preprocessing and job polling. |
 | frontend/js/evaluator.js | Recommendation evaluation cards and comparison interactions. |
+| frontend/js/gpu.js | Kaggle power, Data uploads, progress, job actions, quota and pipeline header. |
 | frontend/js/hero.js | Hero panel and its data rendering. |
 | frontend/js/hybrid_lab.js | Live retrieval controls, entity defaults and overrides, coverage, timings and ranking evidence. |
 | frontend/js/monitoring.js | Process sampling, stale readings, execution history and individual run details, latency and storage. |
@@ -417,11 +444,13 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | --- | --- |
 | src/__init__.py | Python package initializer. |
 | src/calibration.py | Confidence Score Calibrator (Platt Scaling & Empirical Probability) |
+| src/compute_control.py | Cooperative batch pause, stop, job counters and idle notification. |
 | src/data_loader.py | Step 1 - Load the CSV and clean it. Every cleaning rule here comes from the EDA findings. |
 | src/duplicates.py | Conservative result-level suppression for the experimental profile. |
 | src/entities.py | GLiNER entity extraction for the Live pipeline. |
 | src/evidence.py | Deterministic Evidence Extraction & Reason Formulation |
 | src/experimental_ranker.py | Experimental 5-class relationship ranker (research artifact, default OFF). |
+| src/inference_cache.py | Bounded local SQLite checkpoints for matching remote inference batches. |
 | src/live_features.py | Live feature construction and conservative entity adjustment. |
 | src/model_registry.py | One shared copy of each neural model per process (local or remote cloud GPU). |
 | src/recommender.py | Step 4 - The recommender: puts everything together. |
@@ -436,14 +465,18 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | Path | Contents |
 | --- | --- |
 | tests/conftest.py | Entry points include models_on. |
+| tests/gpu_dashboard.test.js | Node tests for power, job controls, provider indicator and connectivity. |
 | tests/test_admin_control.py | Regression coverage includes test_admin_status_is_public, test_worker_status_available_without_aws_control. |
 | tests/test_all_sections_e2e.py | Regression coverage includes test_mmr_vectorised_equivalent, test_bm25_postings_by_pos_built. |
 | tests/test_cached_cancel_integration.py | Regression coverage includes test_device_during_remote_call_and_fallback, test_forward_and_reverse_rollback. |
 | tests/test_cached_precompute.py | Regression coverage includes test_reuses_neural_scores_but_refreshes_keyword_scores, test_version_mismatched_fallback_is_rescored. |
 | tests/test_dataset_isolation.py | Regression coverage includes test_public_schema_is_not_a_dataset, test_create_and_isolate_dataset. |
+| tests/test_deploy_notebooks.py | Check notebook pairs, generated Colab code, routes and opt-in authentication. |
 | tests/test_engine_v2.py | Regression coverage includes test_copy_filter_keeps_distinct_followup, test_bm25_matches_hand_calculation_and_updates_transactionally. |
 | tests/test_frontend_layout_structure.py | Regression coverage includes test_editor_and_admin_controls_have_distinct_parents. |
+| tests/test_gpu_control.py | Notebook pairing, Kaggle adapter contract, controls and checkpoint tests. |
 | tests/test_industrial_live_pipeline.py | Regression coverage includes test_recommendation_cache_ttl_and_hits, test_industrial_hybrid_candidate_retrieval. |
+| tests/test_kaggle_jobs.py | Full job admission, packaging, worker claims, release and shutdown tests. |
 | tests/test_live_cache_invalidation.py | Regression coverage includes test_failed_partial_ingestion_invalidates_recommendation_cache, test_runtime_invalidation_clears_recommendation_cache. |
 | tests/test_live_csv_batch_validation.py | Regression coverage includes test_old_ui_batch_is_accepted_and_bounded. |
 | tests/test_live_csv_upload_e2e.py | Regression coverage includes test_live_csv_upload_and_status. |

@@ -1,0 +1,396 @@
+"""Single-process dashboard for private NewsRec notebook runs."""
+import hmac
+import os
+import re
+import secrets
+from threading import Event, Lock, RLock, Thread
+from time import time
+from types import SimpleNamespace
+from typing import Literal
+
+import requests
+from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile, Form
+from sqlalchemy.exc import SQLAlchemyError
+from api import kaggle_jobs as jobs
+from db import kaggle_queue as queue
+from pydantic import BaseModel, Field
+
+import config
+from api import kaggle_provider as kaggle
+from api.admin_routes import _authorize
+from src import compute_control as control, model_registry
+
+PREFIX = "/api/admin/control/gpu"
+router = APIRouter(prefix=PREFIX)
+admin = [Depends(_authorize)]
+Role = Literal["precompute", "live", "v2c"]
+TERMINAL = {"ended", "failed", "prepared", "expired"}
+_lock = RLock()
+_runs = {}
+_quota_lock = Lock()
+_quota = {}
+
+
+class Command(BaseModel):
+    role: Role
+    action: Literal["prepare", "start", "colab", "download", "pause", "resume", "save-stop", "stop", "auto"]
+    minutes: int = Field(60, ge=15, le=720)
+    auto_stop: bool = True
+
+
+class Pair(BaseModel):
+    role: Role
+    run: str = Field(pattern=r"^[a-f0-9]{48}$")
+    url: str = Field(pattern=r"^https://[a-z0-9-]{1,63}\.trycloudflare\.com$")
+
+
+def callback():
+    origin = (os.getenv("NEWSREC_DASHBOARD_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").rstrip("/")
+    if re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::\d{1,5})?", origin):
+        return origin + PREFIX + "/pair"
+    return ""
+
+
+def enabled(role):
+    if role == "v2c":
+        return os.getenv("NEWSREC_V2C_ENABLED", "0" if os.getenv("RENDER") else "1") == "1"
+    return role != "live" or not config.LIVE_CPU
+
+
+def release(r):
+    if not r.get("prior"):
+        return
+    if r["role"] == "v2c":
+        if os.getenv("NEWSREC_V2C_WORKER_URL") == r["url"]:
+            os.environ["NEWSREC_V2C_WORKER_URL"] = r["prior"]["url"]
+    else:
+        model_registry.server_models.release_remote(r["role"], r["url"], r["prior"])
+    r.pop("prior")
+
+
+def finish(r, state, message):
+    with _lock:
+        release(r)
+        r.update(state=state, message=message, ended=time(), metrics={})
+        r["wake"].set()
+
+
+def install(r, url):
+    role = r["role"]
+    if role == "v2c":
+        from live_pipline_v2.ingestion import verify_worker
+        if verify_worker(SimpleNamespace(base_url=url)).get("v2c_version") != 1:
+            raise ValueError("Incorrect V2-C version")
+        prior = dict(url=os.getenv("NEWSREC_V2C_WORKER_URL", ""))
+        os.environ["NEWSREC_V2C_WORKER_URL"] = url
+    else:
+        prior = dict(url=config.LIVE_MODEL_URL if role == "live" else config.PRECOMPUTE_MODEL_URL,
+                     remote=config.REMOTE_MODEL_URL, neural=config.USE_NEURAL_MODELS,
+                     strict=model_registry._runtime_remote_strict)
+        model_registry.server_models.configure_remote(url, role)
+    return prior
+
+
+def verify_pair(r, url):
+    """The URL is untrusted until the worker proves it has the shared secret."""
+    if not re.fullmatch(r"https://[a-z0-9-]{1,63}\.trycloudflare\.com", url):
+        raise ValueError("Untrusted worker")
+    challenge = secrets.token_hex(16)
+    proof = requests.get(url + "/newsrec/proof", params={"challenge": challenge},
+                         timeout=(3, 6), allow_redirects=False)
+    message = "|".join((r["provider"], r["role"], r["run"], url, challenge))
+    expected = hmac.digest(config.REMOTE_MODEL_TOKEN.encode(), message.encode(), "sha256").hex()
+    if proof.status_code != 200 or not hmac.compare_digest(proof.json()["proof"], expected):
+        raise ValueError("Worker identity mismatch")
+
+
+def connect(r, url):
+    with r["pair_lock"]:
+        with _lock:
+            if r["state"] in TERMINAL or _runs.get(r["role"]) is not r:
+                raise ValueError("Closed")
+            if r.get("url"):
+                if r["url"] != url:
+                    raise ValueError("Already paired")
+                return
+        verify_pair(r, url)
+        if control.busy(r["role"]) and not r["stop"]:
+            raise ValueError("Job already running")
+        prior = None if r["stop"] else install(r, url)
+        with _lock:
+            r.update(url=url, prior=prior, startup=round(time() - r["started"], 2))
+            if r["state"] in TERMINAL:
+                release(r)
+                return
+            r.update(state="stopping" if r["stop"] else "ready", message="Worker verified", seen=time())
+            r["wake"].set()
+
+
+@router.post("/pair")
+def pair(body: Pair):
+    with _lock:
+        r = _runs.get(body.role)
+        if not r or not hmac.compare_digest(body.run, r["run"]) or r.get("prepare"):
+            raise HTTPException(403, "No matching pairing request")
+    try:
+        connect(r, body.url)
+    except Exception:
+        raise HTTPException(409, "Pairing failed or worker is still starting") from None
+    return {"paired": True}
+
+
+def poll_worker(r):
+    headers = {"X-Worker-Token": config.REMOTE_MODEL_TOKEN}
+    if r["stop"] and not control.busy(r["role"]):
+        response = requests.post(r["url"] + "/newsrec/stop", params={"run": r["run"]},
+                                 headers=headers, timeout=8, allow_redirects=False)
+        if response.status_code != 200:
+            raise ValueError("Stop rejected")
+        if r["provider"] == "colab":
+            finish(r, "ended", "Worker stopped. Disconnect the runtime in Colab.")
+        else:
+            with _lock:
+                release(r)
+                r.update(stop_sent=True, message="Shutdown acknowledged. Waiting for Kaggle.")
+        return
+    response = requests.get(r["url"] + "/newsrec/metrics", headers=headers,
+                            timeout=7, allow_redirects=False)
+    if response.status_code != 200:
+        raise ValueError("Worker unavailable")
+    data = response.json()
+    with _lock:
+        r.update(metrics={"devices": data["devices"], "uptime": data["uptime"]}, seen=time(),
+                 state="stopping" if r["stop"] else "ready", message="Worker online")
+
+
+def monitor(r):
+    role, remote = r["role"], r["provider"] == "kaggle"
+    if remote:
+        try:
+            if r["stop"]:
+                finish(r, "ended", "Cancelled before submission")
+                return
+            r["version"] = kaggle.submit(role, r["run"], r["minutes"], r["prepare"], callback())
+        except Exception:
+            finish(r, "failed", "Submission unconfirmed. Check the private notebook, API token, Internet and GPU access before retrying.")
+            return
+        if r["prepare"]:
+            finish(r, "prepared", "Private notebook saved. Grant database secret access in Kaggle." if jobs.full()
+                   else "Private notebook saved. Grant WORKER_TOKEN access in Kaggle, then start.")
+            return
+    while r["state"] not in TERMINAL:
+        if time() > r["deadline"]:
+            finish(r, "expired", "Tracking expired. Check and end any remaining runtime at the provider.")
+            break
+        try:
+            if r.get("url") and not r.get("stop_sent"):
+                poll_worker(r)
+                if r["state"] in TERMINAL:
+                    break
+            elif not remote and r["stop"]:
+                finish(r, "ended", "Pairing closed. End any runtime in Colab.")
+                break
+        except Exception:
+            with _lock:
+                r.update(state="stopping" if r["stop"] else "unreachable",
+                         message="Worker unreachable. Check the provider session.", metrics={})
+        if remote and (not r.get("url") or r["stop"] or time() - r.get("checked", 0) > 45):
+            try:
+                status = kaggle.status(role, r["version"])
+                r.update(checked=time(), provider_state=status)
+                if status in {"COMPLETE", "ERROR", "CANCEL_ACKNOWLEDGED", "CANCELED", "CANCELLED"}:
+                    finish(r, "failed" if status == "ERROR" else "ended", "Kaggle reports " + status.lower())
+                    break
+                if not r.get("url") and status == "RUNNING":
+                    url, markers = kaggle.logs(role, r["version"])
+                    r["events"] = markers
+                    if url:
+                        connect(r, url)
+                with _lock:
+                    if not r.get("url") and not r["stop"]:
+                        r.update(state="connecting" if status == "RUNNING" else "queued",
+                                 message="Waiting for verified notebook startup")
+            except Exception:
+                if not r.get("url") or r["stop"]:
+                    r["message"] = "Waiting for Kaggle. Check the private notebook for progress or cancel there."
+        r["wake"].wait(12 if r.get("url") else 7)
+        r["wake"].clear()
+
+
+def request_stop(r):
+    r.update(stop=True, state="stopping", message="Stop requested. Use the provider to cancel during startup.")
+    r["wake"].set()
+
+
+def idle(role, state):
+    with _lock:
+        r = _runs.get(role)
+        if (r and r.get("url") and r["state"] not in TERMINAL and not control.busy(role)
+                and (r["auto_stop"] or state == "stopped")):
+            request_stop(r)
+
+
+control.on_idle(idle)
+
+
+@router.get("/quota", dependencies=admin)
+def quota():
+    with _quota_lock:
+        if time() - _quota.get("checked", 0) > 60:
+            try:
+                report = kaggle.quota()
+                _quota.update(report, checked=time())
+            except Exception:
+                raise HTTPException(502, "Quota unavailable. Check Kaggle account and API access.") from None
+        return dict(_quota)
+
+
+@router.get("/header")
+def header():
+    with _lock:
+        visible = {role: dict(provider=r["provider"], state=r["state"])
+                   for role, r in _runs.items() if r["state"] not in TERMINAL}
+    job = jobs.status()["job"]
+    if job and not job["confirmed"]:
+        visible[job["role"]] = dict(provider="kaggle", state=job["state"])
+    return visible
+
+
+@router.get("", dependencies=admin)
+def dashboard():
+    roles = {}
+    with _lock:
+        for role in kaggle.NOTEBOOKS:
+            r = _runs.get(role, {})
+            info = {k: r[k] for k in ("provider", "state", "message", "metrics", "started", "seen",
+                    "provider_state", "events", "ended", "startup", "version", "auto_stop", "minutes", "prepare") if k in r}
+            link = "https://www.kaggle.com/code/" + kaggle.owner() + "/" + kaggle.slug(role)
+            roles[role] = dict(info, **control.snapshot(role), enabled=enabled(role),
+                               notebook=link if kaggle.owner() else None, name=kaggle.NOTEBOOKS[role][2])
+    return dict(roles=roles, power=jobs.status(True), kaggle=kaggle.configured(), secret=bool(config.REMOTE_MODEL_TOKEN),
+                callback=bool(callback()), render=bool(os.getenv("RENDER")), now=time())
+
+
+@router.post("", dependencies=admin)
+def command(body: Command):
+    role, action = body.role, body.action
+    if action in ("pause", "resume", "save-stop"):
+        try:
+            control.command(role, action)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        return {"accepted": True}
+    with _lock:
+        r = _runs.get(role)
+        active = r and r["state"] not in TERMINAL
+        if action in ("auto", "stop"):
+            if not active or r["prepare"]:
+                raise HTTPException(409, "No managed run")
+            if action == "stop":
+                if control.busy(role):
+                    raise HTTPException(409, "Use Save and stop during computation")
+                request_stop(r)
+            else:
+                r.update(auto_stop=body.auto_stop)
+            return {"accepted": True}
+        if action == "start" and (jobs.full() or not jobs.status()["enabled"]):
+            raise HTTPException(409, "Enable model power in Settings or run a full CSV job from Data.")
+        if action in ("prepare", "colab") and jobs.full():
+            power = jobs.status()
+            if power.get("error") or (power["job"] and not power["job"]["confirmed"]):
+                raise HTTPException(409, "Wait for the full job to finish.")
+        if action != "download":
+            if active or control.busy(role):
+                raise HTTPException(409, "This pipeline already has a session or job")
+            if not enabled(role) and not (action == "prepare" and jobs.full() and jobs.available(role)):
+                raise HTTPException(409, "This GPU route is disabled on this backend")
+            if not config.REMOTE_MODEL_TOKEN and not (action == "prepare" and jobs.full()):
+                raise HTTPException(409, "Set REMOTE_MODEL_TOKEN on the backend")
+            if action != "colab" and not kaggle.configured():
+                raise HTTPException(409, "Configure Kaggle credentials on the backend")
+        run = secrets.token_hex(24)
+        if action in ("colab", "download"):
+            if action == "colab" and not callback():
+                raise HTTPException(409, "Set NEWSREC_DASHBOARD_URL to the reachable HTTPS backend")
+            data = kaggle.notebook(role, "colab", run if action == "colab" else "",
+                                   callback() if action == "colab" else "")
+        if action != "download":
+            now = time()
+            r = _runs[role] = dict(role=role, provider="colab" if action == "colab" else "kaggle",
+                                    run=run, state="waiting" if action == "colab" else "submitting",
+                                    started=now, minutes=body.minutes, auto_stop=body.auto_stop,
+                                    prepare=action == "prepare", stop=False, wake=Event(), pair_lock=Lock(),
+                                    deadline=now + (body.minutes + 30) * 60)
+            Thread(target=monitor, args=(r,), daemon=True, name="gpu-" + role).start()
+        if action in ("colab", "download"):
+            return Response(data, media_type="application/x-ipynb+json", headers={"Cache-Control": "no-store"})
+    return {"accepted": True}
+
+
+class Power(BaseModel):
+    enabled: bool
+
+
+class JobAction(BaseModel):
+    id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    action: Literal["pause", "resume", "stop", "confirm-ended"]
+
+
+@router.post("/power", dependencies=admin)
+def power(body: Power):
+    if body.enabled and not kaggle.configured():
+        raise HTTPException(409, "Configure Kaggle on this backend first.")
+    try:
+        with _lock:
+            if not body.enabled:
+                for r in _runs.values():
+                    if r["provider"] == "kaggle" and not r["prepare"] and r["state"] not in TERMINAL:
+                        request_stop(r)
+                        if control.busy(r["role"]):
+                            try:
+                                control.command(r["role"], "save-stop")
+                            except ValueError:
+                                pass
+            jobs.change_power(body.enabled)
+    except SQLAlchemyError:
+        raise HTTPException(503, "Switch unconfirmed. Check the database and end sessions in Kaggle.") from None
+    return {"accepted": True}
+
+
+@router.post("/jobs", dependencies=admin)
+def start_job(file: UploadFile, role: Role = Form(...), dataset: str = Form("default", max_length=64),
+              batch: int = Form(64, ge=1, le=512), minutes: int = Form(60, ge=15, le=720),
+              generation: int = Form(..., ge=0)):
+    with _lock:
+        if control.busy(role) or any(r["state"] not in TERMINAL for r in _runs.values()):
+            raise HTTPException(409, "Finish existing jobs and notebook connections first.")
+    try:
+        return jobs.submit(role, dataset, batch, minutes, generation, file)
+    except queue.Conflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    except SQLAlchemyError:
+        raise HTTPException(503, "Cannot stage this job. Check the database and refresh status.") from None
+
+
+@router.post("/jobs/control", dependencies=admin)
+def job_control(body: JobAction):
+    if not jobs.full():
+        raise HTTPException(409, "Full jobs are disabled.")
+    try:
+        engine = jobs.database()
+        if body.action == "confirm-ended":
+            with queue.tx(engine) as db:
+                job = queue.latest(db)
+            if (not job or job["id"] != body.id or job["confirmed"] or job["version"]
+                    or job["command"] != "stop" or time() - job["created"].timestamp() < 60):
+                raise HTTPException(409, "Only untracked submissions can be manually closed after one minute.")
+            if job["claimed"]:
+                jobs.close_ingestion(job)
+            queue.finish(engine, body.id, "stopped", provider="ADMIN_CONFIRMED")
+        else:
+            queue.command(engine, body.id, "run" if body.action == "resume" else body.action)
+    except queue.Conflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    except SQLAlchemyError:
+        raise HTTPException(503, "Command unconfirmed. Check the private notebook.") from None
+    return {"accepted": True}

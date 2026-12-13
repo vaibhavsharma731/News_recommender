@@ -1,0 +1,235 @@
+"""One-shot compute process launched by a private notebook, never by the web server."""
+import itertools
+import os
+from pathlib import Path
+import re
+import runpy
+import secrets
+import socket
+import subprocess
+import sys
+import threading
+from time import monotonic, sleep
+
+
+def secure_database(key):
+    import certifi
+    import requests
+    from sqlalchemy.engine import make_url
+
+    url = make_url(os.environ[key])
+    if url.drivername not in {"postgresql", "postgresql+psycopg2"} or not url.host or not url.database:
+        raise ValueError("Expected a PostgreSQL host and database")
+    ca = certifi.where()
+    if url.host.endswith(".rds.amazonaws.com"):
+        ca = str(Path("rds.pem").absolute())
+        if not Path(ca).exists():
+            response = requests.get("https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem",
+                                    timeout=10)
+            response.raise_for_status()
+            Path(ca).write_bytes(response.content)
+    url = url.update_query_dict(dict(sslmode="verify-full", sslrootcert=ca))
+    os.environ[key] = url.render_as_string(hide_password=False)
+
+
+def install(role, stop):
+    # A withdrawn job never installs model packages. Keep credentials out of pip.
+    packages = ["pgvector", "python-multipart", "fastapi>=0.115", "uvicorn", "boto3",
+                "sentence-transformers>=3.0.0"]
+    if role != "precompute":
+        packages += ["gliner==0.2.30", "sentencepiece"]
+    env = {key: value for key, value in os.environ.items()
+           if key in {"HOME", "PATH", "LANG", "LD_LIBRARY_PATH", "TMPDIR", "VIRTUAL_ENV"}}
+    deadline = monotonic() + 240
+    with subprocess.Popen([sys.executable, "-m", "pip", "install", "-q", *packages], env=env) as proc:
+        while proc.poll() is None:
+            if stop.wait(.25) or monotonic() >= deadline:
+                proc.kill()
+                if stop.is_set():
+                    raise InterruptedError("Installation cancelled")
+                raise TimeoutError("Package installation timed out")
+        if proc.returncode:
+            raise RuntimeError("Package installation failed")
+
+
+def serve(role):
+    import torch
+    if not torch.cuda.is_available():
+        raise RuntimeError("No GPU assigned")
+    model = runpy.run_path("model.py")
+    import uvicorn
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    endpoint = "http://127.0.0.1:" + str(sock.getsockname()[1])
+    server = uvicorn.Server(uvicorn.Config(model["app"], log_level="error"))
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
+    deadline = monotonic() + 60
+    while not server.started:
+        if monotonic() > deadline or not thread.is_alive():
+            raise RuntimeError("Model server failed")
+        sleep(.1)
+    from src.model_registry import server_models
+    server_models.configure_remote(endpoint, role="precompute" if role == "precompute" else "live")
+    os.environ["NEWSREC_V2C_WORKER_URL"] = endpoint
+    return model["worker_metrics"]
+
+
+def record(job, create=False):
+    from db.connection import SessionLocal, resolve_schema, set_search_path, use_store
+    from db.repository import ArticleRepository
+    from sqlalchemy import text
+    from api.editor_routes import _require_idle, _require_live_dataset, _precompute_strategy
+
+    key = "kg-" + job["id"]
+    cached = job["role"] == "precompute"
+    with use_store("cached" if cached else "live"), SessionLocal() as db:
+        schema = resolve_schema(db, job["dataset"])
+        set_search_path(db, schema)
+        if create:
+            db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:schema))"), dict(schema=schema))
+            (_precompute_strategy if cached else _require_live_dataset)(db, job["dataset"])
+            _require_idle(db, job["dataset"])
+            ArticleRepository.create_job(db, key, "kaggle.csv", pipeline_type="cached" if cached else "live",
+                                         reverse_strategy="cached" if cached else None)
+        row = ArticleRepository.get_job(db, key)
+        if not row:
+            raise RuntimeError("Missing ingestion record")
+        stage = re.match(r"STAGE:([A-Z_0-9]+)", row.message or "")
+        return dict(processed=row.processed_articles, total=row.total_articles, status=row.status,
+                    phase=stage.group(1).replace("_", " ").title() if stage else "Processing")
+
+
+def execute(job, path, metrics):
+    from db.connection import engine, use_store
+    with use_store("cached" if job["split"] else "live"):
+        role = job["role"]
+        if role == "v2c":
+            from live_pipline_v2.build import build_c
+            metrics.update(build_c(engine, path, job["batch"], progress=metrics.update))
+        else:
+            key = "kg-" + job["id"]
+            if role == "live":
+                from api.editor_routes import _run_live_csv_worker
+                _run_live_csv_worker(job["dataset"], key, path, job["batch"])
+            else:
+                from db.pipeline import run_ingestion_pipeline
+                run_ingestion_pipeline(path, key, dataset_id=job["dataset"], embedding_batch_size=job["batch"])
+            metrics.update(record(job))
+            if metrics["status"] != "completed":
+                return "stopped" if metrics["status"] == "cancelled" else "failed"
+    return "completed"
+
+
+def run(role, key):
+    import psutil
+    from db import kaggle_queue as queue
+    from db.connection import engine, cached_engine
+    from src import compute_control as control
+
+    job = queue.claim(engine, key, role)
+    if not job:
+        return 0
+    started = monotonic()
+    stop = threading.Event()
+    done = threading.Event()
+    metrics = {"phase": "Fetching CSV"}
+    path = Path("input.csv")
+    result = "failed"
+    running = False
+    devices = None
+
+    def work():
+        nonlocal running, devices, result
+        try:
+            target = cached_engine if job["split"] else engine
+            if queue.fingerprint(target.url) != job["target"]:
+                raise RuntimeError("Wrong target database")
+            queue.download(engine, job, path)
+            metrics["phase"] = "Installing model packages"
+            if stop.is_set() or queue.tick(engine, key, dict(metrics), False) == "stop":
+                result = "stopped"
+                return
+            install(role, stop)
+            metrics["phase"] = "Loading models"
+            if stop.is_set() or queue.tick(engine, key, dict(metrics), False) == "stop":
+                result = "stopped"
+                return
+            devices = serve(role)
+            if stop.is_set() or queue.tick(engine, key, dict(metrics), False) == "stop":
+                result = "stopped"
+                return
+            metrics["phase"] = "Starting pipeline"
+            if role != "v2c":
+                record(job, True)
+            running = True
+            if queue.tick(engine, key, dict(metrics), True) == "stop":
+                result = "stopped"
+                return
+            result = execute(job, path, metrics)
+        except InterruptedError:
+            result = "stopped"
+        except Exception as exc:
+            metrics["error_type"] = type(exc).__name__
+        finally:
+            done.set()
+
+    threading.Thread(target=work, daemon=True).start()
+    deadline = None
+    last_contact = started
+    while not done.wait(2):
+        now = monotonic()
+        state = control.snapshot(role)
+        info = state["jobs"][0] if state["jobs"] else state["last"] or {}
+        metrics.update(batches=info.get("batches", 0), work=info.get("state"),
+                       cpu=psutil.cpu_percent(), ram=psutil.virtual_memory().percent)
+        try:
+            if devices:
+                metrics.update(devices(os.environ["WORKER_TOKEN"]))
+            if running and role != "v2c":
+                metrics.update(record(job))
+            action = queue.tick(engine, key, dict(metrics), running)
+            last_contact = monotonic()
+        except Exception:
+            action = "stop" if monotonic() - last_contact > 15 else None
+        if action == "stop" or now - started > job["minutes"] * 60 - 30 or info.get("state") == "saving":
+            stop.set()
+            deadline = deadline or monotonic() + (15 if running else 1)
+        try:
+            if stop.is_set():
+                control.command(role, "save-stop")
+            elif action == "pause" and info.get("state") == "working":
+                control.command(role, "pause")
+            elif action == "run" and info.get("state") in ("paused", "pausing"):
+                control.command(role, "resume")
+        except ValueError:
+            pass
+        if deadline is not None and monotonic() >= deadline:
+            break
+    if stop.is_set() and result != "completed":
+        result = "stopped"
+    last = control.snapshot(role)["last"]
+    if last:
+        metrics["batches"] = last["batches"]
+    queue.finish(engine, key, result, dict(metrics))
+    return int(result == "failed")
+
+
+if __name__ == "__main__":
+    # Kaggle images can predate Python 3.12.
+    if not hasattr(itertools, "batched"):
+        def batched(items, n):
+            it = iter(items)
+            while values := tuple(itertools.islice(it, n)):
+                yield values
+        itertools.batched = batched
+    os.environ["NEWSREC_KAGGLE_CHILD"] = "1"
+    os.environ["NEWSREC_NEURAL"] = "1"
+    os.environ["REMOTE_MODEL_TOKEN"] = os.environ["WORKER_TOKEN"] = secrets.token_urlsafe(32)
+    for name in ("DATABASE_URL", "NEWSREC_CACHED_DATABASE_URL"):
+        if name in os.environ:
+            secure_database(name)
+    # Dedicated child process. A blocked GPU call must not keep a notebook alive
+    # through non-daemon model pools after the stop grace period.
+    code = run(*sys.argv[1:])
+    os._exit(code)

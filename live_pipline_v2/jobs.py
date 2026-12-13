@@ -43,6 +43,9 @@ def refresh(engine):
 def finish(engine, path, batch_size, start):
     try:
         result = build_c(engine, path, batch_size, update) if path else refresh(engine)
+    except InterruptedError:
+        update(running=False, phase="Stopped", error="Re-upload the same file with the same batch size to reuse saved inference.",
+               elapsed_ms=round((monotonic() - start) * 1000))
     except Exception as exc:
         phase = current_job()["phase"]
         log.warning("V2-C compute failed during %s (%s)", phase, type(exc).__name__)

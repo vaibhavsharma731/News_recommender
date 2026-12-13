@@ -188,11 +188,12 @@ const ConnectionManager = (() => {
     } else if (modelState === 'loading') {
       status = 'Checking';
     }
-    const label = 'Kaggle · ' + status;
+    const label = 'GPU · ' + status;
     indicator.dataset.state = ({'Not set': 'unconfigured', Active: 'online'})[status] || status.toLowerCase();
     if (indicator.textContent !== label) indicator.textContent = label;
     indicator.title = detail;
     indicator.setAttribute('aria-label', label + '. ' + detail);
+    window.GpuDesk?.header(workers);
   }
 
   async function useLocalLive(cachedStoreId) {

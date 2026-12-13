@@ -4,6 +4,7 @@ const AdminControl = (() => {
   let cachedStoreId = null;
   const unlocked = () => Boolean(token());
   function access() {
+    window.GpuDesk?.access(unlocked());
     el('admin-dashboard').classList.toggle('hidden', !unlocked());
     el('admin-login').open = !unlocked();
     el('admin-refresh').hidden = !unlocked();
@@ -219,7 +220,7 @@ const AdminControl = (() => {
 
   async function connectWorker(useConfigured = false, role = 'precompute') {
     if (!token()) {
-      el('admin-action-message').textContent = 'Enter the admin token above to change the Kaggle worker.';
+      el('admin-action-message').textContent = 'Enter the admin token above to change the GPU worker.';
       return;
     }
     const message = el('admin-action-message');
@@ -230,10 +231,10 @@ const AdminControl = (() => {
       detail.textContent = 'Paste the HTTPS tunnel URL from the running notebook.';
       return;
     }
-    message.textContent = 'Testing Kaggle worker health and embedding endpoint…';
+    message.textContent = 'Testing GPU worker health and embedding endpoint…';
     try {
       await Api.adminConnectWorker(token(), url, role);
-      message.textContent = `${role === 'live' ? 'Live' : 'Precompute'} Kaggle model worker connected.`;
+      message.textContent = `${role === 'live' ? 'Live' : 'Precompute'} GPU model worker connected.`;
       detail.textContent = message.textContent;
       await refresh(false);
     } catch (err) { detail.textContent = message.textContent = err.message; }
@@ -312,11 +313,12 @@ const AdminControl = (() => {
   }
 
   function activate() {
+    window.GpuDesk?.access(unlocked());
     refresh(false);
     clearInterval(timer);
     timer = setInterval(() => refresh(false), 30000);
   }
 
-  function deactivate() { clearInterval(timer); timer = null; }
+  function deactivate() { window.GpuDesk?.access(false); clearInterval(timer); timer = null; }
   return {init, activate, deactivate};
 })();

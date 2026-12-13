@@ -271,7 +271,7 @@ window.V2C = (() => {
     for (const id of ['settings', 'build', 'rebuild']) el(id).hidden = !data.can_build;
     el('worker').textContent = !data.can_build ? 'Compute is local only. Open the laptop app with a local PostgreSQL database to build the index.'
       : data.worker_configured ? 'Worker URL and token configured. Compute verifies the V2-C model versions before processing.'
-      : 'Run the V2-C notebook and set NEWSREC_V2C_WORKER_URL and REMOTE_MODEL_TOKEN on the laptop. The Live worker URL in Settings is shared with Live.';
+      : 'Choose Live V2-C in Settings under Notebook control to connect a worker.';
     jobView(data.job);
     for (const item of [el('q'), el('browse'), el('search-form').querySelector('button')]) item.disabled = !data.ready;
     if (changed || !data.ready) {
@@ -350,7 +350,7 @@ window.V2C = (() => {
   el('compute-tab').onclick = () => panel('compute');
   el('settings').onclick = async () => {
     await window.setAppRole('admin');
-    document.getElementById('admin-live-worker-url')?.focus();
+    window.GpuDesk?.select('v2c');
   };
   el('build').onsubmit = event => { event.preventDefault(); compute(false); };
   el('rebuild').onclick = () => compute(true);

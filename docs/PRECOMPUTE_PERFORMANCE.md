@@ -1,7 +1,20 @@
 # Precompute pipeline performance
 
+## Local transfer check, 14 December 2026
+
+The new workers negotiate gzip for responses of 4 KiB or more. Updated Precompute workers also advertise `indexed_pairs`. For those workers repeated strings travel once with ordered pairs of indices. Older workers receive full pairs. Cancellation checks in the per-article loop are throttled to twice per second. Checks at model calls and before publication remain in place.
+
+| Synthetic payload | Original bytes | Optimized bytes | Reduction |
+| --- | ---: | ---: | ---: |
+| 128 x 384 random float32 values as JSON, gzip level 1 | 1,014,255 | 487,987 | 52% |
+| 1,024 text pairs, one source per 32 candidates, indexed request | 1,235,592 | 648,793 | 47% |
+
+These are payload sizes. CPU, provider queue, region, cold starts, database distance, cache state and transaction time still affect total duration. Compare the same export on both backends with matching worker type and database, tracking cold and warm runs separately. A [laptop run](../deploy/README.md#settings-and-notebook-control) keeps processing and checkpoints on the laptop.
+
+## Earlier benchmark
+
 Scope: the **Precompute** pipeline only (`db/pipeline.py`, `src/model_registry.py`,
-`src/reranker.py`, `src/retrieval.py`, `deploy/kaggle_v2_worker.ipynb`). The Live
+`src/reranker.py`, `src/retrieval.py`, `deploy/precomputation/kaggle_precomputation.ipynb`). The Live
 pipeline, its GLiNER extraction and the Level 2 ranker were not modified.
 Models, revisions, token budgets, scoring weights, candidate counts, MMR,
 calibration and reverse-update semantics are unchanged.
@@ -51,7 +64,7 @@ budgeting as `score_pairs`, so pair text and probabilities are identical.
   reverse path reuses version-compatible cached scores and only sends the
   missing ones.
 
-## Phase 3 - both Kaggle GPUs (`deploy/kaggle_v2_worker.ipynb`)
+## Phase 3 - both Kaggle GPUs (`deploy/precomputation/kaggle_precomputation.ipynb`)
 
 The notebook is regenerated and directly runnable with Run All:
 
@@ -81,17 +94,11 @@ The notebook is regenerated and directly runnable with Run All:
   checked before the reverse-pass commit, so a cancel requested during the
   final group still rolls back instead of publishing.
 
-## Phase 5 - optional full-job Kaggle executor (investigated, not activated)
+## Phase 5 - optional full CSV jobs on Kaggle
 
-An executor that runs the whole `run_ingestion_pipeline` on Kaggle would need
-the Render control plane to hand out least-privilege DB credentials and durable
-checkpoints, and would duplicate transaction ownership. That is a much larger
-security and correctness change than remote inference, and it cannot be
-verified end-to-end in this environment. It is therefore **not implemented or
-activated**; remote inference remains the only mode. The existing code already
-separates the model boundary (`RemoteCrossEncoderClient` / `RemoteEmbedderClient`),
-so a future executor can reuse `run_ingestion_pipeline` unchanged rather than a
-divergent ranking engine.
+[Full CSV execution](../deploy/README.md#full-csv-jobs-on-kaggle) is opt-in. It runs the existing pipeline in a private notebook with loopback inference and direct writes to the selected PostgreSQL database. The API still validates the upload, stages it in PostgreSQL and monitors the run. This avoids remote inference transfers per batch but adds queue, install, model load, CSV transfer and potentially remote database costs.
+
+The transfer and local benchmarks in this document do not measure a full Kaggle run. To compare, use identical input, database snapshots, pipeline settings and batch size. Measure from the upload click through publication of the last article and separately through confirmed GPU release. Record cold and warm trials separately. Compare article throughput, counts, output quality, database load and accelerator time. A warm local worker may finish a small file sooner.
 
 ## Phase 6 - monitoring
 

@@ -31,6 +31,7 @@
   <link rel="stylesheet" href="/css/evaluator.css" />
   <link rel="stylesheet" href="/css/monitoring.css" />
   <link rel="stylesheet" href="/css/admin.css" />
+  <link rel="stylesheet" href="/css/gpu.css" />
   <link rel="stylesheet" href="/css/archive.css" />
   <link rel="stylesheet" href="/css/workspace.css" />
   <link rel="stylesheet" href="/css/operations.css" />
@@ -78,7 +79,7 @@
             <span class="status-dot"></span><span id="supabase-status-text">Supabase · Checking</span>
           </span>
 
-          <span id="worker-live-indicator" class="status-pill" aria-live="polite">Kaggle · Checking</span>
+          <span id="worker-live-indicator" class="status-pill" aria-live="polite">GPU · Checking</span>
           <span id="alternate-backend" class="status-pill"></span>
 
           <button id="model-power" class="header-worker-btn" type="button" title="Toggle neural worker status">
@@ -691,7 +692,7 @@
                 <button type="submit" id="vc-submit" class="vc-primary" disabled>Build V2-C</button>
               </div>
             </form>
-            <p>Article IDs and text go to the configured Kaggle worker. The database stays on this computer.</p>
+            <p>Article IDs and text go to the configured GPU worker. The database stays on this computer.</p>
             <button type="button" id="vc-rebuild" class="vc-link" hidden disabled>Refresh event groups without GPU</button>
             <div id="vc-job" role="status"></div>
           </section>
@@ -699,7 +700,7 @@
             <h2>Compute stages</h2>
             <ol class="vc-steps">
               <li><b>Prepare articles</b><p>Use unique IDs, headlines and publication dates. Include image URLs for photos.</p></li>
-              <li><b>Run Kaggle</b><p>BGE creates 384-dimensional vectors. GLiNER extracts typed entities.</p></li>
+              <li><b>Run GPU inference</b><p>BGE creates 384-dimensional vectors. GLiNER extracts typed entities.</p></li>
               <li><b>Group events</b><p>V2-C links articles about the same event using text, entities and time.</p></li>
               <li><b>Publish locally</b><p>After index checks pass, run recommendations without a GPU.</p></li>
             </ol>
@@ -724,6 +725,42 @@
               <button id="tab-btn-v2c" class="editor-subnav-btn" type="button" data-open-v2c>V2-C Compute</button>
             </div>
           </div>
+
+          <section class="kg-card" id="gpu-data" aria-label="Kaggle CSV jobs">
+            <div class="gpu-heading">
+              <div><small>COMPUTE / KAGGLE</small><h2 id="gpu-data-title">Run a CSV job</h2></div>
+              <button class="btn btn-sm" type="button" id="gpu-settings">Power &amp; limits &#8599;</button>
+            </div>
+            <div class="kg-inputs">
+              <label>Pipeline
+                      <select id="gpu-role">
+                        <option value="precompute">Precomputation</option>
+                        <option value="live">Live</option>
+                        <option value="v2c">Live V2-C</option>
+                      </select>
+                    </label>
+              <label id="gpu-target-label">Destination
+                <select id="gpu-target" disabled><option>Choose a dataset</option></select>
+              </label>
+              <label>Batch size
+                <select id="gpu-batch"><option>16</option><option>32</option><option selected>64</option><option>128</option><option>256</option><option>512</option></select>
+              </label>
+              <label>Article CSV<input type="file" accept=".csv,text/csv" id="gpu-file" disabled></label>
+              <button class="btn btn-sm btn-primary" type="button" id="gpu-start-job" disabled>Run on Kaggle</button>
+            </div>
+            <p id="gpu-data-hint">Unlock System Settings to check Kaggle power. Local imports are available below.</p>
+            <div id="gpu-progress" hidden>
+              <div class="gpu-heading"><strong id="gpu-phase" role="status"></strong><span id="gpu-count"></span></div>
+              <progress id="gpu-bar" aria-label="Pipeline progress"></progress>
+              <div class="gpu-heading"><span id="gpu-throughput"></span>
+                <div class="gpu-actions">
+                  <button type="button" class="btn btn-sm" id="gpu-pause-job">Pause</button>
+                  <button type="button" class="btn btn-sm" id="gpu-stop-job">Stop job</button>
+                </div>
+              </div>
+            </div>
+            <p role="alert" id="gpu-job-error"></p>
+          </section>
 
           <!-- Contextual Horizontal Sub-Nav inside Data -->
           <div class="data-subnav-bar" id="data-section-nav" role="group" aria-label="Data workspace sections">
@@ -1615,7 +1652,7 @@
                 </div>
               </div>
 
-              <nav class="desk-section-nav" aria-label="Settings sections"><a href="#admin-routing">Database routing</a><a href="#admin-datasets-heading">Datasets</a><a href="#admin-infra">Infrastructure</a><a href="#admin-maintenance">Maintenance</a></nav>
+              <nav class="desk-section-nav" aria-label="Settings sections"><a href="#admin-routing">Database routing</a><a href="#admin-datasets-heading">Datasets</a><a href="#admin-infra">Infrastructure</a><a href="#gpu-desk">Notebook control</a><a href="#admin-maintenance">Maintenance</a></nav>
               <div class="admin-control-grid">
                 <section class="admin-panel">
                   <h2 id="admin-routing">Database routing</h2>
@@ -1718,8 +1755,95 @@
                   <p id="admin-billing-error" class="admin-error"></p>
                 </section>
 
-                <!-- Remote Model Worker -->
-                <section class="admin-panel">
+                <section id="gpu-desk" class="admin-panel admin-panel-wide" aria-labelledby="gpu-title">
+                  <div class="gpu-heading">
+                    <div><small>COMPUTE / GPU</small><h2 id="gpu-title">Notebook control</h2></div>
+                    <button class="btn btn-sm" type="button" id="gpu-pick">Choose pipeline in Data &#8594;</button>
+                  </div>
+                  <div class="kg-power" id="gpu-power-panel">
+                    <div class="gpu-heading">
+                      <div><small>MASTER POWER &middot; KAGGLE</small>
+                        <h3 id="gpu-power-status" role="status">Checking connection</h3>
+                      </div>
+                      <button type="button" id="gpu-power" role="switch" aria-checked="false" aria-label="Kaggle power" disabled>Off</button>
+                    </div>
+                    <p id="gpu-power-detail"></p>
+                    <div class="kg-time">
+                      <div><small>SUBMITTED</small><strong id="gpu-submitted">&mdash;</strong></div>
+                      <div><small>STARTUP</small><strong id="gpu-startup">&mdash;</strong></div>
+                      <div><small>COMPUTE</small><strong id="gpu-duration">&mdash;</strong></div>
+                      <div><small>TOTAL ELAPSED</small><strong id="gpu-elapsed">&mdash;</strong></div>
+                    </div>
+                    <div class="gpu-heading"><span id="gpu-session"></span>
+                      <a id="gpu-session-link" target="_blank" rel="noopener noreferrer" hidden>Check session &#8599;</a>
+                      <button type="button" id="gpu-confirm" class="btn btn-sm" hidden>Confirm ended manually</button>
+                    </div>
+                    <p id="gpu-error" role="alert"></p>
+                  </div>
+                  <div class="gpu-route">
+                    <span id="gpu-route"></span>
+                    <a id="gpu-local" href="http://127.0.0.1:5000/" target="_blank" rel="noopener noreferrer" hidden>Open on laptop &#8599;</a>
+                  </div>
+                  <div class="gpu-providers">
+                    <article class="gpu-provider gpu-kaggle">
+                      <div class="gpu-heading">
+                        <h3><i aria-hidden="true">k</i>Kaggle</h3>
+                        <a id="gpu-private" target="_blank" rel="noopener noreferrer" hidden>Private notebook &#8599;</a>
+                      </div>
+                      <p id="gpu-k-help"></p>
+                      <div class="gpu-heading">
+                        <strong id="gpu-balance">GPU allowance</strong>
+                        <button type="button" class="gpu-link" id="gpu-refresh">Refresh</button>
+                      </div>
+                      <div class="gpu-track"><span id="gpu-used"></span><span id="gpu-held"></span></div>
+                      <p id="gpu-quota">Account usage is unavailable until you connect Kaggle.</p>
+                      <div class="gpu-actions">
+                        <button type="button" class="btn btn-sm" data-gpu="prepare">Save setup copy</button>
+                        <label>Run limit
+                          <select id="gpu-limit"><option value="30">30 min</option><option value="60" selected>1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select>
+                        </label>
+                        <button type="button" class="btn btn-sm btn-primary" data-gpu="start" id="gpu-model-start">Start model only</button>
+                      </div>
+                    </article>
+                    <article class="gpu-provider gpu-colab">
+                      <div class="gpu-heading">
+                        <h3><i aria-hidden="true">co</i>Colab</h3>
+                        <a href="https://colab.research.google.com/" target="_blank" rel="noopener noreferrer">Open Colab &#8599;</a>
+                      </div>
+                      <p id="gpu-c-help"></p>
+                      <p>Use a runtime you control. Open the downloaded notebook in Colab and run all cells. Disconnect the runtime there when finished.</p>
+                      <p>GPU allowance and reset time are unavailable through the consumer Colab API. Check Resources in Colab.</p>
+                      <div class="gpu-actions">
+                        <button type="button" class="btn btn-sm" data-gpu="download">Download notebook</button>
+                        <button type="button" class="btn btn-sm btn-primary" data-gpu="colab">Pair &amp; download</button>
+                      </div>
+                    </article>
+                  </div>
+                  <div class="gpu-run" id="gpu-model-run">
+                    <div class="gpu-heading">
+                      <h3 id="gpu-state" aria-live="polite">Checking workers</h3>
+                      <label><input id="gpu-auto" type="checkbox" checked> Stop worker after job</label>
+                    </div>
+                    <div class="gpu-facts">
+                      <div><small>GPU / MEMORY</small><b id="gpu-device">&mdash;</b></div>
+                      <div><small>WORKER UPTIME</small><b id="gpu-uptime">&mdash;</b></div>
+                      <div><small>COMPUTE</small><b id="gpu-compute">&mdash;</b></div>
+                      <div><small>BATCHES</small><b id="gpu-batches">&mdash;</b></div>
+                    </div>
+                    <p id="gpu-log"></p>
+                    <div class="gpu-actions">
+                      <button class="btn btn-sm btn-primary" type="button" id="gpu-open">Open Compute</button>
+                      <button class="btn btn-sm" type="button" data-gpu="pause">Pause</button>
+                      <button class="btn btn-sm" type="button" data-gpu="resume">Resume</button>
+                      <button class="btn btn-sm" type="button" data-gpu="save-stop">Save &amp; stop</button>
+                      <button class="btn btn-sm" type="button" data-gpu="stop">Stop worker</button>
+                    </div>
+                    <p>Pause takes effect at the next batch and still uses GPU time. After two minutes the job stops. To reuse completed work, run the same file and batch size again.</p>
+                  </div>
+                  <strong id="gpu-notice" role="status"></strong>
+                </section>
+                <details class="admin-panel">
+                  <summary>Manual worker connection</summary>
                   <div class="admin-panel-title">
                     <div>
                       <h2>Remote model worker</h2>
@@ -1740,13 +1864,13 @@
                   <h3>Live embedding worker</h3>
                   <button class="btn btn-sm" type="button" data-open-v2c>Open V2-C Compute</button>
                   <p id="admin-live-worker-detail" class="admin-note">—</p>
-                  <label class="admin-label" for="admin-live-worker-url">Live Kaggle worker URL</label>
+                  <label class="admin-label" for="admin-live-worker-url">Live worker URL</label>
                   <div class="admin-inline">
                     <input id="admin-live-worker-url" type="url" placeholder="https://live-worker.trycloudflare.com" />
                     <button id="admin-live-worker-connect" class="btn btn-primary btn-sm" type="button">Connect live worker</button>
                   </div>
                   <strong id="admin-live-worker-state">—</strong>
-                </section>
+                </details>
 
                 <!-- Maintenance -->
                 <section class="admin-panel">
@@ -1861,6 +1985,7 @@
   <script src="/js/editor.js"></script>
   <script src="/js/monitoring.js"></script>
   <script src="/js/admin.js"></script>
+  <script src="/js/gpu.js"></script>
   <script src="/js/archive_navigator.js"></script>
   <script src="/js/overview.js"></script>
   <script src="/js/v2c.js"></script>

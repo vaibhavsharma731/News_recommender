@@ -1,0 +1,107 @@
+// Run with node --test tests/gpu_dashboard.test.js. Uses the real dashboard HTML IDs.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const file = name => fs.readFileSync(path.join(__dirname, '../frontend', name), 'utf8');
+
+test('pipeline selection, provider state, job controls and connection loss', async () => {
+  const html = file('index.html');
+  const nodes = {}, buttons = {};
+  for (const [, id] of html.matchAll(/ id="([^"]+)"/g)) {
+    nodes[id] = {dataset: {}, style: {}, replaceChildren() {}, setAttribute() {}, scrollIntoView() {}};
+  }
+  for (const [, gpu] of html.matchAll(/data-gpu="([^"]+)"/g)) buttons[gpu] = {dataset: {gpu}};
+  nodes['gpu-desk'].querySelectorAll = () => Object.values(buttons);
+  nodes['gpu-role'].value = 'precompute';
+  nodes['gpu-limit'].value = '60';
+  nodes['gpu-auto'].checked = true;
+  nodes.app.dataset.desk = 'admin';
+  const roles = {};
+  for (const id of ['precompute', 'live', 'v2c']) roles[id] = {jobs: [], enabled: true, name: id};
+  const report = {power: {enabled:true, full:false}, now:1, secret: true, callback: true, kaggle: true, roles};
+  const requests = [];
+  let offline = false;
+  const sandbox = {
+    Option: class {}, window: {}, sessionStorage: {getItem: () => 'admin'},
+    document: {getElementById: id => nodes[id], addEventListener() {}},
+    ConnectionManager: {apiBase: () => '/api', usesLaptop: () => false},
+    clearTimeout() {}, setTimeout() {}, setInterval() {}, AbortSignal, Blob,
+    async fetch(url, options) {
+      if (offline) throw new Error('network error');
+      if (options.body) requests.push(JSON.parse(options.body));
+      const quota = {total: 7200, used: 1800, reserved: 0, available: 5400, checked: 1};
+      return {ok: true, json: async () => url.endsWith('/quota') ? quota : report};
+    },
+  };
+  vm.runInNewContext(file('js/gpu.js'), sandbox);
+  const desk = sandbox.window.GpuDesk;
+  const refresh = async () => { desk.access(true); await new Promise(setImmediate); };
+  const label = () => nodes['worker-live-indicator'].textContent;
+  await refresh();
+  assert.equal(buttons.start.disabled, false);
+  assert.match(nodes['gpu-balance'].textContent, /1.5 h available/);
+  assert.match(nodes['gpu-k-help'].textContent, /WORKER_TOKEN/);
+  assert.match(nodes['gpu-c-help'].textContent, /No worker URL/);
+  assert.equal(buttons.colab.disabled, false);
+  report.callback = false;
+  await refresh();
+  assert.equal(buttons.colab.disabled, true);
+  assert.equal(buttons.download.disabled, false);
+  assert.equal(buttons.start.disabled, false);
+  assert.match(nodes['gpu-c-help'].textContent, /NEWSREC_DASHBOARD_URL/);
+  report.callback = true;
+  await refresh();
+  desk.select('live');
+  await buttons.start.onclick();
+  assert.equal(requests[0].role, 'live');
+  assert.equal(requests[0].auto_stop, true);
+  Object.assign(roles.live, {state: 'ready', provider: 'kaggle', jobs: [{state: 'working'}]});
+  await refresh();
+  assert.match(label(), /Live .* Kaggle ready/);
+  assert.ok(buttons.start.disabled && buttons.stop.disabled && !buttons.pause.disabled);
+  roles.live.jobs[0].state = 'paused';
+  await refresh();
+  assert.ok(!buttons.resume.disabled && buttons.pause.disabled);
+  desk.select('v2c');
+  Object.assign(roles.v2c, {state: 'ready', provider: 'colab'});
+  await refresh();
+  assert.match(label(), /V2-C .* Colab ready/);
+  offline = true;
+  await refresh();
+  assert.doesNotMatch(label(), /ready/);
+  assert.ok(Object.values(buttons).every(b => b.disabled));
+  offline = false;
+  roles.v2c.state = 'ended';
+  await refresh();
+  assert.equal(buttons.colab.disabled, false);
+  assert.doesNotMatch(label(), /ready/);
+
+  Object.assign(roles.live, {state:'ended', jobs:[]});
+  Object.assign(report.power, {enabled:true, full:true, generation:4, v2c:true,
+    job:{id:'f'.repeat(32), role:'live', dataset:'foo', created:new Date(0).toISOString(),
+      started:new Date(200).toISOString(), state:'running', command:'run', minutes:60, batch:64,
+      metrics:{processed:2,total:5}}});
+  await refresh();
+  assert.match(label(), /Live .* Kaggle running/);
+  assert.equal(nodes['gpu-bar'].value, 2);
+  assert.equal(nodes['gpu-target'].value, 'foo');
+  assert.equal(nodes['gpu-role'].disabled, true);
+  assert.equal(nodes['gpu-model-start'].hidden, true);
+  await nodes['gpu-pause-job'].onclick();
+  assert.equal(requests.at(-1).action, 'pause');
+  await refresh();
+  await nodes['gpu-power'].onclick();
+  assert.equal(requests.at(-1).enabled, false);
+  report.power.enabled = false;
+  report.power.job.command = 'stop';
+  await refresh();
+  assert.match(nodes['gpu-power-status'].textContent, /Stopping/);
+  assert.equal(nodes['gpu-start-job'].disabled, true);
+  assert.equal(nodes['gpu-power'].disabled, true);
+  report.power.job.confirmed = new Date().toISOString();
+  await refresh();
+  assert.match(nodes['gpu-power-status'].textContent, /Off/);
+  assert.equal(nodes['gpu-file'].disabled, true);
+});

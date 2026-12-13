@@ -5,6 +5,7 @@ import numpy as np
 from psycopg2 import sql
 
 import config
+from src import compute_control, inference_cache
 from . import DIM, VERSION
 from .storage import check_recipe, digest, publish, timestamp, web_url
 
@@ -81,12 +82,23 @@ def infer(engine, records, worker, *, strict=False):
     if not pending:
         return ()
     rows, embeddings, entities = zip(*pending.values())
-    result = worker.process_batch(embedding_texts=list(embeddings), entity_texts=list(entities),
-                                  ids=list(pending))
+    checkpoint = strict and getattr(worker, "base_url", "")
+    saved = None
+    if checkpoint:
+        key = inference_cache.fingerprint(recipe(), [r["input_hash"] for r in rows])
+        saved = inference_cache.lookup("v2c", key)
+    if saved is not None:
+        result = dict(vectors=saved[0], entities=saved[1], ids=list(pending))
+    else:
+        result = worker.process_batch(embedding_texts=list(embeddings), entity_texts=list(entities),
+                                      ids=list(pending))
     if strict and result.get("ids") != list(pending):
         raise ValueError("Worker did not confirm article order")
     for row, vector, names in zip(rows, result["vectors"], result["entities"], strict=True):
         row.update(embedding=vector, entities=names)
+    if checkpoint and saved is None and np.shape(result["vectors"]) == (len(rows), DIM):
+        inference_cache.lookup("v2c", key, (result["vectors"], result["entities"]))
+    compute_control.batch("v2c", reused=saved is not None)
     return rows
 
 

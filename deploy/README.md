@@ -1,0 +1,149 @@
+# NewsRec GPU notebooks
+
+Choose one notebook from the row for your pipeline. Each file is self-contained.
+
+| Pipeline | Kaggle | Google Colab | Laptop setting for the worker URL |
+| --- | --- | --- | --- |
+| Precomputation | [Kaggle](precomputation/kaggle_precomputation.ipynb) | [Colab](precomputation/colab_precomputation.ipynb) | `PRECOMPUTE_MODEL_URL` |
+| Live pipeline | [Kaggle](live_pipeline/kaggle_live_worker.ipynb) | [Colab](live_pipeline/colab_live_worker.ipynb) | `LIVE_MODEL_URL` |
+| **Live V2-C** | [Kaggle](live_v2c/kaggle_live_v2c.ipynb) | [Colab](live_v2c/colab_live_v2c.ipynb) | `NEWSREC_V2C_WORKER_URL` |
+
+## Settings and notebook control
+
+Open **Settings > Notebook control** and unlock with `NEWSREC_ADMIN_TOKEN`. Choose Precomputation, Live or Live V2-C in **Data** before selecting the CSV. **Choose pipeline in Data** takes you there from Settings. The selected backend owns the run. **Open on laptop** opens the local server on port 5000 in a new tab. Check the database destination in Compute. Changing backend does not copy articles, checkpoints or secrets. V2-C is local by default. For model-only Live, switch off CPU mode on the backend before starting a GPU.
+
+### Full CSV jobs on Kaggle
+
+The Kaggle switch defaults off. Turning it on permits a run and consumes no GPU time by itself. With `NEWSREC_KAGGLE_JOBS=1`, the switch and the one active job persist in the primary PostgreSQL database. Backends sharing that database share this switch. Use one controller and Kaggle account. Without this flag the switch only controls dashboard-managed model workers on the current API process.
+
+1. Configure `NEWSREC_ADMIN_TOKEN`, `KAGGLE_USERNAME` and `KAGGLE_API_TOKEN` on the backend. Select a primary `DATABASE_URL` with a host reachable from both the API and Kaggle, then enable `NEWSREC_KAGGLE_JOBS=1` and restart. The API creates `public.newsrec_power`, `public.newsrec_runs` and `public.newsrec_payload`. Check the selected backend and dataset before uploading. Use `NEWSREC_KAGGLE_V2C=1` only to authorize remote builds of the separate V2-C corpus. This does not enable the V2-C reader on a hosted server.
+2. Reserve the three private NewsRec notebooks for this controller. Use **Save setup copy** only if a notebook does not exist. In Kaggle Secrets grant each chosen notebook `NEWSREC_KAGGLE_DATABASE_URL`, a dedicated PostgreSQL login for the same hostname, port and database as the backend. For split precomputation, also grant `NEWSREC_KAGGLE_CACHED_DATABASE_URL` matching the backend's `NEWSREC_CACHED_DATABASE_URL`. The notebook forces TLS hostname and certificate checks and downloads the AWS trust bundle for RDS hosts. Keep access restricted, avoid opening RDS to the internet and use model-only mode if no permitted network path exists.
+3. Use a dedicated database role with access to read power, read/update runs, read/delete staged payloads, read the registry and perform the selected pipeline's data and schema operations. Test on a disposable database first. Limit notebook editors to trusted operators. Never put secrets in source, CSVs or logs. A full run generates its own internal worker token.
+4. In **Settings > Notebook control** set the limit and turn on **Kaggle**. In **Data** choose the pipeline, destination and batch size, then a UTF-8 CSV and **Run on Kaggle**. V2-C uses its own corpus. The backend validates and stages the upload in PostgreSQL. Kaggle downloads it once, checks its digest, removes the staged copy, runs CPU and GPU work locally in the notebook and writes results directly to the selected database. There is no per-batch model tunnel. The notebook exits after one job.
+5. Watch phase, article and batch counters, pause, resume and stop in **Data**. In Settings, **Submitted** records admission to staging, **Startup** includes staging, scheduling and model loading, **Compute** includes any pauses, and **Total elapsed** runs through detected session closure. Browser upload time before staging is separate. The provider status can lag. A paused job still uses GPU and requests a stop after two minutes. Committed Live batches survive a stop. Uncommitted work can roll back. Notebook-local inference caches are temporary.
+6. **Off** blocks starts, invalidates in-flight uploads, withdraws pending work and requests shutdown of all managed Kaggle sessions. It leaves Colab and manually started sessions alone. The active worker polls about every two seconds and allows up to 15 seconds for stopping during compute. Provider queueing, package installation, network stalls and session release can take longer. Until Kaggle confirms termination, check **Check session** and cancel directly in Kaggle if needed. If submission returned no version, manually confirm only after verifying the session ended. Reopen Settings after an API restart to resume status checks. Never treat a lost connection as a free GPU.
+
+### Kaggle setup for model-only runs
+
+1. Set `KAGGLE_USERNAME` and `KAGGLE_API_TOKEN` from [Kaggle account settings](https://www.kaggle.com/settings) on each backend that will launch notebooks. Use the API token, keep it out of browser storage and notebooks, and enable GPU and Internet access on the account. Set a strong `REMOTE_MODEL_TOKEN` distinct from the admin token. Restart the API with one worker.
+2. Select the pipeline in **Data**. If its private NewsRec notebook already exists, skip **Save setup copy**. Otherwise use that button once to create the notebook. Reserve the three names `newsrec-precomputation`, `newsrec-live` and `newsrec-live-v2c` for this app. Check for existing work under those names first. Open **Private notebook** and grant it access to a Kaggle Secret named `WORKER_TOKEN` with the exact value of `REMOTE_MODEL_TOKEN`. Repeat for each pipeline you plan to run.
+3. Turn Kaggle on, select a session limit and choose **Start model only**. The server submits the packaged notebook as a new private version and requests T4 hardware. The allowance shows account-wide used, reserved and available GPU hours and the reset in browser local time when the [Kaggle SDK](https://pypi.org/project/kagglesdk/) returns it. The server caches quota for 60 seconds. Scheduling and hardware availability depend on Kaggle.
+4. When the header shows **ready**, click **Open Compute** and start the data job. A reachable HTTPS API origin in `NEWSREC_DASHBOARD_URL` (defaults to `RENDER_EXTERNAL_URL`) enables direct registration. A laptop without such an origin uses the private Kaggle run logs. Both paths verify the worker's identity before sending the worker token. If startup stalls, check the notebook and its secret access. Cancel queued or unreachable runs in Kaggle.
+
+### Colab setup
+
+**Download notebook** runs a standalone example. For **Pair & download**, use a Linux x86-64 runtime you control with GPU access, permission to run a tunnel, and a reachable HTTPS API origin as above. Supply `WORKER_TOKEN` privately on that runtime. Open the paired file in Colab and run its cells. It contains a one-time pairing identifier and starts the worker automatically. The running worker sends its URL to the dashboard. You only need to paste a worker URL when connecting manually. Keep it private. End the runtime yourself after stopping the worker. [Managed Colab has dynamic limits and restricts remote workers](https://research.google.com/colaboratory/faq.html). The dashboard cannot start a consumer Colab runtime or retrieve a reliable GPU balance or reset time.
+
+### Model-only job controls and recovery
+
+- **Pause** takes effect at the next batch boundary. The notebook can still consume GPU time. **Resume** within two minutes to continue. Longer pauses trigger a stop to limit database lock time. Controls apply to all active jobs in the selected pipeline.
+- **Save & stop** requests an interruption and shutdown of the paired worker after the last job exits. Completed Live batches stay in PostgreSQL where committed. Precomputation and V2-C can reuse matching remote inference batches. Restart the same input with the same ordering, model settings and batch size. In-progress requests may finish first. A final commit already underway can complete.
+- **Stop worker** is for an idle paired worker. **Stop worker after job** defaults on. During startup, stop takes effect once a worker connects. Check the provider directly to confirm release. Session monitoring lives in one API process. After an API restart or tracking expiry, check the provider for an orphaned run.
+- Checkpoints under `data/cache/compute` contain vectors, scores and potentially sensitive entities. Keep the directory private. Entries expire after seven days, with cleanup on writes and a soft 1 GiB limit per pipeline. Set `NEWSREC_CHECKPOINT_DIR` for a different disk or `NEWSREC_CHECKPOINTS=0` to disable reads and writes. Ephemeral storage can disappear on redeploy. See [performance measurements](../docs/PRECOMPUTE_PERFORMANCE.md).
+
+## Run a notebook
+
+- **Kaggle** — Import the file into a private notebook. Enable Internet and GPU, grant access to the `WORKER_TOKEN` secret and run all cells. Keep the worker running until the build finishes.
+- **Colab** — Upload the file and choose a GPU if available. Run all cells to process an editable example batch in the notebook. Precomputation returns embeddings and pair scores. Both Live versions return article IDs, embeddings and entities. The default example leaves the HTTP server off.
+- **Colab with the dashboard** — Use a Linux x86-64 runtime you control that allows Cloudflare tunnels. Set `WORKER_TOKEN` in the environment or grant access in Colab Secrets. Enable `START_WORKER` in the last cell and run that cell. Leave it off on free managed Colab because [Google restricts remote workers](https://research.google.com/colaboratory/faq.html).
+
+For a manual dashboard connection, set the laptop's `REMOTE_MODEL_TOKEN` to the same secret. Put the printed HTTPS URL in the matching setting above and restart the API. Precomputation also recognizes `REMOTE_MODEL_URL` as a fallback. Use approved text only. Keep database credentials on the laptop.
+
+## Live V2-C
+
+Use **Data → V2-C Compute** on the laptop. The dedicated URL preserves the existing Live connection. The shared Live URL works as a fallback only if it points to a V2-C worker. This worker advertises `v2c_version=1`, requires authentication and returns ordered article IDs. See [build steps and exposure limits](../docs/LIVE_V2C.md).
+
+## Maintaining the notebooks
+
+Edit the Precomputation Kaggle notebook directly. For Live, keep the Kaggle code cell identical to [the shared worker source](kaggle_live_worker.py). Run these commands from the project root after changing a worker. The first generates the Kaggle V2-C worker from the shared source. The second regenerates all Colab copies using the corresponding Kaggle model code.
+
+```powershell
+python deploy/build_kaggle_v2c.py
+python deploy/build_colab.py
+python -m pytest -q tests/test_deploy_notebooks.py tests/test_live_process_contract.py tests/test_v2c_studio.py::test_notebook_matches_live_source
+```
+
+## Precomputation
+
+Connect the URL in Admin as **Precompute worker**. The Kaggle notebook prints
+`REMOTE_MODEL_URL`. Copy the URL into `PRECOMPUTE_MODEL_URL` on the laptop.
+The worker serves embeddings and cross-encoder reranking. On a T4x2
+runtime it runs an independent embedder+reranker replica per GPU with separate
+execution queues, accepts rerank requests up to 1024 pairs with a separate GPU
+microbatch, and exposes per-GPU utilization/VRAM/timing on the authenticated
+`/stats` endpoint. FP16 is kept only when its consistency check passes, OOM
+halves the microbatch automatically, and a single-GPU or CPU runtime falls back
+to one replica. See [Precompute performance](../docs/PRECOMPUTE_PERFORMANCE.md) for the measured results.
+
+## Live pipeline
+
+The live worker serves BGE embeddings and GLiNER entity extraction. Live
+ranking itself stays in PostgreSQL (GIN/BM25 + bounded vector retrieval), so
+the worker never ranks and never loads the experimental XGBoost artifact.
+
+### T4x2 setup
+
+1. New Kaggle notebook, **Accelerator: GPU T4 x2**, Internet **on**.
+2. Add a secret `WORKER_TOKEN` (Kaggle → Add-ons → Secrets) and paste the same
+   value into the backend environment as `REMOTE_MODEL_TOKEN`. Requests without
+   the `X-Worker-Token` header are rejected with 401. `/health` stays open for
+   liveness.
+3. Import [the Live Kaggle notebook](live_pipeline/kaggle_live_worker.ipynb)
+   and run all cells. The last cell starts the tunnel and prints the public URL.
+4. In Admin, connect that URL as **Live worker**.
+
+Device layout is automatic:
+
+| Runtime | BGE | GLiNER |
+| --- | --- | --- |
+| T4 x2 | `cuda:0` | `cuda:1` |
+| T4 x1 | `cuda:0` | `cuda:0` (serialised, shared lock) |
+| CPU | `cpu` | `cpu` (serialised) |
+
+With two GPUs the `/process` endpoint runs embedding and extraction
+concurrently on separate devices; with one GPU they are serialised by a lock.
+Mixed precision is opt-in (`WORKER_FP16=1`) and only enabled after an
+embedding-consistency check passes. OOM errors automatically halve the batch
+and retry.
+
+### Endpoints
+
+| Endpoint | Auth | Purpose |
+| --- | --- | --- |
+| `GET /health` | open | liveness, devices, models, VRAM summary |
+| `POST /embed` | token | BGE embeddings (unchanged contract) |
+| `POST /extract_entities` | token | GLiNER extraction (ingestion only) |
+| `POST /process` | token | combined embed + extract |
+| `GET /stats` | token | request/batch counters, OOM and retry counts |
+| `GET /diagnostics` | token | per-device VRAM, benchmark history |
+| `POST /benchmark` | token | BGE 64/128/256 and GLiNER 16/32/64/128 sweep |
+| `POST /cancel` / `/reset_cancel` | token | cooperative cancellation for a running batch |
+
+Run the benchmark once after startup and choose the batch sizes it reports as
+fastest for your text lengths; the defaults are conservative, not tuned.
+
+### Ingestion options the worker honors
+
+- `WORKER_EMBED_BATCH` (default 128), `WORKER_ENTITY_BATCH` (default 32)
+- `WORKER_MAX_TEXTS` (default 512) request cap
+- `WORKER_MAX_CONCURRENT` (default 2) bounded request concurrency
+- `WORKER_FP16=1` to allow the consistency-checked fp16 path
+
+The backend uses persistent HTTP sessions with bounded concurrency, retries
+with backoff, and never logs credentials or full request bodies.
+
+### Backend environment variables (Live vs Precompute)
+
+- `NEWSREC_LIVE_HTTP_BATCH` (default `64`): Articles per HTTP `/process` or `/extract_entities` request (benchmark `32`, `64`, `128`, `256`).
+- `NEWSREC_ENTITY_MICROBATCH` (default `32`): GLiNER GPU microbatch inside the worker.
+- `NEWSREC_LIVE_ENTITY_CPU_FALLBACK` (default `0`): Keep `0` in production so worker downtime pauses/marks batches for resumption instead of moving thousands of articles onto Render CPU.
+- `NEWSREC_LIVE_BM25` (default `0`): Set `1` if testing Level 2 experimental ranker (required for corpus BM25/IDF parity).
+
+### Render CPU for live inference
+
+On a Render instance sized to hold BGE and GLiNER in memory together, set
+`NEWSREC_LIVE_BACKEND=cpu`, use `bash deploy/install-render.sh` as the build
+command, and rebuild. This installs CPU PyTorch and the live model dependencies.
+The live pipeline ignores saved tunnel URLs in this mode. Precompute retains
+its own worker. Leave the variable unset on the local server to use its saved
+Live Kaggle URL. The default free Render blueprint keeps remote inference.

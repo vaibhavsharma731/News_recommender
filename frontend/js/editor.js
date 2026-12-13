@@ -444,6 +444,7 @@ const Editor = (() => {
     dom.btnTabLive?.classList.toggle('active', type === 'live');
     dom.btnTabCached?.setAttribute('aria-pressed', String(isPrecomp));
     dom.btnTabLive?.setAttribute('aria-pressed', String(!isPrecomp));
+    window.GpuDesk?.header();
     dom.panelPrecomp?.classList.toggle('hidden', !isPrecomp);
     dom.panelLive?.classList.toggle('hidden', isPrecomp);
     if (isPrecomp) {

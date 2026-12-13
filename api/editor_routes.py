@@ -68,10 +68,14 @@ def _clear_cancel(job_id: str) -> None:
         _cancelled_jobs.discard(job_id)
 
 
+from src import compute_control
+
+
 def _check_cancel(job_id: str) -> None:
     """Raise inside the worker the moment a user cancels the job."""
     if _is_cancelled(job_id):
         raise InterruptedError("Job cancelled by user.")
+    compute_control.boundary(job_id, lambda: _is_cancelled(job_id))
 
 
 class _LiveProgress:
@@ -196,7 +200,7 @@ def _require_idle(db: Session, dataset_id: str = "default") -> None:
             if diff_sec > 600:  # 10 minutes without progress
                 is_stale = True
 
-        if is_stale and active.reverse_strategy != "cached":
+        if is_stale and active.reverse_strategy != "cached" and not active.id.startswith("kg-"):
             active.status = "failed"
             active.error = "Auto-failed stale job: no progress recorded for > 10 minutes."
             active.message = "Job timed out or interrupted."
@@ -243,6 +247,8 @@ def _require_live_dataset(db: Session, dataset_id: str) -> None:
 
 def _reload_live_engine(dataset_id: str = "default") -> None:
     """Re-sync the in-process engine after the corpus changed (late import: circular)."""
+    if config.KAGGLE_CHILD:
+        return
     from api.server import reload_engine_from_postgres
     reload_engine_from_postgres(dataset_id=dataset_id)
 
@@ -328,6 +334,7 @@ class LivePreprocessPayload(BaseModel):
     recompute_all: Optional[bool] = Field(False, description="Re-encode all articles even if they already have embeddings")
 
 
+@compute_control.managed("live")
 def _run_live_preprocessing_worker(dataset_id: str, job_id: str, batch_size: int = 64, recompute_all: bool = False):
     """Background worker for live preprocessing: embeds articles without Cross-Encoder precomputation."""
     from db.connection import SessionLocal
@@ -403,6 +410,7 @@ def _run_live_preprocessing_worker(dataset_id: str, job_id: str, batch_size: int
                     db.commit()
                     raise
                 bulk_replace_entities_batch(db, dict(zip(entity_ids, entities)), extraction_version=version)
+            compute_control.batch(job_id)
             processed = i + len(batch)
             ArticleRepository.update_job(db, job_id, processed_articles=processed,
                                          message=f"STAGE:STORAGE|Saved results for {processed} / {total} articles.")
@@ -434,8 +442,8 @@ def _run_live_preprocessing_worker(dataset_id: str, job_id: str, batch_size: int
         ArticleRepository.update_job(
             db,
             job_id,
-            status="failed",
-            message=f"Live preprocessing failed: {e}",
+            status="cancelled" if isinstance(e, InterruptedError) else "failed",
+            message=str(e) if isinstance(e, InterruptedError) else f"Live preprocessing failed: {e}",
             error=str(e),
         )
         if exec_record_id:
@@ -519,6 +527,7 @@ def _live_reusable_signals(db, rows):
     return keep_embeddings, keep_entities
 
 
+@compute_control.managed("live")
 def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_size: int = 64):
     """Background worker for live CSV ingestion: cleans, stores and embeds (never reranks)."""
     from db.connection import SessionLocal
@@ -711,6 +720,7 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
                                 ent_map = dict(zip(b_ids, res["entities"]))
                                 written, _ = bulk_replace_entities_batch(db, ent_map)
                                 db.commit()
+                                compute_control.batch(job_id)
                                 processed_emb += len(b_ids)
                                 ent_done += len(b_ids)
                                 ent_entities += written
@@ -742,6 +752,7 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
                     ids = [x["id"] for x in sub]
                     vecs = embedder.encode(texts, batch_size=len(texts), normalize_embeddings=True)
                     ArticleRepository.bulk_set_embeddings(db, ids, vecs)
+                    compute_control.batch(job_id)
                     processed_emb += len(sub)
                     progress.set(
                         done=processed_emb + reused_emb,
@@ -833,7 +844,8 @@ def _run_live_csv_worker(dataset_id: str, job_id: str, csv_source: Path, batch_s
         except Exception:
             pass
         ArticleRepository.update_job(
-            db, job_id, status="failed", message=f"Live CSV ingestion failed: {e}", error=str(e)
+            db, job_id, status="cancelled" if isinstance(e, InterruptedError) else "failed",
+            message=str(e) if isinstance(e, InterruptedError) else f"Live CSV ingestion failed: {e}", error=str(e)
         )
         if exec_record_id:
             try:
@@ -855,6 +867,7 @@ class EntityBackfillPayload(BaseModel):
     version: Optional[str] = Field(None, description="Override the extraction version (advanced)")
 
 
+@compute_control.managed("live")
 def _run_entity_backfill_worker(dataset_id: str, job_id: str, batch_size: int,
                                 limit: Optional[int], force: bool, retry_failed: bool,
                                 version: str):
@@ -986,6 +999,7 @@ def _run_entity_backfill_worker(dataset_id: str, job_id: str, batch_size: int,
                     db, dict(zip(id_order, batch_entities)), extraction_version=version)
                 db.commit()
                 entities_written += written
+            compute_control.batch(job_id)
             processed += len(id_order)
             progress.set(
                 done=processed, total=target,
@@ -1178,6 +1192,8 @@ async def upload_live_csv(
 
     schema = resolve_schema(db, target_ds)
     set_search_path(db, schema)
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:schema))"), {"schema": schema})
+    _require_idle(db, target_ds)
     ArticleRepository.create_job(db, job_id=job_id, filename=safe_filename, pipeline_type="live")
     _clear_cancel(job_id)  # fresh job id; drop any stale cancel marker
     threading.Thread(

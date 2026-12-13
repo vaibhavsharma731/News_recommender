@@ -1078,10 +1078,10 @@ class ArticleRepository:
     def fail_orphaned_jobs(db: Session) -> int:
         """Mark jobs left in pending/processing after a server restart as failed across all schemas."""
         total_failed = 0
-        # 1. Clean public schema
+        # Kaggle workers survive a web restart. Their queue reconciles failed runs.
         jobs = (
             db.query(IngestionJob)
-            .filter(IngestionJob.status.in_(["processing", "pending"]))
+            .filter(IngestionJob.status.in_(["processing", "pending"]), ~IngestionJob.id.startswith("kg-"))
             .all()
         )
         for job in jobs:
@@ -1102,7 +1102,7 @@ class ArticleRepository:
                     f"UPDATE {safe_sch}.ingestion_jobs SET status = 'failed', "
                     f"error = 'Interrupted because the API server restarted.', "
                     f"message = 'Processing encountered an error' "
-                    f"WHERE status IN ('processing', 'pending')"
+                    f"WHERE status IN ('processing', 'pending') AND id NOT LIKE 'kg-%'"
                 ))
                 db.commit()
                 total_failed += (res.rowcount or 0)

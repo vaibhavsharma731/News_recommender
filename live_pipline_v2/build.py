@@ -24,7 +24,8 @@ def connect():
     from src.entities import GLiNERClient
 
     url = worker_url()
-    if urlsplit(url).scheme != "https" or not config.REMOTE_MODEL_TOKEN:
+    local = config.KAGGLE_CHILD and urlsplit(url).hostname == "127.0.0.1" and urlsplit(url).scheme == "http"
+    if (urlsplit(url).scheme != "https" and not local) or not config.REMOTE_MODEL_TOKEN:
         raise ValueError("Configure the V2-C HTTPS worker and REMOTE_MODEL_TOKEN")
     return GLiNERClient(url, cpu_fallback=False)
 
@@ -78,6 +79,10 @@ def staged_rows(stream):
         yield row
 
 
+from src import compute_control
+
+
+@compute_control.managed("v2c")
 def build_c(engine, path, batch_size=128, progress=lambda **kw: None):
     if not 1 <= batch_size <= 512:
         raise ValueError("Use a batch size from 1 to 512")
@@ -106,6 +111,7 @@ def build_c(engine, path, batch_size=128, progress=lambda **kw: None):
             progress(phase="Preparing articles")
             for records in read_csv(path, batch_size):
                 progress(phase="Embedding and extracting entities")
+                compute_control.boundary("v2c")
                 for row in infer(engine, records, worker, strict=True):
                     row["date"] = row["date"].isoformat()
                     row["embedding"] = np.asarray(row["embedding"], dtype=np.float32).tobytes().hex()
@@ -116,10 +122,12 @@ def build_c(engine, path, batch_size=128, progress=lambda **kw: None):
         finally:
             worker.close()
         phase("prepare_and_infer")
+        compute_control.boundary("v2c")
         with cursor(engine) as cur:
             cur.execute("SET LOCAL lock_timeout='5s'")
             progress(phase="Publishing articles")
             for batch in batched(staged_rows(spool), batch_size):
+                compute_control.boundary("v2c")
                 changed += publish(cur, batch, recipe())
             phase("publish")
             progress(phase="Grouping events")
@@ -127,6 +135,7 @@ def build_c(engine, path, batch_size=128, progress=lambda **kw: None):
             phase("clustering")
             progress(phase="Checking indexes")
             activate(cur)
+            compute_control.boundary("v2c")
         phase("index_and_commit")
     timings["total"] = round((perf_counter() - started) * 1000, 2)
     return dict(input=seen, changed=changed, reused=seen - staged, clusters=groups, timing_ms=timings)

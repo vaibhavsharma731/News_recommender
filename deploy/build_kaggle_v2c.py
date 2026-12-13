@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-TARGET = HERE / "kaggle_live_v2c.ipynb"
+TARGET = HERE / "live_v2c" / "kaggle_live_v2c.ipynb"
 INTRO = """# NewsRec · Live V2-C
 Use a private notebook with Internet enabled and a GPU. Two T4s can run the models concurrently.
 Attach a Kaggle secret named `WORKER_TOKEN` matching the laptop's `REMOTE_MODEL_TOKEN`.
@@ -19,6 +19,7 @@ evidence stay on the laptop. Never paste database credentials or the token into 
 def notebook():
     source = (HERE / "kaggle_live_worker.py").read_text(encoding="utf-8")
     replacements = [
+        ('DASH_ROLE = "live"', 'DASH_ROLE = "v2c"'),
         ("NewsRec live worker notebook source.", "NewsRec Live V2-C worker."),
         ("ranking stays in PostgreSQL GIN/BM25", "ranking runs on the V2-C API"),
         ('''try:

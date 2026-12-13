@@ -1,5 +1,25 @@
 # Runtime observations and evidence
 
+## Full Kaggle CSV jobs, 14 December 2026
+
+Local checkout only. The new tests ran with mocked Kaggle and temporary local PostgreSQL databases. They covered power, duplicate and stale submissions, worker claims, shutdown, provider confirmation, pause, uncertain submissions and notebook packaging. The combined run passed 54 Python tests. Live and Precomputation published sample articles through the new job flow with stand-in models. The V2-C builder and the worker lifecycle were tested separately. Checked dashboard controls with Node and simulated Chrome previews at desktop and mobile widths. Full jobs remain opt-in. Laptop localhost cannot be reached by a Kaggle notebook. No GPU session, RDS transfer, live speed comparison or hosted deployment was performed for this change. The worker secret instructions below apply to model-only runs.
+
+## Kaggle account and hosted dashboard, 14 December 2026
+
+The laptop passed a live Kaggle account check and an authenticated quota read through the dashboard router. Precomputation, Live and V2-C each have a private version 1 setup copy. Kaggle returned the same code cells as the local notebooks. Quick Save consumed no GPU time. Skip **Save setup copy** for these existing notebooks. Grant each notebook access to the Kaggle secret `WORKER_TOKEN` matching the laptop's `REMOTE_MODEL_TOKEN` before starting a run. The Kaggle API token stays on the backend. The previous manual worker tunnels no longer resolved and were disabled locally. No GPU run, secret grant, model throughput or end-to-end job time was verified.
+
+All three standalone Colab downloads worked in the local API check. **Pair & download** required a public HTTPS callback, which was unset on the laptop. Kaggle also supports pairing through private logs.
+
+Render reported the free Singapore service live at `8a34ae8` with automatic deployment off. That revision predates Notebook control. The public homepage returned 200. Requests for `/js/gpu.js`, `/api/admin/control/gpu/header` and `/api/v2c/status` returned 404. The local configuration does not propagate to Render. The V2-C web build still requires the local backend and local PostgreSQL.
+
+## Notebook controls on the laptop, 14 December 2026
+
+Local working tree only. The two regression runs used separate disposable PostgreSQL databases. The 74 tests using the initialized schema and 44 tests using the empty database passed. The Node dashboard test covered provider and pipeline selection, button availability, pause, resume and clearing stale status on connection loss. Tests used fake provider responses, including serialization with `kagglesdk==0.1.39`, and checked the identity proof for all six notebook variants. See `docs/PRECOMPUTE_PERFORMANCE.md` for synthetic payload sizes. No live provider account, GPU session, browser rendering or Render end-to-end timing was verified in this change.
+
+## Notebook organization on the laptop, 14 December 2026
+
+The local checkout has one Kaggle and one Colab notebook per pipeline under `deploy/precomputation/`, `deploy/live_pipeline/` and `deploy/live_v2c/`. All six passed Jupyter schema validation and Python compilation. The three Colab examples ran on CPU using cached weights, an explicit GLiNER snapshot path and existing dependencies. Each optional server ran on loopback with the tunnel replaced by a local check. Health succeeded, unauthenticated embedding returned 401 and authenticated embedding produced 384 dimensions. The existing DeBERTa tokenizer warning and the registered Live GLiNER deprecation warning were still present. These tests did not exercise hosted GPUs, clean hosted installs or external tunnels.
+
 ## Live V2-C release checks, 14 December 2026
 
 Render's `News_recommender` service in My Workspace uses the GitHub repository `vaibhavsharma731/News_recommender`, branch `feature/newsrec-trays-worker`, with automatic deployment off. Before the V2-C release it served `d58e7a6` using `requirements-serving.txt` and `api.production_server:app`. Check the latest live deploy against that branch, then compare the live root, `/js/v2c.js` and `/css/v2c.css` with the deployed revision. Check `/api/connection-health` and `/api/v2c/status` separately. The second route returns 404 with default Render settings. A code deploy leaves corpus migration separate.

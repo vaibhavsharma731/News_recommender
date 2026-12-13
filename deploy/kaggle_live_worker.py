@@ -314,7 +314,7 @@ def _limits(texts):
 def health():
     return {
         "status": "ok", "worker_role": "live",
-        "device": EMBED_DEVICE, "cuda": CUDA, "gpu_count": N_GPU, "gpu_names": GPU_NAMES,
+        "provider": DASH_PROVIDER, "device": EMBED_DEVICE, "cuda": CUDA, "gpu_count": N_GPU, "gpu_names": GPU_NAMES,
         "embed_model": MODEL, "embed_revision": REVISION, "embed_dim": 384,
         "entity_model": ENTITY_MODEL, "entity_revision": ENTITY_REVISION,
         "entity_device": ENTITY_DEVICE, "entity_loaded": entity_model is not None,
@@ -499,8 +499,72 @@ def reset_cancel(x_worker_token: str | None = Header(None)):
     return {"cancelled": False}
 
 
+# NewsRec dashboard protocol. Keep the shared secret out of notebook output.
+from fastapi.middleware.gzip import GZipMiddleware
+app.add_middleware(GZipMiddleware, minimum_size=4096, compresslevel=1)
+DASH_PROVIDER = "kaggle"
+DASH_ROLE = "live"
+DASH_RUN = ""
+DASH_CALLBACK = ""
+DASH_URL = ""
+DASH_STOP = threading.Event()
+DASH_STARTED = time.time()
+
+
+def announce_worker(url):
+    global DASH_URL
+    DASH_URL = url
+    if not DASH_CALLBACK:
+        return
+    import requests
+    body = {"role": DASH_ROLE, "run": DASH_RUN, "url": url}
+    for delay in (2, 5, 10, 20):
+        time.sleep(delay)
+        try:
+            if requests.post(DASH_CALLBACK, json=body, timeout=45, allow_redirects=False).status_code == 200:
+                print("Dashboard connected", flush=True)
+                return
+        except requests.RequestException:
+            pass
+    print("Dashboard connection failed. Check the pairing and reachability.", flush=True)
+
+
+@app.get("/newsrec/proof")
+def worker_proof(challenge: str):
+    if not TOKEN or not DASH_URL or len(challenge) != 32:
+        raise HTTPException(403, "Worker unavailable")
+    message = "|".join((DASH_PROVIDER, DASH_ROLE, DASH_RUN, DASH_URL, challenge))
+    return {"proof": hmac.new(TOKEN.encode(), message.encode(), "sha256").hexdigest()}
+
+
+@app.get("/newsrec/metrics")
+def worker_metrics(x_worker_token: str | None = Header(None)):
+    if not TOKEN or not hmac.compare_digest(x_worker_token or "", TOKEN):
+        raise HTTPException(401, "Unauthorized")
+    devices = []
+    for i in range(N_GPU):
+        try:
+            usage = torch.cuda.utilization(i)
+        except Exception:
+            usage = None
+        devices.append(dict(name=GPU_NAMES[i], used=round(torch.cuda.memory_allocated(i)/1048576),
+                            total=round(torch.cuda.get_device_properties(i).total_memory/1048576),
+                            usage=usage))
+    return {"devices": devices, "uptime": round(time.time() - DASH_STARTED)}
+
+
+@app.post("/newsrec/stop")
+def worker_stop(run: str, x_worker_token: str | None = Header(None)):
+    if not TOKEN or not hmac.compare_digest(x_worker_token or "", TOKEN) or not DASH_RUN or run != DASH_RUN:
+        raise HTTPException(403, "Session mismatch")
+    DASH_STOP.set()
+    return {"stopping": True}
+
+
 # Verify real model inference before advertising a tunnel or accepting CSV batches.
 print("Warming up BGE and GLiNER before opening the live tunnel...", flush=True)
+if not TOKEN.strip():
+    raise RuntimeError("Attach WORKER_TOKEN in Kaggle Secrets")
 _warmup_text = ["India reported market gains."]
 encode_texts(_warmup_text, 1)
 extract_entities(_warmup_text, ["location"], ENTITY_DEFAULT_THRESHOLD, 1)
@@ -519,7 +583,7 @@ def run_tunnels(origin, server_thread):
         finally:
             lines.put(None)
 
-    while server_thread.is_alive():
+    while server_thread.is_alive() and not DASH_STOP.is_set():
         proc = subprocess.Popen([cloudflared, "tunnel", "--no-autoupdate", "--url", origin],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
         try:
@@ -527,7 +591,7 @@ def run_tunnels(origin, server_thread):
             threading.Thread(target=drain, args=(proc.stdout, lines), daemon=True).start()
             last_beat = time.monotonic()
             tunnel_url = None
-            while server_thread.is_alive():
+            while server_thread.is_alive() and not DASH_STOP.is_set():
                 try:
                     line = lines.get(timeout=5)
                 except queue.Empty:
@@ -538,6 +602,7 @@ def run_tunnels(origin, server_thread):
                     match = url_pattern.search(line)
                     if match:
                         tunnel_url = match.group(0)
+                        threading.Thread(target=announce_worker, args=(tunnel_url,), daemon=True).start()
                         print(f"LIVE_MODEL_URL={tunnel_url}", flush=True)
                 if time.monotonic() - last_beat >= 60:
                     print(f"[Live worker] {tunnel_url or 'connecting'}", flush=True)
@@ -550,8 +615,10 @@ def run_tunnels(origin, server_thread):
                 proc.kill()
                 proc.wait()
             proc.stdout.close()
-        time.sleep(3)
-    raise RuntimeError("Live worker HTTP server stopped")
+        if DASH_STOP.wait(3):
+            return
+    if not DASH_STOP.is_set():
+        raise RuntimeError("Live worker HTTP server stopped")
 
 
 def serve_live_worker():

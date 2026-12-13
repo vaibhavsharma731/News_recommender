@@ -1,11 +1,11 @@
 ---
 name: newsrec-guide
-description: Use for questions or changes about the Indian Express NewsRec news recommender, including its local or Render deployment, Kaggle workers, cached and live pipelines, datasets, ranking, feature switches, UI, operations, tests, and historical research. Locate the owning code and distinguish configured, active, offline, and research-only components.
+description: Use for questions or changes about the Indian Express NewsRec news recommender, including its local or Render deployment, Kaggle and Colab workers, cached and live pipelines, datasets, ranking, feature switches, UI, operations, tests, and historical research. Locate the owning code and distinguish configured, active, offline, and research-only components.
 ---
 
 # NewsRec project guide
 
-Start with the user's symptom or question. Identify the backend (laptop or Render), registered dataset (cached or live) or separate `live_pipline_v2` corpus, and the operation (ingest, serve, backfill or benchmark). For the separate Live V2-C dashboard, Compute, Kaggle and production review start with `docs/LIVE_V2C.md`. For the generic Live V2 CLI start with `docs/LIVE_PIPLINE_V2.md`. For V2 comparisons, GLiNER 2.5 trials and the 500 ms target see `docs/LIVE_V2_TRIALS.md`. For V2-A/B/C/D event and narrative clustering, the default decision, refresh and rollback see `docs/LIVE_V2_CLUSTERING.md`. The earlier Precompute worker also uses the name V2.
+Start with the user's symptom or question. Identify the backend (laptop or Render), registered dataset (cached or live) or separate `live_pipline_v2` corpus, and the operation (ingest, serve, backfill or benchmark). For Data > Kaggle CSV jobs, System Settings > Notebook control and GPU notebooks start with `deploy/README.md`, `api/gpu_routes.py` and `frontend/js/gpu.js`. Trace full Kaggle jobs through `api/kaggle_jobs.py` and `deploy/kaggle_job.py`. The deployment guide lists separate Kaggle and Colab files for Precomputation, Live and Live V2-C. For the separate Live V2-C dashboard, Compute and production review start with `docs/LIVE_V2C.md`. For the generic Live V2 CLI start with `docs/LIVE_PIPLINE_V2.md`. For V2 comparisons, GLiNER 2.5 trials and the 500 ms target see `docs/LIVE_V2_TRIALS.md`. For V2-A/B/C/D event and narrative clustering, the default decision, refresh and rollback see `docs/LIVE_V2_CLUSTERING.md`. The earlier Precompute worker also uses the name V2.
 
 | If the question concerns | Start here |
 | --- | --- |

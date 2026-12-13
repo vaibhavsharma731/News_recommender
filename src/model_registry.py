@@ -150,6 +150,15 @@ class RemoteEmbedderClient:
             )
 
 
+def _rerank_payload(pairs, microbatch, indexed):
+    if not indexed:
+        return {"pairs": pairs, "microbatch": microbatch}
+    # A source article is usually repeated across dozens of candidates.
+    texts = {}
+    indices = [[texts.setdefault(text, len(texts)) for text in pair] for pair in pairs]
+    return {"texts": list(texts), "indices": indices, "microbatch": microbatch}
+
+
 class RemoteCrossEncoderClient:
     """Wrapper that proxies .predict() calls to a remote GPU server over HTTP with local fallback."""
 
@@ -162,8 +171,6 @@ class RemoteCrossEncoderClient:
         self._local_fallback = None
         self.last_used_remote = True
         self._remote_broken = False
-        self._session = requests.Session()
-        self._session.headers.update(_remote_headers(content_type=True))
         self._session = requests.Session()
         self._session.headers.update(_remote_headers(content_type=True))
         self._timing = {"requests": 0, "roundtrip_ms": 0.0, "server_ms": 0.0}
@@ -222,7 +229,8 @@ class RemoteCrossEncoderClient:
             microbatch = max(1, int(getattr(config, "PRECOMPUTE_GPU_MICROBATCH", 128)))
             for i in range(0, len(pairs), chunk_size):
                 sub_pairs = pairs[i:i + chunk_size]
-                payload = json.dumps({"pairs": sub_pairs, "microbatch": microbatch}).encode("utf-8")
+                payload = json.dumps(_rerank_payload(sub_pairs, microbatch,
+                                                     getattr(self, "indexed_pairs", False))).encode("utf-8")
                 for attempt in range(3):
                     try:
                         started = time.perf_counter()
@@ -290,6 +298,7 @@ def _build_embedder(name, url, device=None, verify_remote=False):
             url, name, fallback_device=device, strict_remote=_runtime_remote_strict
         )
         client.remote_device = health.get("device")
+        client.indexed_pairs = health.get("indexed_pairs") is True
         if verify_remote:
             # /health may be public even when /embed rejects the worker token.
             client.encode(["NewsRec connection check"])
@@ -359,6 +368,25 @@ class ServerModels:
         result = self.activate()
         return {**result, "role": role, "remote_url": normalized, "remote_device": health.get("device")}
 
+    def release_remote(self, role, url, prior):
+        """Only restore a URL if this controller still owns the slot."""
+        global _runtime_remote_strict
+        with self._lock:
+            if role == "live" and config.LIVE_MODEL_URL == url:
+                config.LIVE_MODEL_URL = prior["url"]
+            elif role == "precompute" and config.PRECOMPUTE_MODEL_URL == url:
+                self._generation += 1
+                self.embedder = None
+                self._state = "off"
+                config.PRECOMPUTE_MODEL_URL = prior["url"]
+                config.REMOTE_MODEL_URL = prior["remote"]
+                config.USE_NEURAL_MODELS = prior["neural"]
+                _runtime_remote_strict = prior["strict"]
+            else:
+                return
+        with _lock:
+            _cache.clear()
+
     def _load(self, generation: int):
         try:
             model = _build_embedder(config.EMBEDDING_MODEL, config.PRECOMPUTE_MODEL_URL,
@@ -399,7 +427,8 @@ def normalize_remote_url(url: str) -> str:
             normalized = normalized[len(prefix):].strip()
             break
     parsed = urllib.parse.urlsplit(normalized)
-    if parsed.scheme != "https" or not parsed.hostname:
+    local = config.KAGGLE_CHILD and parsed.hostname == "127.0.0.1" and parsed.scheme == "http"
+    if (parsed.scheme != "https" and not local) or not parsed.hostname:
         raise ValueError("Worker URL must be a complete HTTPS URL, for example https://name.trycloudflare.com.")
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError("Worker URL must not contain credentials, a query string, or a fragment.")
@@ -524,6 +553,7 @@ def get_cross_encoder(model_name=None, role="precompute"):
                     strict_remote=embedder.strict_remote,
                 )
                 client.remote_device = embedder.remote_device
+                client.indexed_pairs = getattr(embedder, "indexed_pairs", False)
                 return client
             return _get(("server_rerank", name, embedder.base_url), remote)
         return _local_reranker(name, "cpu")
@@ -534,6 +564,7 @@ def get_cross_encoder(model_name=None, role="precompute"):
         if health and _worker_reranker_compatible(health, name):
             client = RemoteCrossEncoderClient(url, name, strict_remote=_runtime_remote_strict)
             client.remote_device = health.get("device")
+            client.indexed_pairs = health.get("indexed_pairs") is True
             return client
         if url and _runtime_remote_strict:
             raise ConnectionError("The configured remote worker is offline or incompatible; local CPU fallback is disabled.")
