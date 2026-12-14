@@ -263,4 +263,14 @@ test('pipeline selection, provider state, job controls and connection loss', asy
   await refresh();
   assert.match(nodes['gpu-count'].textContent, /50000 processed · 50000 staged · 391 batches/);
   assert.match(nodes['gpu-diagnosis'].textContent, /Staged rows are temporary/);
+  Object.assign(report.power, {v2c_relay:false, v2c_direct:true, v2c_checkpoints:true});
+  Object.assign(report.power.job.metrics, {checkpointed:40000, resumed:10000});
+  await refresh();
+  assert.match(nodes['gpu-db-instructions'].textContent, /10,000 articles/);
+  assert.match(nodes['gpu-count'].textContent, /40,000 checkpointed · 10,000 reused from RDS/);
+  assert.match(nodes['gpu-diagnosis'].textContent, /same CSV on this database/);
+  report.power.job.result = 'completed';
+  await refresh();
+  assert.doesNotMatch(nodes['gpu-count'].textContent, /checkpointed/);
+  assert.equal(nodes['gpu-diagnosis'].hidden, true);
 });

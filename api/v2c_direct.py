@@ -119,6 +119,11 @@ def select_corpus(cur, name, run):
     targets = {entry["id"]: entry["schema"] for entry in catalog(cur)}
     require(dataset in targets, 409)
     for key, schema in targets.items():
+        if key != dataset or not jobs.v2c_checkpoints():
+            cur.execute("SELECT to_regclass(%s)", (schema + ".build_checkpoints",))
+            if cur.fetchone()[0]:
+                cur.execute(sql.SQL("REVOKE ALL ON {}.build_checkpoints FROM {}").format(
+                    sql.Identifier(schema), role))
         if key != dataset:
             cur.execute(sql.SQL("""
                 REVOKE ALL ON SCHEMA {schema} FROM {role};
@@ -130,6 +135,9 @@ def select_corpus(cur, name, run):
         GRANT SELECT, INSERT, UPDATE ON {schema}.articles TO {role};
         GRANT SELECT, INSERT, DELETE ON {schema}.postings TO {role}
     """).format(role=role, schema=sql.Identifier(targets[dataset])))
+    if jobs.v2c_checkpoints():
+        from live_pipline_v2.checkpoints import provision
+        provision(cur, targets[dataset], role)
 
 
 def prepare(engine):
@@ -243,4 +251,4 @@ def bootstrap(request: Request):
         log.warning("V2-C access setup failed (%s)", type(exc).__name__)
         cleanup(engine, run)
         raise HTTPException(503, "Could not enable the V2-C writer.") from None
-    return JSONResponse({"url": url}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"url": url, "checkpoints": jobs.v2c_checkpoints()}, headers={"Cache-Control": "no-store"})

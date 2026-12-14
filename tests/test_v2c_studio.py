@@ -239,6 +239,7 @@ def test_managed_direct_writer(local, monkeypatch, tmp_path):
     assert jobs.status()["v2c_direct"] and not jobs.status()["v2c_relay"]
     try:
         for mode in ("check", "publish", "off"):
+            monkeypatch.setenv("NEWSREC_KAGGLE_V2C_CHECKPOINTS", "0" if mode == "off" else "1")
             csv = UploadFile(io.BytesIO(CSV.encode()), filename="demo.csv") if mode == "publish" else None
             dataset = "direct_test" if mode == "publish" else "v2c"
             run = jobs.submit("v2c", dataset, 1, 15, generation, csv)["id"]
@@ -250,6 +251,12 @@ def test_managed_direct_writer(local, monkeypatch, tmp_path):
                 assert api.post(url, headers={**headers, "X-NewsRec-Address": ip}).status_code == 422
             result = api.post(url, headers=headers)
             assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
+            assert result.json()["checkpoints"] is (mode != "off")
+            assert jobs.status()["v2c_checkpoints"] is (mode != "off")
+            with cursor(engine) as cur:
+                cur.execute("SELECT has_table_privilege(%s,'live_pipline_v2.build_checkpoints','INSERT')",
+                            (name,))
+                assert cur.fetchone() == (mode == "check",)
             assert api.post(url, headers=headers).status_code == 403
             other = create_engine(result.json()["url"])
             try:
@@ -267,9 +274,11 @@ def test_managed_direct_writer(local, monkeypatch, tmp_path):
                 else:
                     with monkeypatch.context() as changes:
                         changes.setattr(connection, "engine", other)
-                        code = runner.run("v2c", run)
+                        code = runner.run("v2c", run, checkpoints=result.json()["checkpoints"])
                     assert code == 0, jobs.status()["job"]["metrics"]
                     assert jobs.status()["job"]["result"] == "completed"
+                    if mode == "publish":
+                        assert jobs.status()["job"]["metrics"]["checkpointed"] == 2
                     direct.cleanup(engine)
             finally:
                 other.dispose()
@@ -290,6 +299,135 @@ def test_managed_direct_writer(local, monkeypatch, tmp_path):
             if cur.fetchone():
                 cur.execute(f"DROP OWNED BY {name}")
                 cur.execute(f"DROP ROLE {name}")
+
+
+def setup_checkpoints(engine):
+    from psycopg2 import sql
+    from live_pipline_v2 import checkpoints, storage
+    with cursor(engine) as cur:
+        storage.init(cur, build.recipe())
+        cur.execute(storage.INDEX)
+        cur.execute("SELECT current_user")
+        checkpoints.provision(cur, "live_pipline_v2", sql.Identifier(cur.fetchone()[0]))
+
+
+def test_checkpoint_boundary_and_remainder(local, monkeypatch):
+    """A real 10,000-row commit survives a failed second COPY, even with 128-row GPU batches."""
+    from itertools import batched
+    from live_pipline_v2 import checkpoints
+    engine, _, worker = local
+    setup_checkpoints(engine)
+    monkeypatch.setattr(build.config, "KAGGLE_CHILD", True)
+
+    def rows(path, batch_size):
+        yield from batched((dict(id=str(i), title="Mumbai council meeting", text_embed="Council",
+                                 date="2025-03-05T10:00:00Z") for i in range(10_003)), batch_size)
+
+    monkeypatch.setattr(build, "read_csv", rows)
+    metrics = {}
+    original = checkpoints._save
+
+    def fail_tail(engine, dataset, source, part, rows, count, progress):
+        if part == 1:
+            raise InterruptedError
+        return original(engine, dataset, source, part, rows, count, progress)
+
+    monkeypatch.setattr(checkpoints, "_save", fail_tail)
+    with pytest.raises(InterruptedError):
+        build.build_c(engine, "demo", 128, metrics.update, checkpoint_digest="a"*64)
+    assert metrics["checkpointed"] == 10_000
+    with cursor(engine) as cur:
+        cur.execute("SELECT count(*) FROM live_pipline_v2.build_checkpoints")
+        assert cur.fetchone() == (10_000,)
+        cur.execute("SELECT count(*) FROM live_pipline_v2.articles")
+        assert cur.fetchone() == (0,)
+
+    monkeypatch.setattr(checkpoints, "_save", original)
+    worker.calls = 0
+
+    def stop_before_publish(**values):
+        metrics.update(values)
+        if values.get("phase") == "Publishing articles":
+            raise InterruptedError
+
+    with pytest.raises(InterruptedError):
+        build.build_c(engine, "demo", 64, stop_before_publish, checkpoint_digest="a"*64)
+    assert worker.calls == 1 and metrics["resumed"] == 10_000
+    assert metrics["checkpointed"] == 10_003
+    with cursor(engine) as cur:
+        cur.execute("SELECT part,count(*) FROM live_pipline_v2.build_checkpoints GROUP BY part ORDER BY part")
+        assert cur.fetchall() == [(0, 10_000), (1, 3)]
+
+
+def test_checkpoint_recovery_after_failed_publication(local, monkeypatch, tmp_path):
+    import hashlib
+    engine, _, worker = local
+    setup_checkpoints(engine)
+    monkeypatch.setattr(build.config, "KAGGLE_CHILD", True)
+    path = tmp_path / "input.csv"
+    path.write_text(CSV, encoding="utf-8")
+    build.build_c(engine, path)
+    updated = CSV.replace("Chennai", "Mumbai")
+    path.write_text(updated, encoding="utf-8")
+    key = hashlib.sha256(path.read_bytes()).hexdigest()
+    metrics = {}
+
+    def interrupt(cur, mode):
+        raise InterruptedError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(build, "rebuild", interrupt)
+        with pytest.raises(InterruptedError):
+            build.build_c(engine, path, 1, metrics.update, checkpoint_digest=key)
+    assert metrics["checkpointed"] == 2 and metrics["resumed"] == 0
+    with cursor(engine) as cur:
+        cur.execute("SELECT count(*) FROM live_pipline_v2.articles WHERE title LIKE 'Chennai%'")
+        assert cur.fetchone() == (2,)
+        cur.execute("SELECT count(*) FROM live_pipline_v2.build_checkpoints")
+        assert cur.fetchone() == (2,)
+    worker.calls = 0
+    result = build.build_c(engine, path, 2, metrics.update, checkpoint_digest=key)
+    assert result["changed"] == metrics["resumed"] == 2 and worker.calls == 0
+    with cursor(engine) as cur:
+        cur.execute("SELECT count(*) FROM live_pipline_v2.articles WHERE title LIKE 'Mumbai%'")
+        assert cur.fetchone() == (2,)
+        cur.execute("SELECT count(*) FROM live_pipline_v2.build_checkpoints")
+        assert cur.fetchone() == (0,)
+    assert build.build_c(engine, path, 2, metrics.update, checkpoint_digest=key)["reused"] == 2
+    assert metrics["checkpointed"] == metrics["resumed"] == worker.calls == 0
+
+
+def test_checkpoint_rejects_changed_or_expired_blocks(local, monkeypatch, tmp_path):
+    engine, _, worker = local
+    setup_checkpoints(engine)
+    monkeypatch.setattr(build.config, "KAGGLE_CHILD", True)
+    path = tmp_path / "input.csv"
+    path.write_text(CSV, encoding="utf-8")
+    metrics = {}
+
+    def interrupt(**values):
+        metrics.update(values)
+        if values.get("phase") == "Publishing articles":
+            raise InterruptedError
+
+    def save_then_interrupt(key):
+        worker.calls = 0
+        with pytest.raises(InterruptedError):
+            build.build_c(engine, path, 2, interrupt, checkpoint_digest=key)
+        assert metrics["resumed"] == 0 and worker.calls == 1
+
+    save_then_interrupt("a" * 64)
+    save_then_interrupt("b" * 64)
+    with cursor(engine) as cur:
+        cur.execute("UPDATE live_pipline_v2.build_checkpoints SET input_hash='stale' WHERE id='001'")
+        assert cur.rowcount == 2
+    save_then_interrupt("b" * 64)
+    with cursor(engine) as cur:
+        cur.execute("UPDATE live_pipline_v2.build_checkpoints SET saved_at=now()-interval '8 days'")
+    save_then_interrupt("a" * 64)
+    with cursor(engine) as cur:
+        cur.execute("SELECT count(*) FROM live_pipline_v2.build_checkpoints")
+        assert cur.fetchone() == (2,)
 
 
 def test_corpus_setup_is_guarded_and_non_destructive(local, monkeypatch):

@@ -42,6 +42,10 @@ def managed_direct():
     return os.getenv("NEWSREC_KAGGLE_V2C_DIRECT") == "1"
 
 
+def v2c_checkpoints():
+    return managed_direct() and os.getenv("NEWSREC_KAGGLE_V2C_CHECKPOINTS", "1") == "1"
+
+
 def relay_url(direct=False):
     origin = (os.getenv("NEWSREC_DASHBOARD_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").rstrip("/")
     if not re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::\d{1,5})?", origin):
@@ -169,7 +173,7 @@ def status(include_targets=False):
             latest = queue.latest(db)
         monitor(engine, latest)
         data.update(full=True, job=None, v2c=available("v2c"), v2c_relay=use_relay(),
-                    v2c_direct=managed_direct())
+                    v2c_direct=managed_direct(), v2c_checkpoints=v2c_checkpoints())
         if latest:
             job = {k: v for k, v in latest.items() if k not in ("target", "digest")}
             job["check_only"] = queue.is_access_check(job)

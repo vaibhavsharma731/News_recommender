@@ -274,7 +274,8 @@ def test_worker_claim_and_shutdown(client, postgres, monkeypatch, tmp_path):
     monkeypatch.setattr(runner, "install", lambda role, stop: calls.append("install"))
     monkeypatch.setattr(runner, "serve", lambda role: calls.append(role))
 
-    def compute(job, path, metrics):
+    def compute(job, path, metrics, *, checkpoints):
+        assert checkpoints is False  # Manual direct jobs keep the existing spool.
         assert path.read_bytes() == raw and job["batch"] == 32
         metrics.update(processed=1)
         return "completed"

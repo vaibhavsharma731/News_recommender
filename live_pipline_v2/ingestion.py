@@ -60,7 +60,7 @@ def verify_worker(worker):
     return health
 
 
-def infer(engine, records, worker, *, strict=False, existing=None, dataset=DEFAULT):
+def model_inputs(records):
     from src.entities import extraction_text
 
     pending = {}
@@ -75,6 +75,11 @@ def infer(engine, records, worker, *, strict=False, existing=None, dataset=DEFAU
         text = extraction_text(row["title"], row["description"] or "", r.get("body") or "")
         row["input_hash"] = digest([row, r["text_embed"], text])
         pending[row["id"]] = (row, r["text_embed"], text)
+    return pending
+
+
+def infer(engine, records, worker, *, strict=False, existing=None, dataset=DEFAULT):
+    pending = model_inputs(records)
     if existing is None:
         with cursor(engine, dataset) as cur:
             check_recipe(cur, recipe())
@@ -86,6 +91,10 @@ def infer(engine, records, worker, *, strict=False, existing=None, dataset=DEFAU
     for article_id, old in prior:
         if old == pending[article_id][0]["input_hash"]:
             del pending[article_id]
+    return infer_pending(pending, worker, strict=strict)
+
+
+def infer_pending(pending, worker, *, strict):
     if not pending:
         return ()
     rows, embeddings, entities = zip(*pending.values())

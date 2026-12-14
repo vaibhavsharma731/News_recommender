@@ -150,23 +150,31 @@ def prepare(row):
     return (*data[:5], Json(evidence), posting_keys(evidence), vec.tolist(), fingerprint, input_hash)
 
 
-def publish(cur, rows, recipe):
-    """Publish a batch in the caller's transaction, after inference."""
-    check_recipe(cur, recipe)
-    items = {item[0]: item for item in map(prepare, rows)}
-    if not items:
-        return 0
-    changed = execute_values(cur, scoped(cur, """
+UPSERT = """
         INSERT INTO live_pipline_v2.articles AS a
             (id,title,url,section,published,evidence,keys,embedding,fingerprint,input_hash)
-        VALUES %s
+        {source}
         ON CONFLICT (id) DO UPDATE SET
             title=excluded.title,url=excluded.url,section=excluded.section,
             published=excluded.published,evidence=excluded.evidence,keys=excluded.keys,
             embedding=excluded.embedding,fingerprint=excluded.fingerprint,input_hash=excluded.input_hash
         WHERE a.fingerprint IS DISTINCT FROM excluded.fingerprint
         RETURNING id
-    """), [items[i] for i in sorted(items)], fetch=True)
+    """
+
+
+def publish(cur, rows, recipe):
+    """Publish a batch in the caller's transaction, after inference."""
+    check_recipe(cur, recipe)
+    items = {item[0]: item for item in map(prepare, rows)}
+    if not items:
+        return 0
+    changed = execute_values(cur, scoped(cur, UPSERT.format(source="VALUES %s")),
+                             [items[i] for i in sorted(items)], fetch=True)
+    return refresh_postings(cur, changed)
+
+
+def refresh_postings(cur, changed):
     if changed:
         cur.execute("UPDATE live_pipline_v2.state SET snapshot=NULL WHERE snapshot IS NOT NULL")
         ids = [c[0] for c in changed]

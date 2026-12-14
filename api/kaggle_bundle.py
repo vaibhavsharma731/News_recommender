@@ -15,7 +15,7 @@ MODULES = {
             "experimental_ranker inference_cache live_features model_registry recommender reranker "
             "retrieval scoring story_signals taxonomy"),
     "monitoring": "__init__ resource_monitor stage_timer",
-    "live_pipline_v2": "__init__ build clustering datasets ingestion storage events evidence",
+    "live_pipline_v2": "__init__ build checkpoints clustering datasets ingestion storage events evidence",
 }
 
 

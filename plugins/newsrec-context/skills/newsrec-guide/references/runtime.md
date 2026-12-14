@@ -1,5 +1,11 @@
 # Runtime observations and evidence
 
+## Managed direct V2-C recovery, 14 December 2026
+
+On a disposable local PostgreSQL database, a simulated failed write after 10,000 rows left 10,000 checkpoints and zero published rows. A retry with a different GPU batch size reused the saved block, ran one model batch for the last three rows and saved that remainder. A separate test interrupted grouping, kept the previous articles visible, then retried without model calls. Tests also covered a restricted named-database login, the opt-out, changed digests, input hash mismatch and expiry.
+
+An isolated local run with 10,003 pre-cleaned synthetic articles, deterministic 384-dimensional vectors, simulated inference and an existing HNSW index took 40.72 seconds using the spool and 36.13 seconds with checkpoints. The articles and 90,027 postings matched. An earlier 20,003-row comparison overlapped other database work and took 73.22 and 187.31 seconds respectively. Repeating the 20,003-row comparison in isolation with checkpoints first took 100.16 seconds with protection and 122.44 seconds with the spool. Both paths returned identical articles and 180,027 postings. The local suites passed 92 Python and two Node tests using separate empty and initialized disposable databases. These timings vary with host load and exclude Kaggle-to-RDS latency and real model costs. No production job was started for the measurement.
+
 ## Live V2-C anchor selection and saved counts, 14 December 2026
 
 Render served `55e5b21` and the checked HTML, scripts and styles matched the checkout. Read-only checks found RDS available and one V2-C database. `GET /api/v2c/datasets?counts=true` returned **0 committed articles** for `v2c` (schema `live_pipline_v2`). The index remained unpublished, so ranking could only be tested with local fixtures. Kaggle power remained off.

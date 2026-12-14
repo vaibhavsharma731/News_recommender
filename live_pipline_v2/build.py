@@ -1,7 +1,8 @@
-"""Local V2-C build. Inference runs outside the atomic publication transaction."""
+"""V2-C builds. Inference runs outside the atomic publication transaction."""
 import csv
 import json
 import os
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from itertools import batched
 from tempfile import TemporaryFile
@@ -12,6 +13,7 @@ import config
 import numpy as np
 
 from .clustering import rebuild
+from . import checkpoints
 from .ingestion import cursor, infer, recipe, verify_worker, writer
 from .storage import activate, check_writer, init, publish, timestamp
 
@@ -89,7 +91,8 @@ from src import compute_control
 
 
 @compute_control.managed("v2c")
-def build_c(engine, path, batch_size=128, progress=lambda **kw: None, *, dataset_id="v2c"):
+def build_c(engine, path, batch_size=128, progress=lambda **kw: None, *, dataset_id="v2c",
+            checkpoint_digest=None):
     if not 1 <= batch_size <= 512:
         raise ValueError("Use a batch size from 1 to 512")
     started = perf_counter()
@@ -103,7 +106,8 @@ def build_c(engine, path, batch_size=128, progress=lambda **kw: None, *, dataset
         timings[name] = round((now - last) * 1000, 2)
         last = now
 
-    with writer(engine), TemporaryFile(mode="w+t", encoding="utf-8") as spool:
+    with writer(engine), (nullcontext() if checkpoint_digest else
+                          TemporaryFile(mode="w+t", encoding="utf-8")) as spool:
         progress(phase="Checking Kaggle")
         worker = connect()
         try:
@@ -118,14 +122,19 @@ def build_c(engine, path, batch_size=128, progress=lambda **kw: None, *, dataset
                     init(cur, recipe())
             phase("setup")
             progress(phase="Preparing articles")
-            for records in read_csv(path, batch_size):
-                progress(phase="Embedding and extracting entities")
-                compute_control.boundary("v2c")
-                for row in infer(engine, records, worker, strict=True, dataset=dataset_id):
-                    spool.write(serialize_row(row))
-                    staged += 1
-                seen += len(records)
-                progress(phase="Preparing articles", processed=seen, staged=staged)
+            batches = read_csv(path, batch_size)
+            if checkpoint_digest:
+                source, parts, seen, staged = checkpoints.stage(
+                    engine, dataset_id, checkpoint_digest, batches, worker, batch_size, progress)
+            else:
+                for records in batches:
+                    progress(phase="Embedding and extracting entities")
+                    compute_control.boundary("v2c")
+                    for row in infer(engine, records, worker, strict=True, dataset=dataset_id):
+                        spool.write(serialize_row(row))
+                        staged += 1
+                    seen += len(records)
+                    progress(phase="Preparing articles", processed=seen, staged=staged)
         finally:
             worker.close()
         phase("prepare_and_infer")
@@ -133,9 +142,12 @@ def build_c(engine, path, batch_size=128, progress=lambda **kw: None, *, dataset
         with cursor(engine, dataset_id) as cur:
             cur.execute("SET LOCAL lock_timeout='5s'")
             progress(phase="Publishing articles")
-            for batch in batched(staged_rows(spool), batch_size):
-                compute_control.boundary("v2c")
-                changed += publish(cur, batch, recipe())
+            if checkpoint_digest:
+                changed = checkpoints.publish_saved(cur, source, parts)
+            else:
+                for batch in batched(staged_rows(spool), batch_size):
+                    compute_control.boundary("v2c")
+                    changed += publish(cur, batch, recipe())
             phase("publish")
             progress(phase="Grouping events")
             groups = rebuild(cur, "c")

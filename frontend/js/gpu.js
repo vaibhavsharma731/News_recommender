@@ -230,7 +230,9 @@ window.GpuDesk = (() => {
     el('db-notebook').hidden = !report.roles[id].notebook;
     if (report.roles[id].notebook) el('db-notebook').href = report.roles[id].notebook + (relay || direct ? '' : '/edit');
     text('db-instructions', direct
-      ? 'Kaggle writes directly to RDS. Each job gets a temporary login and access from one IP. Check database uses CPU only.'
+      ? 'Kaggle writes directly to RDS. Check database uses CPU only. ' +
+        (p.v2c_checkpoints ? 'Results save every 10,000 articles and at the end of the CSV. Retry with the same file and database within 7 days.'
+          : 'Each job gets a temporary login and access from one IP.')
       : relay
       ? 'Kaggle runs the models. Render publishes to the primary database. No database secret needed in Kaggle. Check database uses CPU only.'
       : 'Enable NEWSREC_KAGGLE_DATABASE_URL in the private notebook’s Secrets. Check access before using GPU time.');
@@ -246,9 +248,14 @@ window.GpuDesk = (() => {
     const processed = (m.processed ?? m.input ?? 0) + (m.total ? ' / ' + m.total : '');
     const v2cBuild = j.role === 'v2c' && !j.check_only;
     const unit = v2cBuild ? ' processed' + (m.staged != null ? ' · ' + m.staged + ' staged' : '') : ' articles';
-    text('count', j.check_only ? 'CPU only' : processed + unit + ' · ' + (m.batches ?? 0) + ' batches');
+    const protectedRows = v2cBuild && m.checkpointed != null;
+    const saved = protectedRows && j.result !== 'completed' ? ' · ' + m.checkpointed.toLocaleString('en-IN') + ' checkpointed' : '';
+    const resumed = protectedRows && m.resumed ? ' · ' + m.resumed.toLocaleString('en-IN') + ' reused from RDS' : '';
+    text('count', j.check_only ? 'CPU only' : processed + unit + saved + resumed + ' · ' + (m.batches ?? 0) + ' batches');
     const stopped = v2cBuild && ['stopped', 'failed'].includes(j.result);
-    const hint = m.hint || (stopped ? 'Staged rows are temporary. Check saved article counts in System settings before retrying.' : '');
+    const hint = m.hint || (stopped && protectedRows
+      ? 'Run the same CSV on this database again within 7 days. Matching checkpoints skip inference. Articles appear after publication.'
+      : stopped ? 'Staged rows are temporary. Check saved article counts in System settings before retrying.' : '');
     el('diagnosis').hidden = !hint;
     text('diagnosis', hint);
     const bar = el('bar');

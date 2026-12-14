@@ -28,7 +28,8 @@ def direct_database(run):
                                               "X-NewsRec-Address": ip}, timeout=35, allow_redirects=False)
     if response.status_code != 200:
         raise RuntimeError("Direct access unavailable")
-    url = make_url(response.json()["url"])
+    access = response.json()
+    url = make_url(access["url"])
     if not url.host.endswith(".rds.amazonaws.com") or not url.username.startswith("newsrec_v2c_writer_"):
         raise ValueError("Expected a dedicated RDS writer")
     os.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)
@@ -40,7 +41,7 @@ def direct_database(run):
         try:
             dsn = make_url(os.environ["DATABASE_URL"]).set(drivername="postgresql")
             psycopg2.connect(dsn.render_as_string(hide_password=False), connect_timeout=4).close()
-            return
+            return access.get("checkpoints") is True
         except psycopg2.OperationalError:
             if attempt == 4:
                 raise
@@ -135,13 +136,15 @@ def record(job, create=False):
                     phase=stage.group(1).replace("_", " ").title() if stage else "Processing")
 
 
-def execute(job, path, metrics):
+def execute(job, path, metrics, *, checkpoints=False):
     from db.connection import engine, use_store
     with use_store("cached" if job["split"] else "live"):
         role = job["role"]
         if role == "v2c":
             from live_pipline_v2.build import build_c
-            metrics.update(build_c(engine, path, job["batch"], progress=metrics.update, dataset_id=job["dataset"]))
+            metrics.update(build_c(engine, path, job["batch"], progress=metrics.update,
+                                   dataset_id=job["dataset"],
+                                   checkpoint_digest=job["digest"] if checkpoints else None))
         else:
             key = "kg-" + job["id"]
             if role == "live":
@@ -156,7 +159,7 @@ def execute(job, path, metrics):
     return "completed"
 
 
-def check_v2c(engine, dataset="v2c"):
+def check_v2c(engine, dataset="v2c", *, checkpoints=False):
     from live_pipline_v2.ingestion import cursor, recipe
     from live_pipline_v2.storage import check_writer
 
@@ -167,9 +170,12 @@ def check_v2c(engine, dataset="v2c"):
         if not cur.fetchone()[0]:
             raise PermissionError("Missing CSV queue privileges")
         check_writer(cur, recipe())
+        if checkpoints:
+            from live_pipline_v2.checkpoints import check_access
+            check_access(cur)
 
 
-def run(role, key):
+def run(role, key, *, checkpoints=False):
     import psutil
     from db import kaggle_queue as queue
     from db.connection import engine, cached_engine
@@ -206,7 +212,7 @@ def run(role, key):
                 metrics["phase"] = "Checking V2-C access"
                 try:
                     if not relay:
-                        check_v2c(engine, job["dataset"])
+                        check_v2c(engine, job["dataset"], checkpoints=checkpoints)
                 except Exception:
                     metrics["hint"] = ("Prepare the V2-C corpus in Settings and check the Kaggle login’s "
                                        "queue, V2-C table and temporary table permissions.")
@@ -242,7 +248,7 @@ def run(role, key):
                 relay.build(job, path, metrics)
                 result = "completed"
             else:
-                result = execute(job, path, metrics)
+                result = execute(job, path, metrics, checkpoints=checkpoints)
         except InterruptedError:
             result = "stopped"
         except Exception as exc:
@@ -302,9 +308,10 @@ if __name__ == "__main__":
     os.environ["NEWSREC_KAGGLE_CHILD"] = "1"
     os.environ["NEWSREC_NEURAL"] = "1"
     os.environ["REMOTE_MODEL_TOKEN"] = os.environ["WORKER_TOKEN"] = secrets.token_urlsafe(32)
+    checkpoints = False
     if sys.argv[1] == "v2c" and os.getenv("NEWSREC_RELAY_URL", "").endswith("/v2c-direct"):
         try:
-            direct_database(sys.argv[2])
+            checkpoints = direct_database(sys.argv[2])
         except Exception:
             os._exit(23)
     try:
@@ -315,5 +322,5 @@ if __name__ == "__main__":
         os._exit(20)
     # Dedicated child process. A blocked GPU call must not keep a notebook alive
     # through non-daemon model pools after the stop grace period.
-    code = run(*sys.argv[1:])
+    code = run(*sys.argv[1:], checkpoints=checkpoints)
     os._exit(code)

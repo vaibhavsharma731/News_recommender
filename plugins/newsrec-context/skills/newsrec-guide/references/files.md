@@ -1,6 +1,6 @@
 # Project file catalog
 
-351 application, operations, research, configuration and local artifact paths.
+352 application, operations, research, configuration and local artifact paths.
 Paths are relative to the project root. The catalog omits the navigator itself. The lookup can enumerate installed dependencies, model caches, bytecode and Git internals by filename with --files and --all-files.
 
 ## Repository root
@@ -68,7 +68,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | api/production_server.py | Production ASGI entrypoint with protected editor mutations. |
 | api/server.py | API assembly, database and V2-C availability, Reader recommendations and per-pipeline serving instrumentation. |
 | api/store_routing.py | Select the physical database before opening a session, including on worker threads. |
-| api/v2c_direct.py | NEWSREC_KAGGLE_V2C_DIRECT single-use job access, dedicated PostgreSQL writer and RDS rule cleanup. |
+| api/v2c_direct.py | NEWSREC_KAGGLE_V2C_DIRECT single-use job access, dedicated PostgreSQL writer, checkpoint grants and RDS rule cleanup. |
 | api/v2c_relay.py | Job-scoped V2-C HTTPS access, staged results and atomic database publication. |
 
 ## api/recommendations
@@ -211,7 +211,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | deploy/build_colab.py | Generate three standalone Colab notebooks with optional dashboard workers. |
 | deploy/build_kaggle_v2c.py | Generate the authenticated Live V2-C notebook from the Live worker. |
 | deploy/install-render.sh | Serving dependencies and optional CPU model installation. |
-| deploy/kaggle_job.py | Kaggle CPU database checks and single-run GPU executor for direct and relayed jobs. |
+| deploy/kaggle_job.py | Kaggle CPU database checks, V2-C checkpoint handoff and single-run GPU executor for direct and relayed jobs. |
 | deploy/kaggle_live_worker.py | NewsRec live worker notebook source. |
 | deploy/kaggle_relay.py | Kaggle V2-C HTTPS client, digest checks, CSV inference and result uploads. |
 | deploy/README.md | Backend processing, full Kaggle jobs, Kaggle worker Start, pairing, V2-C relay, database grants, recovery and manual URLs. |
@@ -308,7 +308,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/js/archive_navigator.js | Date, filter and pagination state within a dataset archive. |
 | frontend/js/editor.js | Data tab routing, backend pipeline and dataset selection, CSV upload, Live publication, preprocessing and job polling. |
 | frontend/js/evaluator.js | Recommendation evaluation cards and comparison interactions. |
-| frontend/js/gpu.js | Kaggle worker Start, staging progress, independent Computation selectors, V2-C relay and direct database checks, power, job controls, quota and header. |
+| frontend/js/gpu.js | Kaggle worker Start, staging progress, saved and reused V2-C rows, independent Computation selectors, V2-C relay and direct database checks, power, job controls, quota and header. |
 | frontend/js/hero.js | Hero panel and its data rendering. |
 | frontend/js/hybrid_lab.js | Live retrieval controls, entity defaults and overrides, coverage, timings and ranking evidence. |
 | frontend/js/monitoring.js | Visible-page polling, API resources, stale readings, history, run details, Reader latency and storage. |
@@ -326,7 +326,8 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | live_pipline_v2/__init__.py | Python package initializer. |
 | live_pipline_v2/__main__.py | Live V2 corpus, clustering, recommendation, evaluation and benchmark commands. |
 | live_pipline_v2/benchmark.py | Measure database or loopback HTTP lookup times, successes and errors. |
-| live_pipline_v2/build.py | Validate CSV, stage model outputs and publish V2-C atomically. |
+| live_pipline_v2/build.py | Validate CSV, stage model outputs locally or in RDS and publish V2-C atomically. |
+| live_pipline_v2/checkpoints.py | Managed direct V2-C 10,000-row RDS checkpoints, retry validation, publication and cleanup. |
 | live_pipline_v2/clustering.py | Build or remove optional chronological event and narrative postings. |
 | live_pipline_v2/controls.py | Request-scoped retrieval and scoring switches for Live V2-C. |
 | live_pipline_v2/datasets.py | V2-C database registry, validated schema names, scoped SQL and saved article counts with a fallback for missing snapshots. |
@@ -507,4 +508,4 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | tests/test_strategy_e.py | Regression coverage includes test_same_umbrella_same_subsection, test_same_umbrella_diff_subsection. |
 | tests/test_two_pipeline_separation.py | Regression coverage includes test_two_pipeline_table_separation, test_live_manual_ingestion_endpoint. |
 | tests/test_v2c_scale.py | Opt-in 100,000-row V2-C synthetic HTTP and nearest-neighbor checks. |
-| tests/test_v2c_studio.py | Test V2-C setup, published and unpublished counts, HTTPS relay, restricted writer publication, rollback, sampling, controls, dashboard deadlines and worker contract. |
+| tests/test_v2c_studio.py | Test V2-C setup, published and unpublished counts, HTTPS relay, restricted writer publication, checkpoint recovery, rollback, sampling, controls, dashboard deadlines and worker contract. |
