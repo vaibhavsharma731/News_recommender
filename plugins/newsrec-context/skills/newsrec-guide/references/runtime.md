@@ -6,6 +6,8 @@ A staged checkout passed the local PostgreSQL tests with disposable databases. T
 
 Before this release, Render was on `c51d7f2`. A read-only check showed Kaggle power off, the last full job ended and zero active worker jobs on all three pipelines. The earlier hosted check below applies to the original database. These local tests did not start a new hosted GPU job.
 
+Render then deployed `1bda041`. The public HTML and eight checked JS and CSS files matched the release. The V2-C list reported one default database, initialized with no published snapshot and creation enabled. The status API rejected an unregistered ID with 404 and an invalid ID with 422. The header endpoint reported power off and the operator dashboard reported no active jobs. Checks were read-only. Browser layout and a hosted import to a new named destination remain unverified.
+
 ## Hosted V2-C direct connection verified, 14 December 2026
 
 Render served `d39b04d` with managed direct enabled and the relay off. Repeating initialization returned the prepared V2-C corpus and index. The admin check rejected a request without authorization, and the writer endpoint rejected a request without a job key. Private Kaggle CPU run 11 claimed its job over verified TLS on the primary RDS instance and completed the queue and V2-C permission checks without a notebook database secret. The dedicated group went from zero to one PostgreSQL /32 rule and back to zero. Both original Render ranges remained in place.
