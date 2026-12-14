@@ -1,5 +1,13 @@
 # Runtime observations and evidence
 
+## Hosted V2-C direct connection verified, 14 December 2026
+
+Render served `d39b04d` with managed direct enabled and the relay off. Repeating initialization returned the prepared V2-C corpus and index. The admin check rejected a request without authorization, and the writer endpoint rejected a request without a job key. Private Kaggle CPU run 11 claimed its job over verified TLS on the primary RDS instance and completed the queue and V2-C permission checks without a notebook database secret. The dedicated group went from zero to one PostgreSQL /32 rule and back to zero. Both original Render ranges remained in place.
+
+After shutdown the operator verified that the writer was disabled, had no active sessions or unrelated writable tables, and could create neither schemas nor objects in public. No pending grants or temporary network rules remained. Master power was off. Private notebook version 12 restored the setup copy. Kaggle reported zero GPU time used or reserved. The database contained zero V2-C articles. A real GPU CSV import and recommendation publication still need verification.
+
+The staged release passed 109 targeted Python tests on two disposable PostgreSQL databases, two Node dashboard tests, JavaScript syntax checks and the production app import check. Local test articles used stand-in inference.
+
 ## RDS role provisioning, 14 December 2026
 
 The hosted backend owns the queue and corpus tables and lacks CREATEROLE. Its first managed-direct preflight was rejected before submission. The primary owner installed the restricted rotation function and tested enabling and disabling the dedicated role in one transaction. The operator rule was removed and the writer was left disabled. The Render account retained its existing role attributes.
