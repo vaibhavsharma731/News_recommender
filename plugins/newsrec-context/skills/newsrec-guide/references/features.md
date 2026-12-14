@@ -1,5 +1,7 @@
 # Features and controls
 
+For hosted Live V2-C, enable `NEWSREC_V2C_ENABLED=1`, `NEWSREC_KAGGLE_JOBS=1` and `NEWSREC_KAGGLE_V2C=1` together. First create the primary corpus in Settings or prepare its empty index. Grant `NEWSREC_KAGGLE_DATABASE_URL` in the private V2-C notebook’s Secrets using the primary database login described in `deploy/README.md`. Turn on master power and use Data → Full Kaggle job → Live V2-C → Check database. This optional CPU-only session has a ten-minute limit and no CSV or model load. Its result covers database access at check time. A full CSV still needs GPU allocation and successful publication. Skip the separate model-only Start button for this flow.
+
 ## GPU notebooks
 
 Choose the pipeline first in `deploy/README.md`. Each pipeline has a Kaggle worker and an interactive Colab notebook. Colab runs example batches inside the notebook by default. On a permitted Linux runtime, opt in with `START_WORKER` in the last cell. The Colab worker requires a nonempty `WORKER_TOKEN` from the environment or Colab Secrets. The remote dashboard needs its HTTPS tunnel and a matching `REMOTE_MODEL_TOKEN`. The interactive Colab examples and the paired worker downloads have different defaults. Only paired downloads automatically start a worker. Use paired downloads on a runtime you control. Consumer Colab provides no fixed quota or automatic session control here.

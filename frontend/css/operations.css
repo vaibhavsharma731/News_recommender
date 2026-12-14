@@ -90,6 +90,9 @@
 :is(#gpu-data,#backend-data) .kg-inputs :is(select,input) { display:block; margin-top:7px; border-radius:6px; background:white; }
 :is(#gpu-data,#backend-data) .kg-inputs :is(select,input):disabled { background:#f3f3ee; opacity:1; color:#6c726c; }
 #gpu-data-hint { background:#f1f3ed; color:#49594d; border-radius:6px; margin:0; padding:10px 14px; }
+#gpu-db-setup { flex-wrap:wrap; gap:8px 16px; font-size:.85rem; overflow-wrap:anywhere; }
+#gpu-db-setup a { color:#20543c; text-decoration:underline; }
+#gpu-diagnosis { color:#8f2b22; margin:8px 0; overflow-wrap:anywhere; }
 #backend-error:empty,#gpu-job-error:empty,#gpu-notice:empty { display:none; }
 #backend-error { color:var(--accent-primary); margin:0; }
 :is(#gpu-progress,#backend-progress) { border:1px solid #cddacf; background:#f6f8f3; border-radius:8px; padding:16px; overflow-wrap:anywhere; }

@@ -408,10 +408,24 @@ def power(body: Power):
     return {"accepted": True}
 
 
+class AccessCheck(BaseModel):
+    role: Literal["v2c"]
+    generation: int = Field(ge=0)
+
+
+@router.post("/jobs/check", dependencies=admin)
+def check_database(body: AccessCheck):
+    return _submit(body.role, "v2c", 1, 10, body.generation, None)
+
+
 @router.post("/jobs", dependencies=admin)
 def start_job(file: UploadFile, role: Role = Form(...), dataset: str = Form("default", max_length=64),
               batch: int = Form(64, ge=1, le=512), minutes: int = Form(60, ge=15, le=720),
               generation: int = Form(..., ge=0)):
+    return _submit(role, dataset, batch, minutes, generation, file)
+
+
+def _submit(role, dataset, batch, minutes, generation, file):
     global _submitting
     with _lock:
         if _submitting or control.busy(role) or any(r["state"] not in TERMINAL for r in _runs.values()):

@@ -86,21 +86,23 @@ def quota():
                 refresh=refresh.isoformat() if refresh else None)
 
 
-def submit(role, run, minutes, prepare=False, callback='', *, job=None):
+def submit(role, run, minutes, prepare=False, callback='', *, job=None, check_only=False):
     from kagglesdk.kernels.types.kernels_api_service import ApiSaveKernelRequest
     from kagglesdk.kernels.types.kernels_enums import KernelExecutionType
     req = ApiSaveKernelRequest()
     req.slug = f"{owner()}/{slug(role)}"
     req.new_title = NOTEBOOKS[role][2]
     req.language, req.kernel_type = "python", "notebook"
-    req.is_private = req.enable_internet = req.enable_gpu = True
+    req.is_private = req.enable_internet = True
+    req.enable_gpu = not check_only
     if job is None:
         req.text = notebook(role, "kaggle", run, callback)
     else:
         from api.kaggle_bundle import build
         req.text = build(role, run, job)
 
-    req.machine_shape = "NvidiaTeslaT4"
+    if not check_only:
+        req.machine_shape = "NvidiaTeslaT4"
     req.session_timeout_seconds = minutes * 60
     req.kernel_execution_type = (KernelExecutionType.QUICK_SAVE if prepare else
                                  KernelExecutionType.SAVE_AND_RUN_ALL)
@@ -123,6 +125,25 @@ def status(role, version):
     with client() as api:
         req = version_request(ApiGetKernelSessionStatusRequest, role, version)
         return api.get_kernel_session_status(req).status.name
+
+
+def startup_failure(role, version):
+    """Only return fixed guidance. Raw Kaggle output may contain secrets."""
+    markers = {
+        "NEWSREC_MISSING_NEWSREC_KAGGLE_DATABASE_URL":
+            "Enable NEWSREC_KAGGLE_DATABASE_URL in this notebook’s Kaggle Secrets, then retry.",
+        "NEWSREC_MISSING_NEWSREC_KAGGLE_CACHED_DATABASE_URL":
+            "Enable NEWSREC_KAGGLE_CACHED_DATABASE_URL in this notebook’s Kaggle Secrets.",
+        "NEWSREC_SETUP_PACKAGES": "Kaggle could not install database packages. Check notebook internet access.",
+        "NEWSREC_CHILD_EXIT_20": "Check the PostgreSQL URL and TLS certificate for the Kaggle database.",
+        "NEWSREC_CHILD_EXIT_21": "Check access to the primary database, including the network, login and queue permissions.",
+        "No kernel name found": "The notebook needs a Python 3 kernel. Submit a new job from Data.",
+    }
+    from kagglesdk.kernels.types.kernels_api_service import ApiListKernelSessionOutputRequest
+    with client() as api:
+        req = version_request(ApiListKernelSessionOutputRequest, role, version)
+        raw = api.list_kernel_session_output(req).log or ""
+    return next((hint for marker, hint in markers.items() if marker in raw), None)
 
 
 def live_logs(role, version):

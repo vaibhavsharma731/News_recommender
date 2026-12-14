@@ -11,6 +11,11 @@ def fingerprint(url):
     return hashlib.sha256(repr(target).encode()).hexdigest()
 
 
+def is_access_check(job):
+    # CSV admission requires a header and rows. Only the CPU check has no payload.
+    return job["role"] == "v2c" and job["bytes"] == 0
+
+
 class Conflict(Exception):
     pass
 

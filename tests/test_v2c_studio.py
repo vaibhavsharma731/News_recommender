@@ -100,6 +100,9 @@ def test_corpus_setup_is_guarded_and_non_destructive(local, monkeypatch):
         assert client.post(url, headers=headers).status_code == 409
     first = client.post(url, headers=headers).json()
     assert first["initialized"] and not first["ready"]
+    with cursor(engine) as cur:
+        cur.execute("DROP INDEX live_pipline_v2.v2_hnsw")
+    assert client.get("/api/v2c/status").json()["needs_index"]
     assert client.post(url, headers=headers).json() == first
     assert worker.calls == 0
     with cursor(engine) as cur:
@@ -161,13 +164,68 @@ def test_atomic_build_and_studio(local, tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="order"):
         build.build_c(engine, path)
     worker.bad = False
-    monkeypatch.setattr(build, "activate", lambda cur: pytest.fail("index failed"))
+    monkeypatch.setattr(build, "activate", lambda cur, **kwargs: pytest.fail("index failed"))
     with pytest.raises(pytest.fail.Exception, match="index failed"):
         build.build_c(engine, path)
     assert "approves" in client.get(route).json()["source"]["title"]
     path.write_text(CSV.replace("002,", "001,"))
     with pytest.raises(ValueError, match="repeated"):
         build.build_c(engine, path, 1)
+
+
+def test_v2c_kaggle_writer_without_ddl(local, monkeypatch, tmp_path):
+    """Run a real queue check and publication with a restricted login and stand-in inference."""
+    import hashlib
+    import io
+    import uuid
+    from sqlalchemy import create_engine
+    from db import kaggle_queue as queue, connection
+    from deploy import kaggle_job as runner
+
+    engine, client, worker = local
+    with cursor(engine) as cur:
+        cur.execute("SELECT rolsuper FROM pg_roles WHERE rolname=current_user")
+        if not cur.fetchone()[0]:
+            pytest.skip("Disposable database needs SET ROLE for the restricted writer test")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("NEWSREC_ADMIN_TOKEN", "test-admin")
+    monkeypatch.setattr(build.config, "KAGGLE_CHILD", True)
+    monkeypatch.setattr(runner, "install", lambda *a: None)
+    monkeypatch.setattr(runner, "serve", lambda role: None)
+    assert client.post("/api/v2c/initialize", headers={"X-Admin-Token":"test-admin"}).is_success
+    queue.bootstrap(engine)
+    queue.switch(engine, True)
+    role = "writer_" + uuid.uuid4().hex
+    restricted = create_engine(engine.url, connect_args={"options": "-c role=" + role})
+    with cursor(engine) as cur:
+        cur.execute(f"""CREATE ROLE {role} NOLOGIN;
+            GRANT USAGE ON SCHEMA live_pipline_v2 TO {role};
+            GRANT SELECT, UPDATE (changed) ON public.newsrec_power TO {role};
+            GRANT SELECT, UPDATE ON public.newsrec_runs, live_pipline_v2.state TO {role};
+            GRANT SELECT, DELETE ON public.newsrec_payload TO {role};
+            GRANT SELECT, INSERT, UPDATE ON live_pipline_v2.articles TO {role};
+            GRANT SELECT, INSERT, DELETE ON live_pipline_v2.postings TO {role}""")
+    try:
+        monkeypatch.setattr(connection, "engine", restricted)
+        for raw in (b"", CSV.encode()):
+            key = uuid.uuid4().hex
+            with queue.tx(engine) as db:
+                generation = queue.power(db)["generation"]
+            queue.stage(engine, dict(id=key, role="v2c", dataset="v2c", target=queue.fingerprint(engine.url),
+                split=False, batch=2, minutes=10, bytes=len(raw), digest=hashlib.sha256(raw).hexdigest()),
+                io.BytesIO(raw), generation)
+            result = runner.run("v2c", key)
+            with queue.tx(engine) as db:
+                job = queue.latest(db)
+            assert result == 0 and job["result"] == "completed", job["metrics"]
+            assert worker.calls == int(bool(raw))
+            queue.finish(engine, key, "completed", provider="COMPLETE")
+        assert client.get("/api/v2c/status").json()["articles"] == 2
+    finally:
+        restricted.dispose()
+        with cursor(engine) as cur:
+            cur.execute(f"DROP OWNED BY {role}; DROP ROLE {role}")
+        queue.switch(engine, False)
 
 
 def test_local_compute(local, monkeypatch):

@@ -19,7 +19,7 @@ from .ingestion import cursor, recipe, writer
 from .jobs import current_job, start_job
 from .retrieval import Unavailable, recommend
 from .routes import bounded
-from .storage import READY, init
+from .storage import INDEX, READY, init
 
 log = logging.getLogger(__name__)
 LOCAL = {"localhost", "127.0.0.1", "::1"}
@@ -82,6 +82,10 @@ def snapshot(cur):
     if not compatible:
         return dict(initialized=True, compatible=False, ready=False, reason="Incompatible model versions. Use a fresh V2 database")
     if not active or not info or info["mode"] != "c":
+        cur.execute("""SELECT to_regclass('live_pipline_v2.v2_hnsw') IS NULL
+                       AND NOT EXISTS (SELECT FROM live_pipline_v2.articles)""")
+        if cur.fetchone()[0]:
+            return dict(initialized=True, needs_index=True, ready=False, reason="Prepare the empty V2-C index in Settings")
         return dict(initialized=True, ready=False, reason="Build or refresh event groups in Compute")
     return dict(initialized=True, ready=True, **info)
 
@@ -103,10 +107,14 @@ def initialize(request: Request):
             state = snapshot(cur)
             if state.get("compatible") is False:
                 raise HTTPException(409, state["reason"])
-            if state["initialized"]:
+            # Prepare an empty index under the schema owner. A dedicated Kaggle
+            # writer must not need CREATE, ALTER or ownership to publish a CSV.
+            if state["initialized"] and not state.get("needs_index"):
                 return state
             cur.execute("SET LOCAL statement_timeout='12s'")
-            init(cur, recipe())
+            if not state["initialized"]:
+                init(cur, recipe())
+            cur.execute(INDEX)
             return snapshot(cur)
     except RuntimeError as exc:
         raise HTTPException(409, "A V2-C writer is busy. Retry after the current build.") from exc

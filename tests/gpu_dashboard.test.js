@@ -124,4 +124,23 @@ test('pipeline selection, provider state, job controls and connection loss', asy
   await refresh();
   assert.match(nodes['gpu-power-status'].textContent, /Off/);
   assert.equal(nodes['gpu-file'].disabled, true);
+  report.power.enabled = true;
+  report.power.job = null;
+  report.secret = false;
+  roles.v2c.notebook = 'https://www.kaggle.com/code/test/newsrec-live-v2c';
+  nodes['gpu-role'].value = 'v2c';
+  nodes['gpu-role'].onchange();
+  await refresh();
+  assert.equal(nodes['gpu-check'].disabled, false);
+  assert.equal(nodes['gpu-db-notebook'].href, roles.v2c.notebook + '/edit');
+  assert.match(nodes['gpu-start-hint'].textContent, /Full Kaggle job/);
+  await nodes['gpu-check'].onclick();
+  assert.deepEqual(requests.at(-1), {role:'v2c', generation:4});
+  report.power.job = {role:'v2c', dataset:'v2c', check_only:true, state:'queued',
+    created:new Date(0).toISOString(), minutes:10, batch:1, metrics:{}};
+  await refresh();
+  assert.equal(nodes['gpu-count'].textContent, 'CPU only');
+  assert.equal(nodes['gpu-pause-job'].hidden, true);
+  assert.equal(nodes['gpu-check'].disabled, true);
+  assert.notEqual(nodes['gpu-batch'].value, '1');
 });

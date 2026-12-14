@@ -51,21 +51,36 @@ from kaggle_secrets import UserSecretsClient
 with tempfile.TemporaryDirectory(prefix="newsrec-") as root:
     with zipfile.ZipFile(io.BytesIO(base64.b64decode({encoded!r}))) as bundle:
         bundle.extractall(root)
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q",
-        "sqlalchemy>=2,<3", "psycopg2-binary", "python-dotenv", "psutil"], timeout=75)
+    def required_secret(label):
+        try:
+            value = UserSecretsClient().get_secret(label)
+            if value and value.strip():
+                return value.strip()
+        except Exception:
+            pass
+        raise RuntimeError("NEWSREC_MISSING_" + label) from None
+
     env = os.environ.copy()
-    secrets = UserSecretsClient()
-    env["DATABASE_URL"] = secrets.get_secret("NEWSREC_KAGGLE_DATABASE_URL")
+    env["DATABASE_URL"] = required_secret("NEWSREC_KAGGLE_DATABASE_URL")
     env.pop("NEWSREC_CACHED_DATABASE_URL", None)
     if {bool(split)}:
-        env["NEWSREC_CACHED_DATABASE_URL"] = secrets.get_secret("NEWSREC_KAGGLE_CACHED_DATABASE_URL")
+        env["NEWSREC_CACHED_DATABASE_URL"] = required_secret("NEWSREC_KAGGLE_CACHED_DATABASE_URL")
+    # db.__init__ imports pgvector before the worker can claim a job.
+    try:
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "-q",
+            "sqlalchemy>=2,<3", "psycopg2-binary", "pgvector", "python-dotenv", "psutil",
+            "requests", "certifi"], timeout=75)
+    except (subprocess.SubprocessError, OSError):
+        raise RuntimeError("NEWSREC_SETUP_" + "PACKAGES") from None
     result = subprocess.run([sys.executable, "run.py", {role!r}, {run!r}], cwd=root, env=env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     del env
     if result.returncode:
-        raise RuntimeError("NewsRec job failed. Check dashboard phase, database access, GPU and secret grants.")
+        raise RuntimeError("NEWSREC_CHILD_EXIT_" + str(result.returncode))
 print("NewsRec job exited.")
 """
-    return json.dumps(dict(nbformat=4, nbformat_minor=4, metadata={}, cells=[
+    # Kaggle's batch runner needs an explicit kernel even for a single Python cell.
+    metadata = {"kernelspec": {"name": "python3", "display_name": "Python 3", "language": "python"}}
+    return json.dumps(dict(nbformat=4, nbformat_minor=4, metadata=metadata, cells=[
         dict(cell_type="code", source=code.splitlines(True), metadata={}, outputs=[], execution_count=None)
     ]))

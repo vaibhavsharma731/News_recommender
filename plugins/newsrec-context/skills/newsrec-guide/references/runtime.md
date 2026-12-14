@@ -1,5 +1,11 @@
 # Runtime observations and evidence
 
+## Hosted V2-C initialization and Kaggle access, 14 December 2026
+
+Render had `c502490` live. The route was disabled and full jobs were unavailable. Enabled the V2-C route, full Kaggle jobs and remote V2-C writes, configured the Kaggle API connection and verified the redeploy. The protected initialization endpoint created the primary corpus and status showed initialized and unpublished. Confirmed quota access, master power and rejection of a CSV without IDs. Returned power to off. An initial private CPU probe exposed missing Python kernel metadata. A second CPU probe ran and could not read `NEWSREC_KAGGLE_DATABASE_URL`. Restored the private V2-C setup copy. Recheck the notebook grant before relying on GPU builds.
+
+On the laptop, 62 backend tests and the dashboard Node test passed from a staged checkout. A disposable PostgreSQL login with restricted grants completed a zero-payload check and a two-article V2-C publication using stand-in inference. These tests did not run production GPU inference.
+
 ## Render deployment target checked before the dashboard update, 14 December 2026
 
 Render's `News_recommender` service in My Workspace reported `f79bf98` live before the dashboard push. It follows `vaibhavsharma731/News_recommender` on `feature/newsrec-trays-worker`. Automatic deployment was off. The service used `requirements-serving.txt` and `api.production_server:app`. For subsequent releases, check the latest live deployment against the pushed commit. A GitHub push alone leaves a manually deployed service on its previous revision.

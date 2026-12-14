@@ -30,6 +30,26 @@ The Kaggle switch defaults off. Turning it on permits a run and consumes no GPU 
 5. Watch phase, article and batch counters, pause, resume and stop in **Data**. In Settings, **Submitted** records admission to staging, **Startup** includes staging, scheduling and model loading, **Compute** includes any pauses, and **Total elapsed** runs through detected session closure. Browser upload time before staging is separate. The provider status can lag. A paused job still uses GPU and requests a stop after two minutes. Committed Live batches survive a stop. Uncommitted work can roll back. Notebook-local inference caches are temporary.
 6. **Off** blocks uploads and starts until power is enabled again. It invalidates in-flight uploads, withdraws pending work and requests shutdown of all managed Kaggle sessions. It leaves Colab and manually started sessions alone. The active worker polls about every two seconds and allows up to 15 seconds for stopping during compute. Provider queueing, package installation, network stalls and session release can take longer. Until Kaggle confirms termination, check **Check session** and cancel directly in Kaggle if needed. If submission returned no version, manually confirm only after verifying the session ended. Reopen Settings after an API restart to resume status checks. Never treat a lost connection as a free GPU.
 
+### Check V2-C access before using a GPU
+
+Enable `NEWSREC_V2C_ENABLED=1`, `NEWSREC_KAGGLE_JOBS=1` and `NEWSREC_KAGGLE_V2C=1` on the hosted API. In System Settings, create the primary V2-C corpus or prepare its empty index. This keeps schema and index creation with the owner. An empty corpus stays unpublished until the first successful CSV build.
+
+Use a dedicated login for the primary database. The following grants assume an existing role called `newsrec_v2c_writer`, a database named `newsrec` and a backend that has already initialized the queue and corpus. Substitute the actual identifiers. The power row lock requires an update privilege on one column. Limit access to trusted operators since the queue is shared.
+
+```sql
+GRANT CONNECT, TEMPORARY ON DATABASE newsrec TO newsrec_v2c_writer;
+GRANT USAGE ON SCHEMA public, live_pipline_v2 TO newsrec_v2c_writer;
+GRANT SELECT, UPDATE (changed) ON public.newsrec_power TO newsrec_v2c_writer;
+GRANT SELECT, UPDATE ON public.newsrec_runs, live_pipline_v2.state TO newsrec_v2c_writer;
+GRANT SELECT, DELETE ON public.newsrec_payload TO newsrec_v2c_writer;
+GRANT SELECT, INSERT, UPDATE ON live_pipline_v2.articles TO newsrec_v2c_writer;
+GRANT SELECT, INSERT, DELETE ON live_pipline_v2.postings TO newsrec_v2c_writer;
+```
+
+In the private V2-C notebook’s Secrets, enable `NEWSREC_KAGGLE_DATABASE_URL` with the dedicated login's PostgreSQL URL. Use the same primary host, port and database as the backend. Keep the value out of the notebook source. In Settings turn on master power, then choose **Data → Full Kaggle job → Live V2-C → Check database**. This starts a private, CPU-only session with a ten-minute limit. It checks the secret, TLS, queue claim, target identity, compatible index and writer grants. It writes a check record in the queue and never uploads a CSV, loads models or publishes articles. Wait for session closure, then run the CSV. The result describes that check only. It cannot verify GPU allocation, model downloads or the contents of a future file.
+
+If the check fails before claiming the run, the dashboard matches known startup errors without showing raw logs. Open the private notebook for additional diagnostics. A failed session can still appear in history after master power is off. For full jobs, skip the model-only Start button and `WORKER_TOKEN`.
+
 ### Kaggle setup for model-only runs
 
 1. Set `KAGGLE_USERNAME` and `KAGGLE_API_TOKEN` from [Kaggle account settings](https://www.kaggle.com/settings) on each backend that will launch notebooks. Use the API token, keep it out of browser storage and notebooks, and enable GPU and Internet access on the account. Set a strong `REMOTE_MODEL_TOKEN` distinct from the admin token. Restart the API with one worker.

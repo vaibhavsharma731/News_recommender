@@ -34,7 +34,7 @@ def secure_database(key):
 
 def install(role, stop):
     # A withdrawn job never installs model packages. Keep credentials out of pip.
-    packages = ["pgvector", "python-multipart", "fastapi>=0.115", "uvicorn", "boto3",
+    packages = ["python-multipart", "fastapi>=0.115", "uvicorn", "boto3",
                 "sentence-transformers>=3.0.0"]
     if role != "precompute":
         packages += ["gliner==0.2.30", "sentencepiece"]
@@ -121,13 +121,29 @@ def execute(job, path, metrics):
     return "completed"
 
 
+def check_v2c(engine):
+    from live_pipline_v2.ingestion import cursor, recipe
+    from live_pipline_v2.storage import check_writer
+
+    with cursor(engine) as cur:
+        cur.execute("SET LOCAL statement_timeout='10s'")
+        cur.execute("""SELECT has_table_privilege('public.newsrec_payload', 'SELECT')
+                       AND has_table_privilege('public.newsrec_payload', 'DELETE')""")
+        if not cur.fetchone()[0]:
+            raise PermissionError("Missing CSV queue privileges")
+        check_writer(cur, recipe())
+
+
 def run(role, key):
     import psutil
     from db import kaggle_queue as queue
     from db.connection import engine, cached_engine
     from src import compute_control as control
 
-    job = queue.claim(engine, key, role)
+    try:
+        job = queue.claim(engine, key, role)
+    except Exception:
+        return 21
     if not job:
         return 0
     started = monotonic()
@@ -144,7 +160,21 @@ def run(role, key):
         try:
             target = cached_engine if job["split"] else engine
             if queue.fingerprint(target.url) != job["target"]:
+                metrics["hint"] = "Use the same PostgreSQL host, port and database as the selected destination."
                 raise RuntimeError("Wrong target database")
+            if role == "v2c":
+                metrics["phase"] = "Checking V2-C access"
+                try:
+                    check_v2c(engine)
+                except Exception:
+                    metrics["hint"] = ("Prepare the V2-C corpus in Settings and check the Kaggle login’s "
+                                       "queue, V2-C table and temporary table permissions.")
+                    raise
+                if queue.is_access_check(job):
+                    metrics["phase"] = "Database and V2-C permissions verified"
+                    result = "completed"
+                    return
+                metrics["phase"] = "Fetching CSV"
             queue.download(engine, job, path)
             metrics["phase"] = "Installing model packages"
             if stop.is_set() or queue.tick(engine, key, dict(metrics), False) == "stop":
@@ -226,9 +256,12 @@ if __name__ == "__main__":
     os.environ["NEWSREC_KAGGLE_CHILD"] = "1"
     os.environ["NEWSREC_NEURAL"] = "1"
     os.environ["REMOTE_MODEL_TOKEN"] = os.environ["WORKER_TOKEN"] = secrets.token_urlsafe(32)
-    for name in ("DATABASE_URL", "NEWSREC_CACHED_DATABASE_URL"):
-        if name in os.environ:
-            secure_database(name)
+    try:
+        for name in ("DATABASE_URL", "NEWSREC_CACHED_DATABASE_URL"):
+            if name in os.environ:
+                secure_database(name)
+    except Exception:
+        os._exit(20)
     # Dedicated child process. A blocked GPU call must not keep a notebook alive
     # through non-daemon model pools after the stop grace period.
     code = run(*sys.argv[1:])

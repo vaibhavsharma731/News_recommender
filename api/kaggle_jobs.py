@@ -2,6 +2,7 @@
 import codecs
 import csv
 import hashlib
+import io
 import os
 import sys
 from datetime import datetime, timezone
@@ -77,9 +78,20 @@ def reconcile(engine, job):
         except Exception:
             status = "UNREACHABLE"
     if status in TERMINAL:
+        metrics = None
         if job["claimed"]:
             close_ingestion(job)
-        queue.finish(engine, job["id"], "stopped" if job["command"] == "stop" else "failed", provider=status)
+        elif job["command"] != "stop":
+            hint = None
+            if status == "ERROR":
+                try:
+                    hint = kaggle.startup_failure(job["role"], job["version"])
+                except Exception:
+                    pass  # Losing provider logs must never leave the queue locked.
+            metrics = {"phase": "Connecting to the database",
+                       "hint": hint or "Kaggle exited before claiming the job. Check the private notebook and primary database."}
+        queue.finish(engine, job["id"], "stopped" if job["command"] == "stop" else "failed",
+                     metrics=metrics, provider=status)
         return True
     with queue.tx(engine) as db:
         # Abandon unclaimed input after 30 min. A late notebook cannot claim it.
@@ -136,6 +148,7 @@ def status(include_targets=False):
         data.update(full=True, job=None, v2c=available("v2c"))
         if latest:
             job = {k: v for k, v in latest.items() if k not in ("target", "digest")}
+            job["check_only"] = queue.is_access_check(job)
             if not job["confirmed"] and job["command"] == "stop":
                 job["state"] = "stopping"
             if job["state"] == "running" and job["command"] == "pause":
@@ -215,12 +228,19 @@ def submit(role, dataset, batch, minutes, generation, upload):
             with stores.SessionLocal() as db:
                 (_precompute_strategy if role == "precompute" else _require_live_dataset)(db, dataset)
                 _require_idle(db, dataset)
-    size, digest = validate_file(upload, role)
+    check_only = upload is None
+    if check_only:
+        if role != "v2c":
+            raise HTTPException(422, "Database checks are available for Live V2-C.")
+        size, digest, stream = 0, hashlib.sha256(b"").hexdigest(), io.BytesIO()
+    else:
+        size, digest = validate_file(upload, role)
+        stream = upload.file
     key = uuid4().hex
     fields = dict(id=key, role=role, dataset=dataset if role != "v2c" else "v2c",
                   target=queue.fingerprint(target), split=split, batch=batch, minutes=minutes,
                   bytes=size, digest=digest)
-    queue.stage(engine, fields, upload.file, generation)
+    queue.stage(engine, fields, stream, generation)
     with queue.tx(engine) as db:
         gate = queue.power(db)
         job = queue.latest(db)
@@ -228,7 +248,7 @@ def submit(role, dataset, batch, minutes, generation, upload):
         queue.finish(engine, key, "stopped", provider="NOT_SUBMITTED")
         raise queue.Conflict("Submission cancelled.")
     try:
-        version = kaggle.submit(role, key, minutes, job=split)
+        version = kaggle.submit(role, key, minutes, job=split, check_only=check_only)
     except Exception:
         queue.command(engine, key, "stop")
         monitor(engine, fields)

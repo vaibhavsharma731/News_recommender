@@ -44,8 +44,7 @@ CREATE INDEX IF NOT EXISTS v2_hnsw ON live_pipline_v2.articles
 ANALYZE live_pipline_v2.articles;
 ANALYZE live_pipline_v2.postings;
 """
-READY = """
-SELECT ready AND version=%(version)s AND EXISTS (
+HAS_INDEX = """EXISTS (
     SELECT 1 FROM pg_index i
     JOIN pg_opclass op ON op.oid=i.indclass[0]
     JOIN pg_am am ON am.oid=op.opcmethod
@@ -53,7 +52,10 @@ SELECT ready AND version=%(version)s AND EXISTS (
     WHERE indexrelid=to_regclass('live_pipline_v2.v2_hnsw') AND indisvalid
     AND indrelid='live_pipline_v2.articles'::regclass AND i.indpred IS NULL
     AND am.amname='hnsw' AND op.opcname='vector_cosine_ops' AND a.attname='embedding'
-) AS ok FROM live_pipline_v2.state WHERE singleton
+)"""
+READY = f"""
+SELECT ready AND version=%(version)s AND {HAS_INDEX} AS ok
+FROM live_pipline_v2.state WHERE singleton
 """
 
 
@@ -75,11 +77,30 @@ def check_recipe(cur, recipe):
         raise ValueError("Different V2 model or feature version. Build in a fresh database.")
 
 
-def activate(cur):
+def check_writer(cur, expected_recipe):
+    """Check a dedicated Kaggle login without inserting articles or issuing DDL."""
+    check_recipe(cur, expected_recipe)
+    cur.execute(f"""SELECT {HAS_INDEX}, has_database_privilege(current_database(), 'TEMP'),
+        has_table_privilege('live_pipline_v2.state', 'UPDATE'),
+        has_table_privilege('live_pipline_v2.articles', 'SELECT'),
+        has_table_privilege('live_pipline_v2.articles', 'INSERT'),
+        has_table_privilege('live_pipline_v2.articles', 'UPDATE'),
+        has_table_privilege('live_pipline_v2.postings', 'SELECT'),
+        has_table_privilege('live_pipline_v2.postings', 'INSERT'),
+        has_table_privilege('live_pipline_v2.postings', 'DELETE')""")
+    indexed, *grants = cur.fetchone()
+    if not indexed:
+        raise ValueError("Prepare the V2-C index in Settings before using Kaggle")
+    if not all(grants):
+        raise PermissionError("Missing V2-C writer privileges")
+
+
+def activate(cur, *, create_index=True):
     cur.execute("SELECT EXISTS (SELECT FROM live_pipline_v2.articles)")
     if not cur.fetchone()[0]:
         raise ValueError("Cannot activate an empty V2 corpus")
-    cur.execute(INDEX)
+    if create_index:
+        cur.execute(INDEX)
     cur.execute("UPDATE live_pipline_v2.state SET ready=true WHERE version=%s", (VERSION,))
     cur.execute(READY, {"version": VERSION})
     if cur.fetchone() != (True,):

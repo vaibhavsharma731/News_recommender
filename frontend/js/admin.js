@@ -79,9 +79,11 @@ const AdminControl = (() => {
       const info = config.v2c ? await Api.v2cStatus() : null;
       if (version !== setupVersion) return;
       localBuild = Boolean(info?.can_build);
-      start.hidden = Boolean(info?.initialized);
-      start.disabled = !info?.can_initialize || info.initialized;
-      next.hidden = !info || info.compatible === false || (!info.can_initialize && !info.ready);
+      const prepared = info?.initialized && !info.needs_index;
+      start.textContent = info?.needs_index ? 'Prepare V2-C index' : 'Create V2-C corpus';
+      start.hidden = Boolean(prepared);
+      start.disabled = !info?.can_initialize || prepared;
+      next.hidden = !info || info.compatible === false || (!info.ready && (!info.can_initialize || !prepared));
       next.textContent = info?.ready ? 'Open V2-C' : localBuild ? 'Open Compute' : 'Open Data';
       next.dataset.ready = String(!!info?.ready);
       if (!info) {
@@ -98,8 +100,9 @@ const AdminControl = (() => {
         const state = created ? 'Corpus created. ' : info.initialized ? 'Corpus exists. ' : '';
         note.textContent = state + (!info.can_initialize
           ? 'Read-only backend. Use a writable local backend or enable full Kaggle jobs and V2-C writes on this server.'
+          : !prepared ? 'Prepare the empty corpus and its search index before importing articles.'
           : localBuild ? 'Use Compute to import a CSV or refresh event groups.'
-            : 'Use Data to import a CSV with a full V2-C Kaggle job.');
+            : 'In Data → Full Kaggle job, check database access before running the V2-C CSV.');
       }
     } catch (err) {
       if (version !== setupVersion) return;

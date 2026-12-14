@@ -13,7 +13,7 @@ import numpy as np
 
 from .clustering import rebuild
 from .ingestion import cursor, infer, recipe, verify_worker, writer
-from .storage import activate, init, publish, timestamp
+from .storage import activate, check_writer, init, publish, timestamp
 
 
 def worker_url():
@@ -106,7 +106,10 @@ def build_c(engine, path, batch_size=128, progress=lambda **kw: None):
                 raise ValueError("Start the Live V2-C notebook")
             with cursor(engine) as cur:
                 cur.execute("SET LOCAL lock_timeout='3s'")
-                init(cur, recipe())
+                if config.KAGGLE_CHILD:
+                    check_writer(cur, recipe())
+                else:
+                    init(cur, recipe())
             phase("setup")
             progress(phase="Preparing articles")
             for records in read_csv(path, batch_size):
@@ -134,7 +137,7 @@ def build_c(engine, path, batch_size=128, progress=lambda **kw: None):
             groups = rebuild(cur, "c")
             phase("clustering")
             progress(phase="Checking indexes")
-            activate(cur)
+            activate(cur, create_index=not config.KAGGLE_CHILD)
             compute_control.boundary("v2c")
         phase("index_and_commit")
     timings["total"] = round((perf_counter() - started) * 1000, 2)

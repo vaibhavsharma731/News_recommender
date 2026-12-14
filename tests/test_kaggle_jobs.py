@@ -8,6 +8,8 @@ import subprocess
 import sys
 import uuid
 import zipfile
+from contextlib import nullcontext
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -89,7 +91,9 @@ def test_setup_copy_never_advertises_a_connection(client):
 def test_notebooks_only_contain_reviewed_sources(tmp_path):
     for role in gpu.kaggle.NOTEBOOKS:
         nb = json.loads(build(role, "d"*32, role == "precompute"))
+        assert nb["metadata"]["kernelspec"]["name"] == "python3"
         code = "".join(nb["cells"][0]["source"])
+        assert '"pgvector"' in code
         compile(code, "bootstrap", "exec")
         body = re.search(r"b64decode\('(.+?)'\)", code)[1]
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(body))) as files:
@@ -132,6 +136,67 @@ def postgres(monkeypatch):
         engine.dispose()
         with primary.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
             conn.exec_driver_sql(f'DROP DATABASE "{name}" WITH (FORCE)')
+
+
+def test_private_cpu_bootstrap_and_safe_error(client, monkeypatch):
+    provider = gpu.kaggle
+    requests = []
+    output = SimpleNamespace(log="private text NEWSREC_MISSING_NEWSREC_KAGGLE_DATABASE_URL")
+    fake = SimpleNamespace(
+        save_kernel=lambda req: requests.append(req) or SimpleNamespace(error="", version_number=5),
+        list_kernel_session_output=lambda req: output)
+    monkeypatch.setattr(provider, "client", lambda: nullcontext(fake))
+    provider.submit("v2c", "f"*32, 10, job=False, check_only=True)
+    req = requests[0]
+    assert req.is_private and not req.enable_gpu and not req.machine_shape
+    code = "".join(json.loads(req.text)["cells"][0]["source"])
+    monkeypatch.setitem(sys.modules, "kaggle_secrets", SimpleNamespace(UserSecretsClient=lambda: None))
+    with pytest.raises(RuntimeError, match="NEWSREC_MISSING_NEWSREC_KAGGLE_DATABASE_URL"):
+        exec(code, {})
+    hint = provider.startup_failure("v2c", 5)
+    assert "NEWSREC_KAGGLE_DATABASE_URL" in hint and "private text" not in hint
+    output.log = "private text"
+    assert provider.startup_failure("v2c", 5) is None
+
+
+def prepare_corpus(engine):
+    from live_pipline_v2.ingestion import cursor, recipe
+    from live_pipline_v2.storage import init, INDEX
+    with cursor(engine) as cur:
+        init(cur, recipe())
+        cur.execute(INDEX)
+
+
+def test_check_needs_power_and_never_starts_gpu(client, postgres, monkeypatch):
+    from deploy import kaggle_job as runner
+    calls = []
+    monkeypatch.setattr(jobs, "reachable", lambda url: True)
+    monkeypatch.setattr(gpu.kaggle, "submit", lambda *a, **kw: calls.append(kw) or 91)
+    monkeypatch.setattr(runner, "install", lambda *a: pytest.fail("Installed model packages"))
+    monkeypatch.setattr(runner, "serve", lambda *a: pytest.fail("Started a GPU worker"))
+    path = PREFIX + "/jobs/check"
+    body = dict(role="v2c", generation=0)
+    assert client.post(path, json=body).status_code == 401
+    assert client.post(path, headers=AUTH, json=body).status_code == 409
+    jobs.change_power(True)
+    body["generation"] = jobs.status()["generation"]
+    key = client.post(path, headers=AUTH, json=body).json()["id"]
+    assert calls == [dict(job=False, check_only=True)]
+    assert jobs.status()["job"]["check_only"]
+    with queue.tx(postgres) as db:
+        assert not db.scalar(text("SELECT count(*) FROM public.newsrec_payload"))
+        job = queue.latest(db)
+    monkeypatch.setattr(gpu.kaggle, "status", lambda *a: "ERROR")
+    monkeypatch.setattr(gpu.kaggle, "startup_failure", lambda *a: "Enable the secret")
+    assert jobs.reconcile(postgres, job)
+    assert jobs.status()["job"]["metrics"]["hint"] == "Enable the secret"
+    prepare_corpus(postgres)
+    key = client.post(path, headers=AUTH, json=body).json()["id"]
+    assert runner.run("v2c", key) == 0
+    job = jobs.status()["job"]
+    assert job["result"] == "completed" and not job["started"]
+    with queue.tx(postgres) as db:
+        assert not db.scalar(text("SELECT count(*) FROM live_pipline_v2.articles"))
 
 
 def test_lifecycle(client, postgres, monkeypatch, tmp_path):
@@ -191,6 +256,7 @@ def test_lifecycle(client, postgres, monkeypatch, tmp_path):
 
 def test_worker_claim_and_shutdown(client, postgres, monkeypatch, tmp_path):
     from deploy import kaggle_job as runner
+    prepare_corpus(postgres)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(jobs, "reachable", lambda url: True)
     monkeypatch.setattr(gpu.kaggle, "submit", lambda *args, **kwargs: 91)

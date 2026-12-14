@@ -786,11 +786,17 @@
             </div>
             <div class="compute-upload">
               <label>Article CSV<input type="file" accept=".csv,text/csv" id="gpu-file" disabled></label>
+              <button class="btn btn-sm" type="button" id="gpu-check" hidden disabled>Check database · CPU only</button>
               <button class="btn btn-sm btn-primary" type="button" id="gpu-start-job" disabled>Run on Kaggle</button>
             </div>
             <p id="gpu-data-hint">Unlock System Settings to check Kaggle power.</p>
+            <div class="gpu-heading" id="gpu-db-setup" hidden>
+              <span>Enable <code>NEWSREC_KAGGLE_DATABASE_URL</code> in the private notebook’s Secrets. Check access before using GPU time.</span>
+              <a id="gpu-db-notebook" target="_blank" rel="noopener noreferrer">Open V2-C notebook ↗</a>
+            </div>
             <div id="gpu-progress" hidden>
               <div class="gpu-heading"><strong id="gpu-phase" role="status"></strong><span id="gpu-count"></span></div>
+              <p id="gpu-diagnosis" role="alert" hidden></p>
               <progress id="gpu-bar" aria-label="Pipeline progress"></progress>
               <div class="gpu-heading"><span id="gpu-throughput"></span>
                 <div class="gpu-actions">

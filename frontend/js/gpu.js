@@ -146,7 +146,8 @@ window.GpuDesk = (() => {
       active && j.heartbeat && (lastSeen > 20 ? 'Heartbeat delayed \u00b7 ' : 'Last seen ') + seconds(lastSeen) + ' ago',
       m.cpu != null && 'CPU ' + m.cpu + '% \u00b7 RAM ' + m.ram + '%',
       ...(m.devices || []).map(d => d.name + ' \u00b7 ' + d.used + '/' + d.total + ' MiB' + (d.usage == null ? '' : ' \u00b7 ' + d.usage + '%')),
-      m.error_type, j.result === 'failed' && 'Check Kaggle Secrets, GPU access and database connectivity'
+      j.check_only && 'CPU database check', m.error_type, j.result === 'failed' &&
+        (m.hint || 'Check Kaggle Secrets, GPU access and database connectivity')
     ].filter(Boolean).join(' \u00b7 ') : p.changed ? 'Power changed ' + date(p.changed) : '');
     el('session-link').hidden = !j?.notebook;
     if (j) el('session-link').href = j.notebook;
@@ -164,8 +165,10 @@ window.GpuDesk = (() => {
     if (active) {
       if (!targets.some(d => d.id === j.dataset)) el('target').replaceChildren(new Option(j.dataset, j.dataset));
       el('target').value = j.dataset;
-      el('batch').value = String(j.batch);
-      el('job-limit').value = String(j.minutes);
+      if (!j.check_only) {
+        el('batch').value = String(j.batch);
+        el('job-limit').value = String(j.minutes);
+      }
       selectedTargets = '';
     }
     const locked = changing || busy || uploading || report.submitting || !!active;
@@ -187,14 +190,22 @@ window.GpuDesk = (() => {
     el('target').disabled = !!locked || !targets.length || id === 'v2c';
     el('batch').disabled = el('job-limit').disabled = !!locked;
     el('file').disabled = !!blocked || !!locked;
+    const check = id === 'v2c' && p.full && p.v2c;
+    el('check').hidden = !check;
+    el('check').disabled = !check || el('file').disabled;
+    el('db-setup').hidden = !check || !report.roles[id].notebook;
+    if (!el('db-setup').hidden) el('db-notebook').href = report.roles[id].notebook + '/edit';
     el('start-job').disabled = el('file').disabled || !el('file').files?.length || !el('target').value;
     if (blocked && !active && !p.error) el('data').dataset.state = 'blocked';
-    text('data-title', uploading ? 'Uploading CSV…' : active ? summary : blocked ? 'Unavailable' : 'Ready for CSV');
+    text('data-title', uploading ? 'Uploading CSV…' : active ? summary : blocked ? 'Unavailable' : 'Choose a CSV');
     text('data-hint', blocked || 'One run · ' + el('job-limit').value + ' min limit · Results go directly to the selected database.');
     el('progress').hidden = !j || j.role !== id || (!active && j.dataset !== el('target').value);
     if (el('progress').hidden) return;
-    text('phase', (j.role === 'v2c' ? 'V2-C corpus' : roles[j.role] + ' / ' + j.dataset) + ' \u00b7 ' + (j.result || j.state) + (m.phase ? ' \u00b7 ' + m.phase : ''));
-    text('count', (m.processed ?? m.input ?? 0) + (m.total ? ' / ' + m.total : '') + ' articles \u00b7 ' + (m.batches ?? 0) + ' batches');
+    const name = j.check_only ? 'V2-C database check' : j.role === 'v2c' ? 'V2-C corpus' : roles[j.role] + ' / ' + j.dataset;
+    text('phase', name + ' · ' + (j.result || j.state) + (m.phase ? ' · ' + m.phase : ''));
+    text('count', j.check_only ? 'CPU only' : (m.processed ?? m.input ?? 0) + (m.total ? ' / ' + m.total : '') + ' articles · ' + (m.batches ?? 0) + ' batches');
+    el('diagnosis').hidden = !m.hint;
+    text('diagnosis', m.hint || '');
     const bar = el('bar');
     bar.hidden = !active && j.result !== 'completed';
     bar.max = m.total || 1;
@@ -204,8 +215,9 @@ window.GpuDesk = (() => {
     const elapsed = (Date.parse(finish) - Date.parse(j.started)) / 1000;
     text('throughput', [span(j.created, j.confirmed || current) + ' elapsed',
       elapsed > 0 && m.processed && (m.processed / elapsed).toFixed(1) + ' articles/s',
-      active && 'Pause holds GPU time for up to 2 min', m.error_type].filter(Boolean).join(' \u00b7 '));
-    el('pause-job').hidden = el('stop-job').hidden = !active || !!j.finished;
+      active && !j.check_only && 'Pause holds GPU time for up to 2 min', m.error_type].filter(Boolean).join(' \u00b7 '));
+    el('stop-job').hidden = !active || !!j.finished;
+    el('pause-job').hidden = el('stop-job').hidden || !!j.check_only;
     el('pause-job').disabled = changing || !['running', 'paused', 'pausing'].includes(j.state);
     el('stop-job').disabled = changing || j.command === 'stop';
     text('pause-job', j.command === 'pause' ? 'Resume' : 'Pause');
@@ -288,6 +300,10 @@ window.GpuDesk = (() => {
   el('file').onchange = el('job-limit').onchange = drawPower;
   el('target').onchange = () => { el('file').value = ''; drawPower(); };
   el('power').onclick = () => request('/power', {enabled: !report.power.enabled});
+  el('check').onclick = () => {
+    if (!el('check').disabled && csvRole() === 'v2c')
+      return request('/jobs/check', {role:'v2c', generation:report.power.generation});
+  };
   const jobAction = action => request('/jobs/control', {id:currentJob.id, action});
   el('pause-job').onclick = () => jobAction(currentJob.command === 'pause' ? 'resume' : 'pause');
   el('stop-job').onclick = () => jobAction('stop');
@@ -368,7 +384,7 @@ window.GpuDesk = (() => {
     el('local').hidden = ConnectionManager.usesLaptop();
     el('local').href = 'http://127.0.0.1:5000/?compute=' + id;
     text('route', hostName() + ' runs the import. The worker handles model inference for ' + roles[id] + '.');
-    text('k-help', 'Save a setup copy once per pipeline and grant WORKER_TOKEN in Kaggle Secrets. Full jobs use NEWSREC_KAGGLE_DATABASE_URL. Split precompute also needs NEWSREC_KAGGLE_CACHED_DATABASE_URL.');
+    text('k-help', 'For full jobs, enable NEWSREC_KAGGLE_DATABASE_URL in the private notebook’s Secrets. Split precompute also needs NEWSREC_KAGGLE_CACHED_DATABASE_URL. Only model workers need WORKER_TOKEN.');
     text('start-hint', !powerKnown ? 'Cannot verify master power. Check the database connection.' :
       alive(report.power.job) || report.submitting || uploading ? 'Wait for the full CSV job to close before starting a worker.' :
       active && r.prepare ? 'Saving setup only. This does not connect a worker.' :
@@ -376,6 +392,7 @@ window.GpuDesk = (() => {
       active ? r.message || 'Waiting for the worker to connect.' :
       stopping ? 'Waiting for Kaggle shutdown.' :
       job ? 'Wait for backend processing to finish.' :
+      report.power.full && report.kaggle && !report.secret ? 'For full jobs, turn on master power and open Data → Full Kaggle job. Start worker is for model-only processing and requires REMOTE_MODEL_TOKEN.' :
       !r.enabled ? 'GPU processing is disabled for this pipeline on this backend.' :
       !report.secret ? 'Set REMOTE_MODEL_TOKEN on this backend.' :
       !report.kaggle ? 'Set KAGGLE_USERNAME and KAGGLE_API_TOKEN on this backend.' :
@@ -438,7 +455,8 @@ window.GpuDesk = (() => {
         text('data-hint', 'Unable to verify Kaggle power. Check the backend connection in Settings.');
         el('target').disabled = true;
         el('progress').hidden = true;
-        el('start-job').disabled = el('file').disabled = true;
+        el('check').disabled = el('start-job').disabled = el('file').disabled = true;
+        el('db-setup').hidden = true;
         text('state', 'Status unavailable');
         el('state').dataset.active = 'no';
         el('auto').disabled = el('role').disabled = el('limit').disabled = true;
@@ -492,7 +510,8 @@ window.GpuDesk = (() => {
       report = null;
       drawBackend();
       lastQuota = 0;
-      el('start-job').disabled = el('file').disabled = true;
+      el('check').disabled = el('start-job').disabled = el('file').disabled = true;
+      el('db-setup').hidden = true;
       el('progress').hidden = true;
       if (!token()) {
         el('file').value = '';
