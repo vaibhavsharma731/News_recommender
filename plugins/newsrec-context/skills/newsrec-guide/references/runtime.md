@@ -1,5 +1,9 @@
 # Runtime observations and evidence
 
+## V2-C connection path, 14 December 2026
+
+Render served `4f341de`. Twelve consecutive V2-C status reads succeeded and initialization was repeatable. The primary RDS network rules allow the Render ranges only. The direct notebook secret by itself could not supply that network path. The HTTPS relay passed a local PostgreSQL test with stub inference, two sample articles, reuse on retry and rollback on power-off. The targeted runs passed 108 Python tests, two Node tests and the production import check.
+
 ## Hosted index and notebook check, 14 December 2026
 
 The subsequent catalog and navigation changes passed 107 Python tests across two isolated loopback databases, both Node dashboard tests and the serving import check. The original V2 lifecycle test needs a fresh database without pre-existing public tables.

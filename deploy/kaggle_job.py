@@ -140,10 +140,15 @@ def run(role, key):
     from db.connection import engine, cached_engine
     from src import compute_control as control
 
+    relay = None
+    if role == "v2c" and os.environ.get("NEWSREC_RELAY_URL"):
+        from kaggle_relay import Relay
+        relay = Relay(os.environ.pop("NEWSREC_RELAY_URL"), os.environ.pop("NEWSREC_RELAY_KEY"), key)
+    transport = relay or queue
     try:
-        job = queue.claim(engine, key, role)
+        job = transport.claim(engine, key, role)
     except Exception:
-        return 21
+        return 22 if relay else 21
     if not job:
         return 0
     started = monotonic()
@@ -159,44 +164,50 @@ def run(role, key):
         nonlocal running, devices, result
         try:
             target = cached_engine if job["split"] else engine
-            if queue.fingerprint(target.url) != job["target"]:
+            if not relay and queue.fingerprint(target.url) != job["target"]:
                 metrics["hint"] = "Use the same PostgreSQL host, port and database as the selected destination."
                 raise RuntimeError("Wrong target database")
             if role == "v2c":
                 metrics["phase"] = "Checking V2-C access"
                 try:
-                    check_v2c(engine)
+                    if not relay:
+                        check_v2c(engine)
                 except Exception:
                     metrics["hint"] = ("Prepare the V2-C corpus in Settings and check the Kaggle login’s "
                                        "queue, V2-C table and temporary table permissions.")
                     raise
                 if queue.is_access_check(job):
-                    metrics["phase"] = "Database and V2-C permissions verified"
+                    metrics["phase"] = ("Kaggle to Render and V2-C database verified" if relay
+                                        else "Database and V2-C permissions verified")
                     result = "completed"
                     return
                 metrics["phase"] = "Fetching CSV"
-            queue.download(engine, job, path)
+            transport.download(engine, job, path)
             metrics["phase"] = "Installing model packages"
-            if stop.is_set() or queue.tick(engine, key, dict(metrics), False) == "stop":
+            if stop.is_set() or transport.tick(engine, key, dict(metrics), False) == "stop":
                 result = "stopped"
                 return
             install(role, stop)
             metrics["phase"] = "Loading models"
-            if stop.is_set() or queue.tick(engine, key, dict(metrics), False) == "stop":
+            if stop.is_set() or transport.tick(engine, key, dict(metrics), False) == "stop":
                 result = "stopped"
                 return
             devices = serve(role)
-            if stop.is_set() or queue.tick(engine, key, dict(metrics), False) == "stop":
+            if stop.is_set() or transport.tick(engine, key, dict(metrics), False) == "stop":
                 result = "stopped"
                 return
             metrics["phase"] = "Starting pipeline"
             if role != "v2c":
                 record(job, True)
             running = True
-            if queue.tick(engine, key, dict(metrics), True) == "stop":
+            if transport.tick(engine, key, dict(metrics), True) == "stop":
                 result = "stopped"
                 return
-            result = execute(job, path, metrics)
+            if relay:
+                relay.build(job, path, metrics)
+                result = "completed"
+            else:
+                result = execute(job, path, metrics)
         except InterruptedError:
             result = "stopped"
         except Exception as exc:
@@ -218,7 +229,7 @@ def run(role, key):
                 metrics.update(devices(os.environ["WORKER_TOKEN"]))
             if running and role != "v2c":
                 metrics.update(record(job))
-            action = queue.tick(engine, key, dict(metrics), running)
+            action = transport.tick(engine, key, dict(metrics), running)
             last_contact = monotonic()
         except Exception:
             action = "stop" if monotonic() - last_contact > 15 else None
@@ -241,7 +252,7 @@ def run(role, key):
     last = control.snapshot(role)["last"]
     if last:
         metrics["batches"] = last["batches"]
-    queue.finish(engine, key, result, dict(metrics))
+    transport.finish(engine, key, result, dict(metrics))
     return int(result == "failed")
 
 

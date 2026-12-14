@@ -763,7 +763,7 @@
             </button>
             <button type="button" id="data-kaggle-tab" aria-controls="gpu-data" aria-pressed="false">
               <strong>Full Kaggle job</strong>
-              <span>Kaggle runs the entire CSV pipeline and writes to the database.</span>
+              <span>Kaggle processes the CSV and sends the results for publication.</span>
             </button>
           </div>
           <section class="kg-card compute-desk" id="gpu-data" aria-label="Kaggle CSV jobs" hidden>
@@ -791,7 +791,7 @@
             </div>
             <p id="gpu-data-hint">Unlock System Settings to check Kaggle power.</p>
             <div class="gpu-heading" id="gpu-db-setup" hidden>
-              <span>Enable <code>NEWSREC_KAGGLE_DATABASE_URL</code> in the private notebook’s Secrets. Check access before using GPU time.</span>
+              <span id="gpu-db-instructions">Check access before using GPU time.</span>
               <a id="gpu-db-notebook" target="_blank" rel="noopener noreferrer">Open V2-C notebook ↗</a>
             </div>
             <div id="gpu-progress" hidden>

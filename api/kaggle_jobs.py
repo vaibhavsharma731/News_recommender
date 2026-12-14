@@ -4,6 +4,8 @@ import csv
 import hashlib
 import io
 import os
+import re
+import secrets
 import sys
 from datetime import datetime, timezone
 from threading import Lock, Thread
@@ -30,6 +32,17 @@ def full():
 
 def available(role):
     return role != "v2c" or os.getenv("NEWSREC_KAGGLE_V2C") == "1"
+
+
+def use_relay():
+    return os.getenv("NEWSREC_KAGGLE_V2C_RELAY", "1" if os.getenv("RENDER") else "0") == "1"
+
+
+def relay_url():
+    origin = (os.getenv("NEWSREC_DASHBOARD_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").rstrip("/")
+    if not re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::\d{1,5})?", origin):
+        raise HTTPException(409, "Set NEWSREC_DASHBOARD_URL to the public HTTPS API origin.")
+    return origin + "/api/admin/control/gpu/jobs/v2c-relay"
 
 
 def database():
@@ -145,7 +158,7 @@ def status(include_targets=False):
             data = queue.power(db)
             latest = queue.latest(db)
         monitor(engine, latest)
-        data.update(full=True, job=None, v2c=available("v2c"))
+        data.update(full=True, job=None, v2c=available("v2c"), v2c_relay=use_relay())
         if latest:
             job = {k: v for k, v in latest.items() if k not in ("target", "digest")}
             job["check_only"] = queue.is_access_check(job)
@@ -158,7 +171,8 @@ def status(include_targets=False):
         if include_targets and data["enabled"]:
             from db.models import Dataset
             data["targets"] = {}
-            data["local_targets"] = [] if reachable(engine.url) else ["live", "precompute", "v2c"]
+            data["local_targets"] = [] if reachable(engine.url) else (
+                ["live", "precompute"] if use_relay() else ["live", "precompute", "v2c"])
             for role, store in (("live", "live"), ("precompute", "cached")):
                 try:
                     with stores.use_store(store), stores.SessionLocal() as db:
@@ -219,9 +233,12 @@ def submit(role, dataset, batch, minutes, generation, upload):
         if not gate["enabled"] or generation != gate["generation"]:
             raise queue.Conflict("Turn Kaggle on in Settings and refresh before starting.")
     split = role == "precompute" and stores.cached_engine is not None
+    relay = role == "v2c" and use_relay()
+    if relay and os.getenv("NEWSREC_V2C_ENABLED", "0") != "1":
+        raise HTTPException(409, "Enable NEWSREC_V2C_ENABLED=1 and prepare V2-C in Settings.")
     with stores.use_store("cached" if split else "live"):
         target = stores.active_engine().url
-        if not all(map(reachable, (target, engine.url))):
+        if not relay and not all(map(reachable, (target, engine.url))):
             raise HTTPException(409, "Kaggle cannot reach laptop localhost. Select a reachable database.")
         if role != "v2c":
             from api.editor_routes import _require_idle, _require_live_dataset, _precompute_strategy
@@ -240,6 +257,17 @@ def submit(role, dataset, batch, minutes, generation, upload):
     fields = dict(id=key, role=role, dataset=dataset if role != "v2c" else "v2c",
                   target=queue.fingerprint(target), split=split, batch=batch, minutes=minutes,
                   bytes=size, digest=digest)
+    options = {}
+    if relay:
+        from deploy.kaggle_job import check_v2c
+        url = relay_url()
+        try:
+            check_v2c(engine)
+        except Exception:
+            raise HTTPException(409, "Check the V2-C corpus and primary database permissions in Settings.") from None
+        token = secrets.token_hex(32)
+        fields["relay_hash"] = hashlib.sha256(token.encode()).digest()
+        options["relay"] = (url, token)
     queue.stage(engine, fields, stream, generation)
     with queue.tx(engine) as db:
         gate = queue.power(db)
@@ -248,7 +276,7 @@ def submit(role, dataset, batch, minutes, generation, upload):
         queue.finish(engine, key, "stopped", provider="NOT_SUBMITTED")
         raise queue.Conflict("Submission cancelled.")
     try:
-        version = kaggle.submit(role, key, minutes, job=split, check_only=check_only)
+        version = kaggle.submit(role, key, minutes, job=split, check_only=check_only, **options)
     except Exception:
         queue.command(engine, key, "stop")
         monitor(engine, fields)

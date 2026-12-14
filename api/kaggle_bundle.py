@@ -33,9 +33,11 @@ def model_code(role):
     return source
 
 
-def build(role, run, split):
+def build(role, run, split, *, relay=None):
     if not re.fullmatch("[a-f0-9]{32}", run):
         raise ValueError("Invalid job ID")
+    if relay and (role != "v2c" or split):
+        raise ValueError("The HTTPS relay is only available for V2-C")
     archive = io.BytesIO()
     with ZipFile(archive, "w", compression=ZIP_DEFLATED) as out:
         for folder, modules in MODULES.items():
@@ -44,6 +46,8 @@ def build(role, run, split):
                 out.write(DEPLOY.parent / path, path)
         out.write(DEPLOY.parent / "config.py", "config.py")
         out.write(DEPLOY / "kaggle_job.py", "run.py")
+        if relay:
+            out.write(DEPLOY / "kaggle_relay.py", "kaggle_relay.py")
         out.writestr("model.py", model_code(role))
     encoded = base64.b64encode(archive.getvalue()).decode("ascii")
     code = f"""import base64, io, os, subprocess, sys, tempfile, zipfile
@@ -61,10 +65,15 @@ with tempfile.TemporaryDirectory(prefix="newsrec-") as root:
         raise RuntimeError("NEWSREC_MISSING_" + label) from None
 
     env = os.environ.copy()
-    env["DATABASE_URL"] = required_secret("NEWSREC_KAGGLE_DATABASE_URL")
+    env.pop("DATABASE_URL", None)
     env.pop("NEWSREC_CACHED_DATABASE_URL", None)
-    if {bool(split)}:
-        env["NEWSREC_CACHED_DATABASE_URL"] = required_secret("NEWSREC_KAGGLE_CACHED_DATABASE_URL")
+    if {bool(relay)}:
+        env["NEWSREC_RELAY_URL"] = {(relay or ("", ""))[0]!r}
+        env["NEWSREC_RELAY_KEY"] = {(relay or ("", ""))[1]!r}
+    else:
+        env["DATABASE_URL"] = required_secret("NEWSREC_KAGGLE_DATABASE_URL")
+        if {bool(split)}:
+            env["NEWSREC_CACHED_DATABASE_URL"] = required_secret("NEWSREC_KAGGLE_CACHED_DATABASE_URL")
     # db.__init__ imports pgvector before the worker can claim a job.
     try:
         subprocess.check_call([sys.executable, "-m", "pip", "install", "-q",

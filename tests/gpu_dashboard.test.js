@@ -172,6 +172,12 @@ test('pipeline selection, provider state, job controls and connection loss', asy
   await refresh();
   assert.equal(nodes['gpu-check'].disabled, false);
   assert.equal(nodes['gpu-db-notebook'].href, roles.v2c.notebook + '/edit');
+  assert.match(nodes['gpu-db-instructions'].textContent, /NEWSREC_KAGGLE_DATABASE_URL/);
+  report.power.v2c_relay = true;
+  await refresh();
+  assert.equal(nodes['gpu-db-notebook'].href, roles.v2c.notebook);
+  assert.match(nodes['gpu-db-instructions'].textContent, /No database secret/);
+  assert.doesNotMatch(nodes['gpu-k-help'].textContent, /NEWSREC_KAGGLE_DATABASE_URL/);
   assert.match(nodes['gpu-start-hint'].textContent, /Full Kaggle job/);
   await nodes['gpu-check'].onclick();
   assert.deepEqual(requests.at(-1), {role:'v2c', generation:4});

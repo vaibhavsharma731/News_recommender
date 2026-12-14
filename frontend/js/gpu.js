@@ -147,7 +147,8 @@ window.GpuDesk = (() => {
       m.cpu != null && 'CPU ' + m.cpu + '% \u00b7 RAM ' + m.ram + '%',
       ...(m.devices || []).map(d => d.name + ' \u00b7 ' + d.used + '/' + d.total + ' MiB' + (d.usage == null ? '' : ' \u00b7 ' + d.usage + '%')),
       j.check_only && 'CPU database check', m.error_type, j.result === 'failed' &&
-        (m.hint || 'Check Kaggle Secrets, GPU access and database connectivity')
+        (m.hint || (j.role === 'v2c' && p.v2c_relay ? 'Check the Kaggle run and Render connection.' :
+          'Check Kaggle Secrets, GPU access and database connectivity'))
     ].filter(Boolean).join(' \u00b7 ') : p.changed ? 'Power changed ' + date(p.changed) : '');
     el('session-link').hidden = !j?.notebook;
     if (j) el('session-link').href = j.notebook;
@@ -193,12 +194,18 @@ window.GpuDesk = (() => {
     const check = id === 'v2c' && p.full && p.v2c;
     el('check').hidden = !check;
     el('check').disabled = !check || el('file').disabled;
-    el('db-setup').hidden = !check || !report.roles[id].notebook;
-    if (!el('db-setup').hidden) el('db-notebook').href = report.roles[id].notebook + '/edit';
+    const relay = id === 'v2c' && p.v2c_relay;
+    el('db-setup').hidden = !check;
+    el('db-notebook').hidden = !report.roles[id].notebook;
+    if (report.roles[id].notebook) el('db-notebook').href = report.roles[id].notebook + (relay ? '' : '/edit');
+    text('db-instructions', relay
+      ? 'Kaggle runs the models. Render publishes to the primary database. No database secret needed in Kaggle. Check database uses CPU only.'
+      : 'Enable NEWSREC_KAGGLE_DATABASE_URL in the private notebook’s Secrets. Check access before using GPU time.');
     el('start-job').disabled = el('file').disabled || !el('file').files?.length || !el('target').value;
     if (blocked && !active && !p.error) el('data').dataset.state = 'blocked';
     text('data-title', uploading ? 'Uploading CSV…' : active ? summary : blocked ? 'Unavailable' : 'Choose a CSV');
-    text('data-hint', blocked || 'One run · ' + el('job-limit').value + ' min limit · Results go directly to the selected database.');
+    text('data-hint', blocked || 'One run · ' + el('job-limit').value + ' min limit · ' +
+      (relay ? 'Kaggle → Render → V2-C corpus' : 'Results go directly to the selected database.'));
     el('progress').hidden = !j || j.role !== id || (!active && j.dataset !== el('target').value);
     if (el('progress').hidden) return;
     const name = j.check_only ? 'V2-C database check' : j.role === 'v2c' ? 'V2-C corpus' : roles[j.role] + ' / ' + j.dataset;
@@ -384,7 +391,9 @@ window.GpuDesk = (() => {
     el('local').hidden = ConnectionManager.usesLaptop();
     el('local').href = 'http://127.0.0.1:5000/?compute=' + id;
     text('route', hostName() + ' runs the import. The worker handles model inference for ' + roles[id] + '.');
-    text('k-help', 'For full jobs, enable NEWSREC_KAGGLE_DATABASE_URL in the private notebook’s Secrets. Split precompute also needs NEWSREC_KAGGLE_CACHED_DATABASE_URL. Only model workers need WORKER_TOKEN.');
+    text('k-help', id === 'v2c' && report.power.v2c_relay
+      ? 'For V2-C, turn on master power and open Data → Full Kaggle job. Render handles database access. Only a separate model worker needs WORKER_TOKEN.'
+      : 'For full jobs, enable NEWSREC_KAGGLE_DATABASE_URL in the private notebook’s Secrets. Split precompute also needs NEWSREC_KAGGLE_CACHED_DATABASE_URL. Only model workers need WORKER_TOKEN.');
     text('start-hint', !powerKnown ? 'Cannot verify master power. Check the database connection.' :
       alive(report.power.job) || report.submitting || uploading ? 'Wait for the full CSV job to close before starting a worker.' :
       active && r.prepare ? 'Saving setup only. This does not connect a worker.' :

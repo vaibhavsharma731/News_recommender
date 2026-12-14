@@ -71,6 +71,12 @@ def read_csv(path, batch_size):
         raise ValueError("The CSV contains no articles")
 
 
+def serialize_row(row):
+    return json.dumps(dict(row, date=row["date"].isoformat(),
+                           embedding=np.asarray(row["embedding"], dtype=np.float32).tobytes().hex()),
+                      allow_nan=False) + "\n"
+
+
 def staged_rows(stream):
     stream.seek(0)
     for line in stream:
@@ -116,9 +122,7 @@ def build_c(engine, path, batch_size=128, progress=lambda **kw: None):
                 progress(phase="Embedding and extracting entities")
                 compute_control.boundary("v2c")
                 for row in infer(engine, records, worker, strict=True):
-                    row["date"] = row["date"].isoformat()
-                    row["embedding"] = np.asarray(row["embedding"], dtype=np.float32).tobytes().hex()
-                    spool.write(json.dumps(row, allow_nan=False) + "\n")
+                    spool.write(serialize_row(row))
                     staged += 1
                 seen += len(records)
                 progress(phase="Preparing articles", processed=seen, staged=staged)

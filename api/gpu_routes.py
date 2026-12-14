@@ -12,6 +12,7 @@ import requests
 from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile, Form
 from sqlalchemy.exc import SQLAlchemyError
 from api import kaggle_jobs as jobs
+from api import v2c_relay
 from db import kaggle_queue as queue
 from pydantic import BaseModel, Field
 
@@ -22,6 +23,7 @@ from src import compute_control as control, model_registry
 
 PREFIX = "/api/admin/control/gpu"
 router = APIRouter(prefix=PREFIX)
+router.include_router(v2c_relay.router)
 admin = [Depends(_authorize)]
 Role = Literal["precompute", "live", "v2c"]
 TERMINAL = {"ended", "failed", "prepared", "expired"}

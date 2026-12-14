@@ -108,6 +108,84 @@ def local(monkeypatch):
                 cur.execute("ALTER SCHEMA v2_preserved_for_test RENAME TO live_pipline_v2")
 
 
+def test_kaggle_relay_roundtrip_and_revocation(local, monkeypatch, tmp_path):
+    import sys
+    from api import gpu_routes as gpu, kaggle_jobs as jobs, v2c_relay
+    from db import kaggle_queue as queue
+    from deploy import kaggle_job as runner, kaggle_relay
+    from live_pipline_v2.storage import init, INDEX
+
+    engine, _, worker = local
+    with cursor(engine) as cur:
+        init(cur, build.recipe())
+        cur.execute(INDEX)
+    for name in ("NEWSREC_KAGGLE_JOBS", "NEWSREC_KAGGLE_V2C", "NEWSREC_V2C_ENABLED", "RENDER"):
+        monkeypatch.setenv(name, "1")
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://relay.example")
+    monkeypatch.delenv("NEWSREC_DASHBOARD_URL", raising=False)
+    monkeypatch.setattr(jobs, "monitor", lambda *a: None)
+    monkeypatch.setattr(jobs.kaggle, "configured", lambda: True)
+    monkeypatch.setattr(jobs.kaggle, "owner", lambda: "test")
+    options = {}
+    monkeypatch.setattr(jobs.kaggle, "submit", lambda *a, **kw: options.update(kw) or 7)
+    monkeypatch.setattr(runner, "install", lambda *a: None)
+    monkeypatch.setattr(runner, "serve", lambda *a: None)
+    monkeypatch.setitem(sys.modules, "kaggle_relay", kaggle_relay)
+    monkeypatch.chdir(tmp_path)
+    app = FastAPI()
+    app.include_router(gpu.router)
+    api = TestClient(app)
+    jobs.change_power(True)
+    generation = jobs.status()["generation"]
+    assert jobs.status()["v2c_relay"]
+    assert api.post(gpu.PREFIX + "/jobs/v2c-relay/claim").status_code == 401
+
+    def submit(csv=None):
+        import io
+        from fastapi import UploadFile
+        upload = UploadFile(io.BytesIO(csv.encode()), filename="a.csv") if csv else None
+        key = jobs.submit("v2c", "v2c", 1, 15, generation, upload)["id"]
+        url, token = options["relay"]
+        assert url.startswith("https://relay.example/") and token not in str(jobs.status())
+        assert options["check_only"] == (csv is None)
+        wrong = {"X-NewsRec-Run": key, "X-NewsRec-Key": "0" * 64}
+        assert api.post(url + "/claim", headers=wrong).status_code == 403
+        monkeypatch.setenv("NEWSREC_RELAY_URL", url)
+        monkeypatch.setenv("NEWSREC_RELAY_KEY", token)
+        return key
+
+    def post(url, *, data, timeout, allow_redirects, **kw):
+        assert not allow_redirects and url.startswith("https://relay.example/")
+        return api.post(url, content=data, **kw)
+
+    monkeypatch.setattr(kaggle_relay.requests, "post", post)
+    for csv, changed in ((None, None), (CSV, 2), (CSV, 0)):
+        key = submit(csv)
+        assert runner.run("v2c", key) == 0, jobs.status()["job"]["metrics"]
+        job = jobs.status()["job"]
+        assert job["result"] == "completed" and job["metrics"].get("changed") == changed
+        assert worker.calls == (2 if csv else 0)
+        with cursor(engine) as cur:
+            cur.execute("SELECT count(*) FROM public.newsrec_payload")
+            assert cur.fetchone()[0] == 0
+        queue.finish(engine, key, "completed", provider="COMPLETE")
+
+    def interrupt(cur, mode):
+        jobs.change_power(False)
+        return {}
+
+    monkeypatch.setattr(v2c_relay, "rebuild", interrupt)
+    key = submit(CSV.replace("Chennai", "Delhi"))
+    assert runner.run("v2c", key) != 0
+    url, token = options["relay"]
+    headers = {"X-NewsRec-Run": key, "X-NewsRec-Key": token}
+    assert api.post(url + "/csv", headers=headers).status_code == 403
+    with cursor(engine) as cur:
+        cur.execute("SELECT title FROM live_pipline_v2.articles")
+        assert all("Chennai" in title for title, in cur.fetchall())
+    queue.finish(engine, key, "stopped", provider="COMPLETE")
+
+
 def test_corpus_setup_is_guarded_and_non_destructive(local, monkeypatch):
     engine, client, worker = local
     monkeypatch.setenv("NEWSREC_ADMIN_TOKEN", "test-admin")

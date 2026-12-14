@@ -57,7 +57,7 @@ def verify_worker(worker):
     return health
 
 
-def infer(engine, records, worker, *, strict=False):
+def infer(engine, records, worker, *, strict=False, existing=None):
     from src.entities import extraction_text
 
     pending = {}
@@ -72,13 +72,17 @@ def infer(engine, records, worker, *, strict=False):
         text = extraction_text(row["title"], row["description"] or "", r.get("body") or "")
         row["input_hash"] = digest([row, r["text_embed"], text])
         pending[row["id"]] = (row, r["text_embed"], text)
-    with cursor(engine) as cur:
-        check_recipe(cur, recipe())
-        cur.execute("SELECT id,input_hash FROM live_pipline_v2.articles WHERE id=ANY(%s)",
-                    (list(pending),))
-        for article_id, old in cur.fetchall():
-            if old == pending[article_id][0]["input_hash"]:
-                del pending[article_id]
+    if existing is None:
+        with cursor(engine) as cur:
+            check_recipe(cur, recipe())
+            cur.execute("SELECT id,input_hash FROM live_pipline_v2.articles WHERE id=ANY(%s)",
+                        (list(pending),))
+            prior = cur.fetchall()
+    else:
+        prior = existing(list(pending))
+    for article_id, old in prior:
+        if old == pending[article_id][0]["input_hash"]:
+            del pending[article_id]
     if not pending:
         return ()
     rows, embeddings, entities = zip(*pending.values())

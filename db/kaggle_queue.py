@@ -80,6 +80,10 @@ def stage(engine, fields, stream, generation):
         db.execute(text("""INSERT INTO public.newsrec_runs
             (id,role,dataset,target,split,batch,minutes,bytes,digest)
             VALUES (:id,:role,:dataset,:target,:split,:batch,:minutes,:bytes,:digest)"""), fields)
+        # Nonnegative parts hold CSV bytes. -1 authorizes this run only and
+        # parts below -1 hold staged V2-C results. Stop deletes all three.
+        if "relay_hash" in fields:
+            db.execute(text("INSERT INTO public.newsrec_payload VALUES (:id,-1,:relay_hash)"), fields)
         part = 0
         while chunk := stream.read(2**20):
             db.execute(text("INSERT INTO public.newsrec_payload VALUES (:id,:part,:body)"),
@@ -114,7 +118,7 @@ def download(engine, job, path):
     digest = hashlib.sha256()
     with tx(engine) as db, path.open("wb") as output:
         parts = db.execution_options(stream_results=True, max_row_buffer=4).execute(text(
-            "SELECT body FROM public.newsrec_payload WHERE run=:id ORDER BY part"), dict(id=job["id"]))
+            "SELECT body FROM public.newsrec_payload WHERE run=:id AND part>=0 ORDER BY part"), dict(id=job["id"]))
         for body, in parts:
             output.write(body)
             digest.update(body)
@@ -128,7 +132,7 @@ def download(engine, job, path):
 def tick(engine, run, metrics, running):
     with tx(engine) as db:
         return db.scalar(text("""UPDATE public.newsrec_runs SET heartbeat=now(), metrics=CAST(:m AS jsonb),
-            state=CASE WHEN :working THEN 'running' ELSE state END,
+            state=CASE WHEN :working AND state<>'publishing' THEN 'running' ELSE state END,
             started=CASE WHEN :working THEN coalesce(started,now()) ELSE started END
             WHERE id=:id AND confirmed IS NULL AND finished IS NULL
             RETURNING CASE WHEN (SELECT enabled FROM public.newsrec_power WHERE id=1)

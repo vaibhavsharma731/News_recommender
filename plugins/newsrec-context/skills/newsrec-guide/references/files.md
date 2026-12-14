@@ -1,6 +1,6 @@
 # Project file catalog
 
-346 application, operations, research, configuration and local artifact paths.
+348 application, operations, research, configuration and local artifact paths.
 Paths are relative to the project root. The catalog omits the navigator itself. The lookup can enumerate installed dependencies, model caches, bytecode and Git internals by filename with --files and --all-files.
 
 ## Repository root
@@ -60,14 +60,15 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | api/dataset_routes.py | Dataset management REST API routes. |
 | api/editor_routes.py | Editor endpoints, Live CSV ingestion, manual publication, preprocessing and entity backfill. |
 | api/gpu_routes.py | Notebook controls, explicit Start power opt-in, worker and full-job exclusion, verified pairing and header states. |
-| api/kaggle_bundle.py | Private Python 3 job notebook, reviewed pipeline sources and NEWSREC_KAGGLE_DATABASE_URL bootstrap. |
-| api/kaggle_jobs.py | Full Kaggle CSV and CPU check admission, provider monitoring, startup failures and cleanup. |
+| api/kaggle_bundle.py | Private Python 3 job notebook, reviewed sources, direct database secrets or one-job HTTPS access. |
+| api/kaggle_jobs.py | Full Kaggle CSV and CPU check admission, NEWSREC_KAGGLE_V2C_RELAY, monitoring and cleanup. |
 | api/kaggle_provider.py | Kaggle SDK adapter for private GPU and CPU runs, quota, downloads and fixed log diagnostics. |
 | api/model_routes.py | Process-wide model controls for the NewsRec web application. |
 | api/monitoring_routes.py | Recent recommendation outcomes, managed activity, resources, execution summaries, latency and storage. |
 | api/production_server.py | Production ASGI entrypoint with protected editor mutations. |
 | api/server.py | API assembly, database and V2-C availability, Reader recommendations and per-pipeline serving instrumentation. |
 | api/store_routing.py | Select the physical database before opening a session, including on worker threads. |
+| api/v2c_relay.py | Job-scoped V2-C HTTPS access, staged results and atomic database publication. |
 
 ## api/recommendations
 
@@ -193,7 +194,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | db/dataset_repository.py | DatasetRepository — CRUD and schema isolation manager for NewsRec datasets. |
 | db/entities.py | Versioned entity persistence for Live datasets. |
 | db/job_cancel.py | Cached ingestion cancellation and per-job inference activity. |
-| db/kaggle_queue.py | Persistent power, run ownership, zero-payload checks, temporary CSV chunks and worker commands. |
+| db/kaggle_queue.py | Persistent power, run ownership, CPU checks, temporary CSV and relay payloads and worker commands. |
 | db/live_bm25.py | Optional per-live-schema BM25 statistics. The existing GIN index nominates candidates. |
 | db/live_readiness.py | Warm live search pages without loading a corpus or model into Python. |
 | db/models.py | SQLAlchemy ORM models for news articles, precomputed recommendations, and ingestion jobs. |
@@ -209,9 +210,10 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | deploy/build_colab.py | Generate three standalone Colab notebooks with optional dashboard workers. |
 | deploy/build_kaggle_v2c.py | Generate the authenticated Live V2-C notebook from the Live worker. |
 | deploy/install-render.sh | Serving dependencies and optional CPU model installation. |
-| deploy/kaggle_job.py | Kaggle CPU database checks and single-run GPU executor with direct PostgreSQL writes. |
+| deploy/kaggle_job.py | Kaggle CPU database checks and single-run GPU executor for direct and relayed jobs. |
 | deploy/kaggle_live_worker.py | NewsRec live worker notebook source. |
-| deploy/README.md | Backend processing, full Kaggle jobs, Kaggle worker Start, pairing, database grants, recovery and manual URLs. |
+| deploy/kaggle_relay.py | Kaggle V2-C HTTPS client, digest checks, CSV inference and result uploads. |
+| deploy/README.md | Backend processing, full Kaggle jobs, Kaggle worker Start, pairing, V2-C relay, database grants, recovery and manual URLs. |
 
 ## deploy/live_pipeline
 
@@ -304,7 +306,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/js/archive_navigator.js | Date, filter and pagination state within a dataset archive. |
 | frontend/js/editor.js | Data tab routing, backend pipeline and dataset selection, CSV upload, Live publication, preprocessing and job polling. |
 | frontend/js/evaluator.js | Recommendation evaluation cards and comparison interactions. |
-| frontend/js/gpu.js | Kaggle worker Start, independent Data selectors, V2-C database checks, power, job controls, quota and header. |
+| frontend/js/gpu.js | Kaggle worker Start, independent Data selectors, V2-C relay and direct database checks, power, job controls, quota and header. |
 | frontend/js/hero.js | Hero panel and its data rendering. |
 | frontend/js/hybrid_lab.js | Live retrieval controls, entity defaults and overrides, coverage, timings and ranking evidence. |
 | frontend/js/monitoring.js | Visible-page polling, API resources, stale readings, history, run details, Reader latency and storage. |
@@ -502,4 +504,4 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | tests/test_strategy_e.py | Regression coverage includes test_same_umbrella_same_subsection, test_same_umbrella_diff_subsection. |
 | tests/test_two_pipeline_separation.py | Regression coverage includes test_two_pipeline_table_separation, test_live_manual_ingestion_endpoint. |
 | tests/test_v2c_scale.py | Opt-in 100,000-row V2-C synthetic HTTP and nearest-neighbor checks. |
-| tests/test_v2c_studio.py | Test V2-C setup, restricted writer publication, rollback, sampling, controls, dashboard deadlines and worker contract. |
+| tests/test_v2c_studio.py | Test V2-C setup, HTTPS relay, restricted writer publication, rollback, sampling, controls, dashboard deadlines and worker contract. |
