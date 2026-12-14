@@ -224,16 +224,17 @@ def watch_access():
         while not stop.is_set():
             try:
                 engine = jobs.database()
-                cleanup(engine)
+                if jobs.managed_direct():
+                    cleanup(engine)
                 with queue.tx(engine) as db:
-                    job = queue.latest(db)
-                if job and job["role"] == "v2c":
+                    active = [queue.latest(db, slot) for slot in queue.WORKERS]
+                for job in active:
                     jobs.monitor(engine, job)
             except Exception as exc:
                 log.warning("V2-C access cleanup will retry (%s)", type(exc).__name__)
             stop.wait(30)
 
-    if jobs.managed_direct() and jobs.full():
+    if jobs.full() and (jobs.managed_direct() or jobs.use_relay()):
         Thread(target=poll, daemon=True, name="v2c-access").start()
     return stop
 

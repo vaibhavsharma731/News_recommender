@@ -1,5 +1,9 @@
 # Runtime observations and evidence
 
+## Parallel V2-C jobs, 14 December 2026
+
+The laptop passed disposable PostgreSQL tests for separate A/B claims, controls, overlapping CSV rejection, forged relay row rejection, concurrent same-corpus publications and shutdown. Kaggle submission and GPU inference were simulated. The browser control tests used Node. Before rollout, Render had managed direct and checkpoints enabled, Kaggle power off and an earlier unclaimed job with a stop request. No new Kaggle runs were submitted. Actual paired GPU scheduling, throughput and concurrent production writes remain unverified.
+
 ## Managed direct V2-C recovery, 14 December 2026
 
 Render deployed `642689e`. The operator API returned `v2c_direct=true` and `v2c_checkpoints=true` with Kaggle power off. The served Computation script matched the tested file, including the 10,000-article recovery instructions. The earlier stopped import still had zero published articles and predates this protection. The next managed direct access check or job provisions the checkpoint table. Production writes, retry behavior and speed remain unverified on Kaggle and RDS.

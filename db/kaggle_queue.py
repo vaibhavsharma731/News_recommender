@@ -28,9 +28,26 @@ def tx(engine):
         yield conn
 
 
+WORKERS = ("a", "b")
+
+
+def scoped(sql, worker):
+    """Keep the original direct writer's grants confined to A's mailbox."""
+    if worker not in WORKERS:
+        raise ValueError("Invalid Kaggle worker")
+    return sql if worker == "a" else sql.replace("newsrec_", "newsrec_b_")
+
+
+def sql_for(worker):
+    return lambda statement: text(scoped(statement, worker))
+
+
 def bootstrap(engine):
     with tx(engine) as db:
-        db.execute(text("""
+        db.execute(text("""CREATE TABLE IF NOT EXISTS public.newsrec_reservations (
+            worker text PRIMARY KEY, run text NOT NULL, keys bytea NOT NULL)"""))
+        for worker in WORKERS:
+            db.execute(sql_for(worker)("""
           CREATE TABLE IF NOT EXISTS public.newsrec_power (
             id integer PRIMARY KEY CHECK (id=1), enabled boolean NOT NULL DEFAULT false,
             changed timestamptz NOT NULL DEFAULT now(), generation bigint NOT NULL DEFAULT 0);
@@ -49,66 +66,99 @@ def bootstrap(engine):
           CREATE TABLE IF NOT EXISTS public.newsrec_payload (
             run text REFERENCES public.newsrec_runs(id) ON DELETE CASCADE,
             part integer, body bytea NOT NULL, PRIMARY KEY(run,part))
-        """))
+            """))
 
 
-def power(db, lock=False):
+def power(db, lock=False, worker="a"):
     sql = "SELECT enabled, changed, generation FROM public.newsrec_power WHERE id=1"
-    return dict(db.execute(text(sql + (" FOR UPDATE" if lock else ""))).mappings().one())
+    return dict(db.execute(sql_for(worker)(sql + (" FOR UPDATE" if lock else ""))).mappings().one())
 
 
-def latest(db):
-    return db.execute(text("SELECT * FROM public.newsrec_runs ORDER BY created DESC LIMIT 1")).mappings().first()
+def latest(db, worker="a"):
+    row = db.execute(sql_for(worker)(
+        "SELECT * FROM public.newsrec_runs ORDER BY created DESC LIMIT 1")).mappings().first()
+    return dict(row, worker=worker) if row else None
 
 
-def switch(engine, enabled):
+def switch(engine, enabled, worker=None):
+    # A legacy global Off must shut down both queues, including uploads in flight.
+    targets = (worker,) if worker else (("a",) if enabled else WORKERS)
     with tx(engine) as db:
-        power(db, True)
-        db.execute(text("""UPDATE public.newsrec_power SET enabled=:enabled, changed=now(),
-            generation=generation+1 WHERE enabled<>:enabled"""), dict(enabled=enabled))
-        if not enabled:
-            db.execute(text("UPDATE public.newsrec_runs SET command='stop' WHERE confirmed IS NULL"))
-            db.execute(text("DELETE FROM public.newsrec_payload"))
+        for slot in targets:
+            sql = sql_for(slot)
+            power(db, True, slot)
+            db.execute(sql("""UPDATE public.newsrec_power SET enabled=:enabled, changed=now(),
+                generation=generation+1 WHERE enabled<>:enabled"""), dict(enabled=enabled))
+            if not enabled:
+                db.execute(sql("UPDATE public.newsrec_runs SET command='stop' WHERE confirmed IS NULL"))
+                db.execute(sql("DELETE FROM public.newsrec_payload"))
 
 
-def stage(engine, fields, stream, generation):
+def reserved_keys(packed):
+    return (bytes(packed[i:i+16]) for i in range(0, len(packed), 16))
+
+
+def reserve(db, worker, fields, keys):
+    # Both admissions hold A's power lock. A legacy in-flight run may have no manifest.
+    other = latest(db, "b" if worker == "a" else "a")
+    if (other and not other["confirmed"] and other["role"] == "v2c" and other["bytes"]
+            and other["dataset"] == fields["dataset"]):
+        packed = db.scalar(text("SELECT keys FROM public.newsrec_reservations WHERE run=:run"),
+                           dict(run=other["id"]))
+        if not packed:
+            raise Conflict("Wait for the earlier V2-C job to finish before sharing its database.")
+        if not keys.isdisjoint(reserved_keys(packed)):
+            raise Conflict("These CSVs share article IDs. Choose disjoint files or wait for the other job.")
+    db.execute(text("""INSERT INTO public.newsrec_reservations VALUES (:worker,:run,:keys)
+        ON CONFLICT (worker) DO UPDATE SET run=excluded.run, keys=excluded.keys"""),
+        dict(worker=worker, run=fields["id"], keys=b"".join(keys)))
+
+
+def stage(engine, fields, stream, generation, worker="a", article_keys=None):
+    sql = sql_for(worker)
     # Upload in one transaction. Take the switch lock only at admission, so Off
     # can revoke an upload even if it was turned back on during the transfer.
     with tx(engine) as db:
-        if db.scalar(text("SELECT count(*) FROM public.newsrec_runs WHERE confirmed IS NULL")):
+        if db.scalar(sql("SELECT count(*) FROM public.newsrec_runs WHERE confirmed IS NULL")):
             raise Conflict("Wait for Kaggle to confirm the previous shutdown.")
-        db.execute(text("""INSERT INTO public.newsrec_runs
+        db.execute(sql("""INSERT INTO public.newsrec_runs
             (id,role,dataset,target,split,batch,minutes,bytes,digest)
             VALUES (:id,:role,:dataset,:target,:split,:batch,:minutes,:bytes,:digest)"""), fields)
         # Nonnegative parts hold CSV bytes. -1 authorizes this run only and
         # parts below -1 hold staged V2-C results. Stop deletes all three.
         if "relay_hash" in fields:
-            db.execute(text("INSERT INTO public.newsrec_payload VALUES (:id,-1,:relay_hash)"), fields)
+            db.execute(sql("INSERT INTO public.newsrec_payload VALUES (:id,-1,:relay_hash)"), fields)
         part = 0
         while chunk := stream.read(2**20):
-            db.execute(text("INSERT INTO public.newsrec_payload VALUES (:id,:part,:body)"),
+            db.execute(sql("INSERT INTO public.newsrec_payload VALUES (:id,:part,:body)"),
                        dict(id=fields["id"], part=part, body=chunk))
             part += 1
-        gate = power(db, True)
+        if article_keys and worker == "b":
+            power(db, True, "a")
+        gate = power(db, True, worker)
         if not gate["enabled"] or generation != gate["generation"]:
             raise Conflict("Power changed. Select Run again.")
+        if article_keys:
+            reserve(db, worker, fields, article_keys)
 
 
-def command(engine, run, action):
+def command(engine, run, action, worker="a"):
+    sql = sql_for(worker)
     with tx(engine) as db:
-        if not db.execute(text("""UPDATE public.newsrec_runs SET command=:action WHERE id=:id
+        if not db.execute(sql("""UPDATE public.newsrec_runs SET command=:action WHERE id=:id
             AND confirmed IS NULL AND finished IS NULL AND command<>'stop'
             AND (:action='stop' OR state='running')"""), dict(id=run, action=action)).rowcount:
             raise Conflict("Job is no longer controllable. Refresh its status.")
         if action == "stop":
-            db.execute(text("DELETE FROM public.newsrec_payload WHERE run=:id"), dict(id=run))
+            db.execute(sql("DELETE FROM public.newsrec_payload WHERE run=:id"), dict(id=run))
 
 
-def claim(engine, run, role):
+def claim(engine, run, role, worker="a"):
+    sql = sql_for(worker)
     with tx(engine) as db:
-        if not power(db, True)["enabled"]:
+        if not power(db, True, worker)["enabled"]:
             return None
-        return db.execute(text("""UPDATE public.newsrec_runs SET claimed=now(),heartbeat=now(),state='starting'
+        return db.execute(sql("""UPDATE public.newsrec_runs SET claimed=now(),heartbeat=now(),state='starting'
             WHERE id=:id AND role=:role AND command='run' AND claimed IS NULL AND finished IS NULL
             AND confirmed IS NULL AND created > now()-interval '30 minutes' RETURNING *"""),
             dict(id=run, role=role)).mappings().first()
@@ -129,9 +179,10 @@ def download(engine, job, path):
         db.execute(text("DELETE FROM public.newsrec_payload WHERE run=:id"), dict(id=job["id"]))
 
 
-def tick(engine, run, metrics, running):
+def tick(engine, run, metrics, running, worker="a"):
+    sql = sql_for(worker)
     with tx(engine) as db:
-        return db.scalar(text("""UPDATE public.newsrec_runs SET heartbeat=now(), metrics=CAST(:m AS jsonb),
+        return db.scalar(sql("""UPDATE public.newsrec_runs SET heartbeat=now(), metrics=CAST(:m AS jsonb),
             state=CASE WHEN :working AND state<>'publishing' THEN 'running' ELSE state END,
             started=CASE WHEN :working THEN coalesce(started,now()) ELSE started END
             WHERE id=:id AND confirmed IS NULL AND finished IS NULL
@@ -140,13 +191,16 @@ def tick(engine, run, metrics, running):
             dict(id=run, working=running, m=json.dumps(metrics, allow_nan=False))) or "stop"
 
 
-def finish(engine, run, result, metrics=None, provider=None):
+def finish(engine, run, result, metrics=None, provider=None, worker="a"):
+    sql = sql_for(worker)
     # A worker exit and Kaggle releasing its accelerator are different events.
     with tx(engine) as db:
-        db.execute(text("""UPDATE public.newsrec_runs SET result=coalesce(result,:result),
+        db.execute(sql("""UPDATE public.newsrec_runs SET result=coalesce(result,:result),
             metrics=coalesce(CAST(:m AS jsonb),metrics), finished=coalesce(finished,now()),
             state=CASE WHEN CAST(:p AS text) IS NULL THEN 'releasing' ELSE 'ended' END,
             confirmed=CASE WHEN CAST(:p AS text) IS NOT NULL THEN now() END, provider=coalesce(:p,provider)
             WHERE id=:id AND confirmed IS NULL"""),
             dict(id=run, result=result, m=json.dumps(metrics) if metrics else None, p=provider))
-        db.execute(text("DELETE FROM public.newsrec_payload WHERE run=:id"), dict(id=run))
+        db.execute(sql("DELETE FROM public.newsrec_payload WHERE run=:id"), dict(id=run))
+        if provider is not None:
+            db.execute(text("DELETE FROM public.newsrec_reservations WHERE run=:run"), dict(run=run))

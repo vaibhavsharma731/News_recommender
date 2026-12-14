@@ -13,7 +13,6 @@ from time import time, sleep
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from api import kaggle_provider as kaggle
@@ -53,6 +52,17 @@ def relay_url(direct=False):
     return origin + "/api/admin/control/gpu/jobs/v2c-" + ("direct" if direct else "relay")
 
 
+def secondary_available():
+    if not (full() and available("v2c") and os.getenv("NEWSREC_V2C_ENABLED") == "1"
+            and (managed_direct() or use_relay())):
+        return False
+    try:
+        relay_url()
+    except HTTPException:
+        return False
+    return True
+
+
 def database():
     global _ready
     engine = stores.engine
@@ -65,11 +75,13 @@ def database():
     return engine
 
 
-def change_power(enabled):
+def change_power(enabled, worker=None):
     global _local_power
+    if worker == "b" and (not full() or (enabled and not secondary_available())):
+        raise HTTPException(409, "Worker B needs Live V2-C full jobs and the public HTTPS relay.")
     if full():
-        queue.switch(database(), enabled)
-        if not enabled and managed_direct():
+        queue.switch(database(), enabled, worker)
+        if not enabled and managed_direct() and worker != "b":
             from api.v2c_direct import cleanup
             cleanup(database())
     else:
@@ -94,15 +106,18 @@ def close_ingestion(job):
 
 
 def reconcile(engine, job):
+    worker = job.get("worker", "a")
+    sql = queue.sql_for(worker)
+    options = {"worker": worker} if worker == "b" else {}
     age = (datetime.now(timezone.utc) - job["created"]).total_seconds()
     status = "UNKNOWN"
     if job["version"]:
         try:
-            status = kaggle.status(job["role"], job["version"])
+            status = kaggle.status(job["role"], job["version"], **options)
         except Exception:
             status = "UNREACHABLE"
     if status in TERMINAL:
-        if job["role"] == "v2c" and managed_direct():
+        if worker == "a" and job["role"] == "v2c" and managed_direct():
             from api.v2c_direct import cleanup
             cleanup(engine, job["id"])
         metrics = None
@@ -112,32 +127,32 @@ def reconcile(engine, job):
             hint = None
             if status == "ERROR":
                 try:
-                    hint = kaggle.startup_failure(job["role"], job["version"])
+                    hint = kaggle.startup_failure(job["role"], job["version"], **options)
                 except Exception:
                     pass  # Losing provider logs must never leave the queue locked.
             metrics = {"phase": "Connecting to the database",
                        "hint": hint or "Kaggle exited before claiming the job. Check the private notebook and primary database."}
         queue.finish(engine, job["id"], "stopped" if job["command"] == "stop" else "failed",
-                     metrics=metrics, provider=status)
+                     metrics=metrics, provider=status, worker=worker)
         return True
     with queue.tx(engine) as db:
         # Abandon unclaimed input after 30 min. A late notebook cannot claim it.
         if not job["claimed"] and age > 1800:
-            expired = db.execute(text("""UPDATE public.newsrec_runs SET command='stop'
+            expired = db.execute(sql("""UPDATE public.newsrec_runs SET command='stop'
                 WHERE id=:id AND claimed IS NULL AND confirmed IS NULL"""), dict(id=job["id"]))
             if expired.rowcount:
-                db.execute(text("DELETE FROM public.newsrec_payload WHERE run=:id"), dict(id=job["id"]))
-        db.execute(text("UPDATE public.newsrec_runs SET provider=:p WHERE id=:id AND confirmed IS NULL"),
+                db.execute(sql("DELETE FROM public.newsrec_payload WHERE run=:id"), dict(id=job["id"]))
+        db.execute(sql("UPDATE public.newsrec_runs SET provider=:p WHERE id=:id AND confirmed IS NULL"),
                    dict(id=job["id"], p=status))
     return False
 
 
-def watch(engine, key):
+def watch(engine, key, worker):
     try:
         while True:
             try:
                 with queue.tx(engine) as db:
-                    job = queue.latest(db)
+                    job = queue.latest(db, worker)
                 if not job or job["id"] != key or job["confirmed"]:
                     return
                 if reconcile(engine, job):
@@ -160,7 +175,20 @@ def monitor(engine, job):
     with _LOCK:
         if key not in _watching:
             _watching.add(key)
-            Thread(target=watch, args=(engine, key), daemon=True, name="kaggle-status").start()
+            Thread(target=watch, args=(engine, key, job.get("worker", "a")), daemon=True, name="kaggle-status").start()
+
+
+def job_status(engine, latest):
+    monitor(engine, latest)
+    if latest:
+        job = {k: v for k, v in latest.items() if k not in ("target", "digest")}
+        job["check_only"] = queue.is_access_check(job)
+        if not job["confirmed"] and job["command"] == "stop":
+            job["state"] = "stopping"
+        if job["state"] == "running" and job["command"] == "pause":
+            job["state"] = "paused" if job["metrics"].get("work") == "paused" else "pausing"
+        job["notebook"] = f"https://www.kaggle.com/code/{kaggle.owner()}/{kaggle.slug(job['role'], job['worker'])}"
+        return job
 
 
 def status(include_targets=False):
@@ -171,18 +199,11 @@ def status(include_targets=False):
         with queue.tx(engine) as db:
             data = queue.power(db)
             latest = queue.latest(db)
-        monitor(engine, latest)
-        data.update(full=True, job=None, v2c=available("v2c"), v2c_relay=use_relay(),
+            secondary = queue.power(db, worker="b")
+            second = queue.latest(db, "b")
+        secondary.update(available=secondary_available(), job=job_status(engine, second))
+        data.update(full=True, job=job_status(engine, latest), secondary=secondary, v2c=available("v2c"), v2c_relay=use_relay(),
                     v2c_direct=managed_direct(), v2c_checkpoints=v2c_checkpoints())
-        if latest:
-            job = {k: v for k, v in latest.items() if k not in ("target", "digest")}
-            job["check_only"] = queue.is_access_check(job)
-            if not job["confirmed"] and job["command"] == "stop":
-                job["state"] = "stopping"
-            if job["state"] == "running" and job["command"] == "pause":
-                job["state"] = "paused" if job["metrics"].get("work") == "paused" else "pausing"
-            job["notebook"] = f"https://www.kaggle.com/code/{kaggle.owner()}/{kaggle.slug(job['role'])}"
-            data["job"] = job
         if include_targets:
             from db.models import Dataset
             data["targets"] = {}
@@ -244,17 +265,50 @@ def reachable(url):
     return url.host not in {None, "localhost", "127.0.0.1", "::1"}
 
 
-def submit(role, dataset, batch, minutes, generation, upload):
+def article_key(aid):
+    return hashlib.blake2b(aid.encode(), digest_size=16).digest()
+
+
+def article_keys(stream):
+    """Use the same ID column order and trimming as the V2-C reader."""
+    from src.data_loader import _ID_CANDIDATES
+    keys = set()
+    reader = io.TextIOWrapper(stream, encoding="utf-8-sig", newline="")
+    try:
+        rows = csv.reader(reader, strict=True)
+        header = [s.strip() for s in next(rows)]
+        index = next(header.index(c) for c in _ID_CANDIDATES if c in header)
+        for row in rows:
+            if len(row) != len(header) or not 1 <= len(aid := row[index].strip()) <= 100:
+                raise ValueError
+            key = article_key(aid)
+            if key in keys:
+                raise HTTPException(422, "V2-C needs unique article IDs in each CSV.")
+            keys.add(key)
+        if not keys:
+            raise ValueError
+    except (ValueError, StopIteration, csv.Error):
+        raise HTTPException(422, "Check the V2-C CSV rows and article IDs.") from None
+    finally:
+        reader.detach()
+        stream.seek(0)
+    return keys
+
+
+def submit(role, dataset, batch, minutes, generation, upload, worker="a"):
+    if worker == "b" and (role != "v2c" or not secondary_available()):
+        raise HTTPException(409, "Worker B supports Live V2-C via HTTPS only.")
+    sql = queue.sql_for(worker)
     if not full() or not available(role) or not kaggle.configured():
         raise HTTPException(409, "Enable full Kaggle jobs and this pipeline on the backend first.")
     engine = database()
     with queue.tx(engine) as db:
-        gate = queue.power(db)
+        gate = queue.power(db, worker=worker)
         if not gate["enabled"] or generation != gate["generation"]:
             raise queue.Conflict("Turn Kaggle on in Settings and refresh before starting.")
     split = role == "precompute" and stores.cached_engine is not None
-    relay = role == "v2c" and use_relay()
-    direct = role == "v2c" and managed_direct()
+    relay = role == "v2c" and (worker == "b" or use_relay())
+    direct = role == "v2c" and worker == "a" and managed_direct()
     if (relay or direct) and os.getenv("NEWSREC_V2C_ENABLED", "0") != "1":
         raise HTTPException(409, "Enable NEWSREC_V2C_ENABLED=1 and prepare V2-C in Settings.")
     with stores.use_store("cached" if split else "live"):
@@ -282,13 +336,14 @@ def submit(role, dataset, batch, minutes, generation, upload):
         size, digest = validate_file(upload, role)
         stream = upload.file
     key = uuid4().hex
-    fields = dict(id=key, role=role, dataset=dataset,
+    fields = dict(id=key, worker=worker, role=role, dataset=dataset,
                   target=queue.fingerprint(target), split=split, batch=batch, minutes=minutes,
                   bytes=size, digest=digest)
-    options = {}
+    keys = article_keys(stream) if role == "v2c" and not check_only else None
+    options = {"worker": worker} if worker == "b" else {}
     if relay or direct:
         from deploy.kaggle_job import check_v2c
-        url = relay_url(direct)
+        url = relay_url(direct) + ("-b" if worker == "b" else "")
         try:
             check_v2c(engine, dataset)
         except Exception:
@@ -299,21 +354,21 @@ def submit(role, dataset, batch, minutes, generation, upload):
         token = secrets.token_hex(32)
         fields["relay_hash"] = hashlib.sha256((("direct:" if direct else "") + token).encode()).digest()
         options["relay"] = (url, token)
-    queue.stage(engine, fields, stream, generation)
+    queue.stage(engine, fields, stream, generation, worker, keys)
     with queue.tx(engine) as db:
-        gate = queue.power(db)
-        job = queue.latest(db)
+        gate = queue.power(db, worker=worker)
+        job = queue.latest(db, worker)
     if not gate["enabled"] or gate["generation"] != generation or job["command"] == "stop":
-        queue.finish(engine, key, "stopped", provider="NOT_SUBMITTED")
+        queue.finish(engine, key, "stopped", provider="NOT_SUBMITTED", worker=worker)
         raise queue.Conflict("Submission cancelled.")
     try:
         version = kaggle.submit(role, key, minutes, job=split, check_only=check_only, **options)
     except Exception:
-        queue.command(engine, key, "stop")
+        queue.command(engine, key, "stop", worker)
         monitor(engine, fields)
         raise HTTPException(502, "Submission unconfirmed. Check the private notebook before clearing this run.") from None
     with queue.tx(engine) as db:
-        db.execute(text("""UPDATE public.newsrec_runs SET version=:version,
+        db.execute(sql("""UPDATE public.newsrec_runs SET version=:version,
             state=CASE WHEN state='submitting' THEN 'queued' ELSE state END WHERE id=:id"""),
             dict(id=key, version=version))
     monitor(engine, fields)

@@ -34,9 +34,9 @@ const PipelineActivity = (() => {
       local[0] = {...item, phase: job.phase, processed: job.processed, staged: job.staged,
         elapsed: ago(now, job.started), age: Math.min(item.age ?? Infinity, ago(now, job.updated))};
     }
-    const remote = data.kaggle;
-    if (remote && !remote.confirmed) {
-      local.unshift({...remote, source: 'Kaggle', elapsed: ago(now, remote.created),
+    for (const [remote, source] of [[data.kaggle_b, 'Kaggle B'], [data.kaggle, data.kaggle_b ? 'Kaggle A' : 'Kaggle']]) {
+      if (!remote || remote.confirmed) continue;
+      local.unshift({...remote, source, elapsed: ago(now, remote.created),
         age: remote.heartbeat ? ago(now, remote.heartbeat) : null});
     }
     return local;
@@ -57,7 +57,7 @@ const PipelineActivity = (() => {
   }
 
   function jobDetails(parent, job, role, now) {
-    const remote = job.source === 'Kaggle';
+    const remote = job.source?.startsWith('Kaggle');
     const details = node(parent, 'div', null, 'mon-work');
     const name = job.dataset || names[role];
     const phase = job.result ? title(job.result) + ' · Waiting for Kaggle shutdown'
@@ -107,9 +107,9 @@ const PipelineActivity = (() => {
       node(panel, 'p', title(worker.provider) + ' worker · ' + title(worker.state) + seen, 'mon-worker');
       hardware(panel, worker);
     }
-    if (data.kaggle?.confirmed) {
-      const last = data.kaggle;
-      node(panel, 'p', 'Last Kaggle job · ' + title(last.result || last.state) + ' · ' +
+    for (const [last, name] of [[data.kaggle, data.kaggle_b ? 'Kaggle A' : 'Kaggle'], [data.kaggle_b, 'Kaggle B']]) {
+      if (!last?.confirmed) continue;
+      node(panel, 'p', 'Last ' + name + ' job · ' + title(last.result || last.state) + ' · ' +
         duration(ago(now, last.confirmed)) + ' ago', last.result === 'failed' ? 'mon-alert' : '');
     }
     if (role === 'v2c') {

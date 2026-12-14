@@ -25,8 +25,12 @@ def configured():
     return bool(owner() and os.getenv("KAGGLE_API_TOKEN", "").strip())
 
 
-def slug(role):
-    return NOTEBOOKS[role][2].lower().replace(" ", "-")
+def title(role, worker="a"):
+    return NOTEBOOKS[role][2] + (" B" if worker == "b" else "")
+
+
+def slug(role, worker="a"):
+    return title(role, worker).lower().replace(" ", "-")
 
 
 def notebook(role, provider, run="", callback=""):
@@ -86,12 +90,12 @@ def quota():
                 refresh=refresh.isoformat() if refresh else None)
 
 
-def submit(role, run, minutes, prepare=False, callback='', *, job=None, check_only=False, relay=None):
+def submit(role, run, minutes, prepare=False, callback='', *, job=None, check_only=False, relay=None, worker="a"):
     from kagglesdk.kernels.types.kernels_api_service import ApiSaveKernelRequest
     from kagglesdk.kernels.types.kernels_enums import KernelExecutionType
     req = ApiSaveKernelRequest()
-    req.slug = f"{owner()}/{slug(role)}"
-    req.new_title = NOTEBOOKS[role][2]
+    req.slug = f"{owner()}/{slug(role, worker)}"
+    req.new_title = title(role, worker)
     req.language, req.kernel_type = "python", "notebook"
     req.is_private = req.enable_internet = True
     req.enable_gpu = not check_only
@@ -113,21 +117,21 @@ def submit(role, run, minutes, prepare=False, callback='', *, job=None, check_on
     return response.version_number
 
 
-def version_request(cls, role, version):
+def version_request(cls, role, version, worker="a"):
     req = cls()
-    req.user_name, req.kernel_slug = owner(), slug(role)
+    req.user_name, req.kernel_slug = owner(), slug(role, worker)
     req.version_label = f"v{version}"
     return req
 
 
-def status(role, version):
+def status(role, version, worker="a"):
     from kagglesdk.kernels.types.kernels_api_service import ApiGetKernelSessionStatusRequest
     with client() as api:
-        req = version_request(ApiGetKernelSessionStatusRequest, role, version)
+        req = version_request(ApiGetKernelSessionStatusRequest, role, version, worker)
         return api.get_kernel_session_status(req).status.name
 
 
-def startup_failure(role, version):
+def startup_failure(role, version, worker="a"):
     """Only return fixed guidance. Raw Kaggle output may contain secrets."""
     markers = {
         "NEWSREC_MISSING_NEWSREC_KAGGLE_DATABASE_URL":
@@ -143,7 +147,7 @@ def startup_failure(role, version):
     }
     from kagglesdk.kernels.types.kernels_api_service import ApiListKernelSessionOutputRequest
     with client() as api:
-        req = version_request(ApiListKernelSessionOutputRequest, role, version)
+        req = version_request(ApiListKernelSessionOutputRequest, role, version, worker)
         raw = api.list_kernel_session_output(req).log or ""
     return next((hint for marker, hint in markers.items() if marker in raw), None)
 

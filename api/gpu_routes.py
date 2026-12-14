@@ -30,7 +30,7 @@ Role = Literal["precompute", "live", "v2c"]
 TERMINAL = {"ended", "failed", "prepared", "expired"}
 _lock = RLock()
 _runs = {}
-_submitting = False
+_submitting: set[str] = set()
 _quota_lock = Lock()
 _quota = {}
 
@@ -258,7 +258,6 @@ def activity_snapshot(operator=False):
     """Read existing status only. Keep admin logs, worker URLs and credentials private."""
     from monitoring.activity import ROLES
     status = jobs.status()
-    latest = status.get("job")
     pipelines = {}
     with _lock:
         for role in ROLES:
@@ -268,14 +267,16 @@ def activity_snapshot(operator=False):
                 item["worker"] = {k: worker.get(k) for k in ("provider", "state", "seen", "started")}
                 if operator:
                     item["worker"]["devices"] = _devices(worker.get("metrics") or {})
-    if latest and latest["role"] in pipelines:
+    for key, latest in (("kaggle", status.get("job")), ("kaggle_b", status.get("secondary", {}).get("job"))):
+        if not latest or latest["role"] not in pipelines:
+            continue
         data = {k: latest.get(k) for k in ("dataset", "state", "result", "created", "started",
                                           "heartbeat", "finished", "confirmed")}
         metrics = latest.get("metrics") or {}
         data.update({k: metrics.get(k) for k in ("phase", "processed", "total", "staged", "batches")})
         if operator and not data["confirmed"]:
             data.update(cpu=metrics.get("cpu"), ram=metrics.get("ram"), devices=_devices(metrics))
-        pipelines[latest["role"]]["kaggle"] = data
+        pipelines[latest["role"]][key] = data
     return pipelines, bool(status.get("error") or (status.get("full") and status.get("enabled") is None))
 
 
@@ -285,19 +286,23 @@ def header(activity: bool = False):
         visible = {role: dict(provider=r["provider"], state=r["state"])
                    for role, r in _runs.items() if not r.get("prepare") and r["state"] not in TERMINAL}
     status = jobs.status()
-    job = status["job"]
-    if job and not job["confirmed"]:
-        visible[job["role"]] = dict(provider="kaggle", state=job["state"])
+    secondary = status.get("secondary", {})
     if activity:
         states = {role: [item["state"] for item in control.snapshot(role)["jobs"]]
                   for role in kaggle.NOTEBOOKS}
-        if job and not job["confirmed"]:
+    for slot, job in (("a", status["job"]), ("b", secondary.get("job"))):
+        if not job or job["confirmed"]:
+            continue
+        key = job["role"] if slot == "a" else "v2c_b"
+        visible[key] = dict(provider="kaggle", state=job["state"])
+        if activity:
             states[job["role"]].append(job["state"])
-            visible[job["role"]].update(
+            visible[key].update(
                 full_job=True, check_only=job.get("check_only", False),
                 heartbeat=job.get("heartbeat"), gpu=bool((job.get("metrics") or {}).get("devices")))
+    if activity:
         return dict(workers=visible, states=states, queue_unknown=bool(status.get("error")),
-                    kaggle_enabled=status.get("enabled"), now=time())
+                    kaggle_enabled=True if secondary.get("enabled") else status.get("enabled"), now=time())
     return visible
 
 
@@ -312,7 +317,7 @@ def dashboard():
             link = "https://www.kaggle.com/code/" + kaggle.owner() + "/" + kaggle.slug(role)
             roles[role] = dict(info, **control.snapshot(role), enabled=enabled(role),
                                notebook=link if kaggle.owner() else None, name=kaggle.NOTEBOOKS[role][2])
-    return dict(roles=roles, power=jobs.status(True), submitting=_submitting,
+    return dict(roles=roles, power=jobs.status(True), submitting="a" in _submitting, submitting_b="b" in _submitting,
                 kaggle=kaggle.configured(), secret=bool(config.REMOTE_MODEL_TOKEN),
                 callback=bool(callback()), render=bool(os.getenv("RENDER")), now=time())
 
@@ -345,7 +350,8 @@ def command(body: Command):
             power = jobs.status()
             if power.get("error") or power.get("enabled") is None:
                 raise HTTPException(503, "Cannot verify Kaggle power. Check the database.")
-            if power.get("job") and not power["job"]["confirmed"]:
+            if any(job and not job["confirmed"] for job in
+                   (power.get("job"), power.get("secondary", {}).get("job"))):
                 raise HTTPException(409, "Wait for Kaggle to release the full CSV job.")
             if action == "start" and not power["enabled"] and not body.enable_power:
                 raise HTTPException(409, "Kaggle power is off. Start the worker from Settings.")
@@ -385,11 +391,16 @@ def command(body: Command):
     return {"accepted": True}
 
 
+Worker = Literal["a", "b"]
+
+
 class Power(BaseModel):
+    worker: Worker | None = None
     enabled: bool
 
 
 class JobAction(BaseModel):
+    worker: Worker = "a"
     id: str = Field(pattern=r"^[a-f0-9]{32}$")
     action: Literal["pause", "resume", "stop", "confirm-ended"]
 
@@ -400,7 +411,7 @@ def power(body: Power):
         raise HTTPException(409, "Configure Kaggle on this backend first.")
     try:
         with _lock:
-            if not body.enabled:
+            if not body.enabled and body.worker != "b":
                 for r in _runs.values():
                     if r["provider"] == "kaggle" and not r["prepare"] and r["state"] not in TERMINAL:
                         request_stop(r)
@@ -409,13 +420,14 @@ def power(body: Power):
                                 control.command(r["role"], "save-stop")
                             except ValueError:
                                 pass
-            jobs.change_power(body.enabled)
+            jobs.change_power(body.enabled, body.worker)
     except SQLAlchemyError:
         raise HTTPException(503, "Switch unconfirmed. Check the database and end sessions in Kaggle.") from None
     return {"accepted": True}
 
 
 class AccessCheck(BaseModel):
+    worker: Worker = "a"
     role: Literal["v2c"]
     dataset: str = "v2c"
     generation: int = Field(ge=0)
@@ -423,34 +435,33 @@ class AccessCheck(BaseModel):
 
 @router.post("/jobs/check", dependencies=admin)
 def check_database(body: AccessCheck):
-    return _submit(body.role, body.dataset, 1, 10, body.generation, None)
+    return _submit(body.role, body.dataset, 1, 10, body.generation, None, body.worker)
 
 
 @router.post("/jobs", dependencies=admin)
 def start_job(file: UploadFile, role: Role = Form(...), dataset: str | None = Form(None, max_length=64),
               batch: int = Form(64, ge=1, le=512), minutes: int = Form(60, ge=15, le=720),
-              generation: int = Form(..., ge=0)):
+              generation: int = Form(..., ge=0), worker: Worker = Form("a")):
     if dataset is None:
         dataset = "v2c" if role == "v2c" else "default"
-    return _submit(role, dataset, batch, minutes, generation, file)
+    return _submit(role, dataset, batch, minutes, generation, file, worker)
 
 
-def _submit(role, dataset, batch, minutes, generation, file):
-    global _submitting
+def _submit(role, dataset, batch, minutes, generation, file, worker):
     with _lock:
-        if _submitting or control.busy(role) or any(r["state"] not in TERMINAL for r in _runs.values()):
+        if worker in _submitting or control.busy(role) or any(r["state"] not in TERMINAL for r in _runs.values()):
             raise HTTPException(409, "Finish existing jobs and notebook connections first.")
         # Reserve admission without blocking status or emergency power-off during staging.
-        _submitting = True
+        _submitting.add(worker)
     try:
-        return jobs.submit(role, dataset, batch, minutes, generation, file)
+        return jobs.submit(role, dataset, batch, minutes, generation, file, worker)
     except queue.Conflict as exc:
         raise HTTPException(409, str(exc)) from None
     except SQLAlchemyError:
         raise HTTPException(503, "Cannot stage this job. Check the database and refresh status.") from None
     finally:
         with _lock:
-            _submitting = False
+            _submitting.discard(worker)
 
 
 @router.post("/jobs/control", dependencies=admin)
@@ -461,16 +472,16 @@ def job_control(body: JobAction):
         engine = jobs.database()
         if body.action == "confirm-ended":
             with queue.tx(engine) as db:
-                job = queue.latest(db)
+                job = queue.latest(db, body.worker)
             if (not job or job["id"] != body.id or job["confirmed"] or job["version"]
                     or job["command"] != "stop" or time() - job["created"].timestamp() < 60):
                 raise HTTPException(409, "Only untracked submissions can be manually closed after one minute.")
             if job["claimed"]:
                 jobs.close_ingestion(job)
-            queue.finish(engine, body.id, "stopped", provider="ADMIN_CONFIRMED")
+            queue.finish(engine, body.id, "stopped", provider="ADMIN_CONFIRMED", worker=body.worker)
         else:
-            queue.command(engine, body.id, "run" if body.action == "resume" else body.action)
-            if body.action == "stop" and jobs.managed_direct():
+            queue.command(engine, body.id, "run" if body.action == "resume" else body.action, body.worker)
+            if body.worker == "a" and body.action == "stop" and jobs.managed_direct():
                 v2c_direct.cleanup(engine, body.id)
     except queue.Conflict as exc:
         raise HTTPException(409, str(exc)) from None

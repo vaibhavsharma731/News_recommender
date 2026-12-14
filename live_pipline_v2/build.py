@@ -14,7 +14,7 @@ import numpy as np
 
 from .clustering import rebuild
 from . import checkpoints
-from .ingestion import cursor, infer, recipe, verify_worker, writer
+from .ingestion import cursor, infer, publication_lock, recipe, verify_worker, writer
 from .storage import activate, check_writer, init, publish, timestamp
 
 
@@ -106,7 +106,7 @@ def build_c(engine, path, batch_size=128, progress=lambda **kw: None, *, dataset
         timings[name] = round((now - last) * 1000, 2)
         last = now
 
-    with writer(engine), (nullcontext() if checkpoint_digest else
+    with writer(engine, shared=config.KAGGLE_CHILD), (nullcontext() if checkpoint_digest else
                           TemporaryFile(mode="w+t", encoding="utf-8")) as spool:
         progress(phase="Checking Kaggle")
         worker = connect()
@@ -141,6 +141,10 @@ def build_c(engine, path, batch_size=128, progress=lambda **kw: None, *, dataset
         compute_control.boundary("v2c")
         with cursor(engine, dataset_id) as cur:
             cur.execute("SET LOCAL lock_timeout='5s'")
+            if config.KAGGLE_CHILD:
+                progress(phase="Waiting to publish")
+                publication_lock(cur, lambda: compute_control.boundary("v2c"))
+                check_writer(cur, recipe())
             progress(phase="Publishing articles")
             if checkpoint_digest:
                 changed = checkpoints.publish_saved(cur, source, parts)

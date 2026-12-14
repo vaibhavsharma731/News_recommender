@@ -1,5 +1,6 @@
 """Bounded, restartable V2 ingestion. Database transactions exclude GPU time."""
 from contextlib import contextmanager
+from time import monotonic, sleep
 
 import numpy as np
 from psycopg2 import sql
@@ -20,11 +21,12 @@ def cursor(engine, dataset=DEFAULT):
 
 
 @contextmanager
-def writer(engine):
-    """Serialize operator commands across batches without holding a transaction."""
+def writer(engine, *, shared=False):
+    """Exclude operator writes while compatible Kaggle workers prepare disjoint rows."""
+    suffix = "_shared" if shared else ""
     key = int.from_bytes(b"NewsRec2", "big")
     with engine.connect() as connection:
-        locked = connection.exec_driver_sql("SELECT pg_try_advisory_lock(%s)", (key,)).scalar()
+        locked = connection.exec_driver_sql(f"SELECT pg_try_advisory_lock{suffix}(%s)", (key,)).scalar()
         if not locked:
             raise RuntimeError("Another Live V2 writer is running")
         try:
@@ -32,10 +34,23 @@ def writer(engine):
             yield
         finally:
             try:
-                connection.exec_driver_sql("SELECT pg_advisory_unlock(%s)", (key,))
+                connection.exec_driver_sql(f"SELECT pg_advisory_unlock{suffix}(%s)", (key,))
             except Exception:
                 connection.invalidate()
                 raise
+
+
+def publication_lock(cur, check_running):
+    """Wait cooperatively for the other Kaggle publisher, releasing on commit or rollback."""
+    deadline = monotonic() + 900
+    while True:
+        check_running()
+        cur.execute("SELECT pg_try_advisory_xact_lock(%s)", (int.from_bytes(b"NewsPub2", "big"),))
+        if cur.fetchone()[0]:
+            return
+        if monotonic() >= deadline:
+            raise TimeoutError("Another V2-C publication is still running")
+        sleep(0.5)
 
 
 def contract():

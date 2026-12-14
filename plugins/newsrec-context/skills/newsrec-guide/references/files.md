@@ -59,17 +59,17 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | api/admin_routes.py | Protected operational controls for the NewsRec deployment. |
 | api/dataset_routes.py | Dataset management REST API routes. |
 | api/editor_routes.py | Editor endpoints, Live CSV ingestion, manual publication, preprocessing and entity backfill. |
-| api/gpu_routes.py | Notebook controls, explicit Start power opt-in, worker and full-job exclusion, verified pairing and header states. |
+| api/gpu_routes.py | Notebook controls, explicit Start power opt-in, per-worker A/B controls and model-worker exclusion, verified pairing and header states. |
 | api/kaggle_bundle.py | Private Python 3 job notebook, reviewed sources, direct database secrets or one-job HTTPS access. |
-| api/kaggle_jobs.py | Full Kaggle CSV and CPU check admission, NEWSREC_KAGGLE_V2C_RELAY, monitoring and cleanup. |
-| api/kaggle_provider.py | Kaggle SDK adapter for private GPU and CPU runs, quota, downloads and fixed log diagnostics. |
+| api/kaggle_jobs.py | Kaggle A/B CSV and CPU check admission, article ID checks, managed direct and HTTPS routing, monitoring and cleanup. |
+| api/kaggle_provider.py | Kaggle SDK adapter for separate private A/B notebooks, GPU and CPU runs, quota, downloads and fixed log diagnostics. |
 | api/model_routes.py | Process-wide model controls for the NewsRec web application. |
 | api/monitoring_routes.py | Recent recommendation outcomes, managed activity, resources, execution summaries, latency and storage. |
 | api/production_server.py | Production ASGI entrypoint with protected editor mutations. |
 | api/server.py | API assembly, database and V2-C availability, Reader recommendations and per-pipeline serving instrumentation. |
 | api/store_routing.py | Select the physical database before opening a session, including on worker threads. |
 | api/v2c_direct.py | NEWSREC_KAGGLE_V2C_DIRECT single-use job access, dedicated PostgreSQL writer, checkpoint grants and RDS rule cleanup. |
-| api/v2c_relay.py | Job-scoped V2-C HTTPS access, staged results and atomic database publication. |
+| api/v2c_relay.py | A/B job-scoped V2-C HTTPS access, staged row ownership checks and serialized publication. |
 
 ## api/recommendations
 
@@ -195,7 +195,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | db/dataset_repository.py | DatasetRepository — CRUD and schema isolation manager for NewsRec datasets. |
 | db/entities.py | Versioned entity persistence for Live datasets. |
 | db/job_cancel.py | Cached ingestion cancellation and per-job inference activity. |
-| db/kaggle_queue.py | Persistent power, run ownership, CPU checks, temporary CSV and relay payloads and worker commands. |
+| db/kaggle_queue.py | A/B power, runs, claims, article ID reservations, temporary CSV and relay payloads and shutdown. |
 | db/live_bm25.py | Optional per-live-schema BM25 statistics. The existing GIN index nominates candidates. |
 | db/live_readiness.py | Warm live search pages without loading a corpus or model into Python. |
 | db/models.py | SQLAlchemy ORM models for news articles, precomputed recommendations, and ingestion jobs. |
@@ -269,7 +269,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/css/cards.css | Styles for cards. |
 | frontend/css/editor.css | Styles for editor. |
 | frontend/css/evaluator.css | Styles for evaluator. |
-| frontend/css/gpu.css | Responsive Kaggle worker controls, master power, CSV job fields, timings and GPU quota. |
+| frontend/css/gpu.css | Responsive Kaggle A/B controls, master power, CSV job fields, timings and GPU quota. |
 | frontend/css/header.css | Styles for header. |
 | frontend/css/hero.css | Styles for hero. |
 | frontend/css/layout.css | Styles for layout. |
@@ -301,14 +301,14 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 
 | Path | Contents |
 | --- | --- |
-| frontend/js/activity.js | Pipeline activity, job stages, heartbeat age, worker metrics, corpus status, navigation badge and recommendation traffic. |
+| frontend/js/activity.js | Pipeline activity, worker A/B job stages, heartbeat age, worker metrics, corpus status, navigation badge and recommendation traffic. |
 | frontend/js/admin.js | Operator settings for connections, storage, named datasets, V2-C article counts, setup and build routing, workers and AWS actions. |
 | frontend/js/api.js | ConnectionManager, selected API origin, admin session, header and activity polling, V2-C setup and request helpers. |
 | frontend/js/app.js | Role routing, laptop compute deep links, masthead, Overview shortcuts, connection labels and dataset selection. |
 | frontend/js/archive_navigator.js | Date, filter and pagination state within a dataset archive. |
 | frontend/js/editor.js | Data tab routing, backend pipeline and dataset selection, CSV upload, Live publication, preprocessing and job polling. |
 | frontend/js/evaluator.js | Recommendation evaluation cards and comparison interactions. |
-| frontend/js/gpu.js | Kaggle worker Start, staging progress, saved and reused V2-C rows, independent Computation selectors, V2-C relay and direct database checks, power, job controls, quota and header. |
+| frontend/js/gpu.js | Kaggle A/B power, full-job panels, staging progress, saved and reused V2-C rows, independent Computation selectors, V2-C relay and direct database checks, power, job controls, quota and header. |
 | frontend/js/hero.js | Hero panel and its data rendering. |
 | frontend/js/hybrid_lab.js | Live retrieval controls, entity defaults and overrides, coverage, timings and ranking evidence. |
 | frontend/js/monitoring.js | Visible-page polling, API resources, stale readings, history, run details, Reader latency and storage. |
@@ -326,7 +326,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | live_pipline_v2/__init__.py | Python package initializer. |
 | live_pipline_v2/__main__.py | Live V2 corpus, clustering, recommendation, evaluation and benchmark commands. |
 | live_pipline_v2/benchmark.py | Measure database or loopback HTTP lookup times, successes and errors. |
-| live_pipline_v2/build.py | Validate CSV, stage model outputs locally or in RDS and publish V2-C atomically. |
+| live_pipline_v2/build.py | Validate CSV, stage model outputs locally or in RDS and acquire the V2-C publication lock. |
 | live_pipline_v2/checkpoints.py | Managed direct V2-C 10,000-row RDS checkpoints, retry validation, publication and cleanup. |
 | live_pipline_v2/clustering.py | Build or remove optional chronological event and narrative postings. |
 | live_pipline_v2/controls.py | Request-scoped retrieval and scoring switches for Live V2-C. |
@@ -334,7 +334,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | live_pipline_v2/evaluation.py | Replay partial newsroom pair labels. Unjudged results remain unknown. |
 | live_pipline_v2/events.py | Check event conflicts and recurring news bulletins in V2. |
 | live_pipline_v2/evidence.py | Build small, explainable event groups and retrieval keys once per publication. |
-| live_pipline_v2/ingestion.py | V2 writer lock, worker contract, inference and legacy import. |
+| live_pipline_v2/ingestion.py | Shared Kaggle and exclusive CLI writer locks, publication_lock, worker contract, inference and legacy import. |
 | live_pipline_v2/jobs.py | Local CSV upload, V2-C build or event refresh, stage counters and progress timestamps. |
 | live_pipline_v2/ranking.py | Check V2 evidence, rank matches and apply optional cluster diversity. |
 | live_pipline_v2/retrieval.py | Bounded V2 HNSW, lexical, cluster and editorial-link retrieval. |
@@ -473,7 +473,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | Path | Contents |
 | --- | --- |
 | tests/conftest.py | Entry points include models_on. |
-| tests/gpu_dashboard.test.js | Node checks for V2-C anchor selection, recommendation requests, stopped builds, worker Start, independent pipeline selection, job controls, header states and connectivity. |
+| tests/gpu_dashboard.test.js | Node checks for V2-C anchor selection, recommendation requests, stopped builds, worker Start, independent pipeline selection, dual worker controls, header states and connectivity. |
 | tests/test_admin_control.py | Regression coverage includes test_admin_status_is_public, test_worker_status_available_without_aws_control. |
 | tests/test_all_sections_e2e.py | Regression coverage includes test_mmr_vectorised_equivalent, test_bm25_postings_by_pos_built. |
 | tests/test_cached_cancel_integration.py | Regression coverage includes test_device_during_remote_call_and_fallback, test_forward_and_reverse_rollback. |
@@ -484,7 +484,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | tests/test_frontend_layout_structure.py | Regression coverage includes test_editor_and_admin_controls_have_distinct_parents. |
 | tests/test_gpu_control.py | Notebook pairing, Kaggle adapter contract, controls and checkpoint tests. |
 | tests/test_industrial_live_pipeline.py | Regression coverage includes test_recommendation_cache_ttl_and_hits, test_industrial_hybrid_candidate_retrieval. |
-| tests/test_kaggle_jobs.py | Power, CPU access checks, sanitized diagnostics, packaging, claims, release and shutdown tests. |
+| tests/test_kaggle_jobs.py | A/B power, CSV reservations, concurrent V2-C publication, CPU checks, diagnostics, packaging and release tests. |
 | tests/test_live_cache_invalidation.py | Regression coverage includes test_failed_partial_ingestion_invalidates_recommendation_cache, test_runtime_invalidation_clears_recommendation_cache. |
 | tests/test_live_csv_batch_validation.py | Regression coverage includes test_old_ui_batch_is_accepted_and_bounded. |
 | tests/test_live_csv_upload_e2e.py | Regression coverage includes test_live_csv_upload_and_status. |

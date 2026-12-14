@@ -326,6 +326,8 @@ def test_pipeline_in_disposable_probe(role, monkeypatch, tmp_path):
     from fastapi import UploadFile
     from api import editor_routes
     from db import pipeline
+    # Earlier fixtures can import this alias while stores uses their temporary DB.
+    monkeypatch.setattr(pipeline, "SessionLocal", stores.SessionLocal)
     from db.dataset_repository import DatasetRepository
     from deploy import kaggle_job as runner
     from src import data_loader
@@ -379,3 +381,178 @@ def test_pipeline_in_disposable_probe(role, monkeypatch, tmp_path):
     assert jobs.status()["job"]["confirmed"]
     jobs.change_power(False)
     stores.reset_search_path()
+
+def test_worker_b_uses_own_private_gpu_notebook(client, monkeypatch):
+    requests = []
+    provider = gpu.kaggle
+    fake = SimpleNamespace(save_kernel=lambda req: requests.append(req) or
+                           SimpleNamespace(error="", version_number=8))
+    monkeypatch.setattr(provider, "client", lambda: nullcontext(fake))
+    provider.submit("v2c", "a"*32, 30, job=False, worker="b", relay=("https://example.org/relay-b", "x"*64))
+    req = requests[0]
+    assert req.is_private and req.enable_gpu
+    assert req.slug == "example-test/newsrec-live-v2c-b"
+    assert req.new_title == "NewsRec Live V2C B"
+    assert provider.version_request(SimpleNamespace, "v2c", 8, "b").kernel_slug == req.slug.split("/")[1]
+    assert provider.slug("v2c") == "newsrec-live-v2c"
+
+
+@pytest.fixture()
+def dual(client, postgres, monkeypatch):
+    prepare_corpus(postgres)
+    monkeypatch.setenv("NEWSREC_V2C_ENABLED", "1")
+    monkeypatch.setenv("NEWSREC_KAGGLE_V2C_RELAY", "1")
+    monkeypatch.delenv("NEWSREC_KAGGLE_V2C_DIRECT", raising=False)
+    monkeypatch.setenv("NEWSREC_DASHBOARD_URL", "https://example.org")
+    submissions = {}
+
+    def submit(role, run, minutes, **options):
+        url, key = options["relay"]
+        submissions[options.get("worker", "a")] = (url, {"X-NewsRec-Run":run, "X-NewsRec-Key":key})
+        return 13
+
+    monkeypatch.setattr(jobs.kaggle, "submit", submit)
+    for worker in queue.WORKERS:
+        assert client.post(PREFIX + "/power", headers=AUTH, json=dict(worker=worker, enabled=True)).is_success
+
+    def upload(worker, rows, generation=1, role="v2c"):
+        return client.post(PREFIX + "/jobs", headers=AUTH,
+            data=dict(worker=worker, role=role, dataset="v2c", batch=512, generation=generation),
+            files={"file": ("x.csv", ("articleId,title\n" + rows).encode())})
+
+    return upload, submissions
+
+
+def test_dual_controls_and_reservations(client, postgres, dual, monkeypatch):
+    upload, sessions = dual
+    assert upload("b", "007,An article\n", role="live").status_code == 409
+    assert upload("c", "007,An article\n").status_code == 422
+    assert upload("a", "007,One\n007,Two\n").status_code == 422
+    assert upload("a", "007,First story\n").is_success
+    assert upload("b", "008,Second story\n 007 ,Updated\n").status_code == 409
+    assert set(sessions) == {"a"}
+    assert upload("b", "008,Second story\n").is_success
+    url_a, a = sessions["a"]
+    url_b, b = sessions["b"]
+    assert url_b.endswith("/v2c-relay-b") and url_a.endswith("/v2c-relay")
+    assert client.post(url_a+"/claim", headers=b).status_code == 403
+    assert client.post(url_b+"/claim", headers=a).status_code == 403
+    for url, headers in sessions.values():
+        assert client.post(url+"/claim", headers=headers).is_success
+        assert client.post(url+"/tick", headers=headers, json=dict(running=True)).json()["action"] == "run"
+    assert set(client.get(PREFIX+"/header?activity=true").json()["workers"]) == {"v2c","v2c_b"}
+    activity, unknown = gpu.activity_snapshot()
+    assert not unknown and activity["v2c"]["kaggle_b"]["state"] == "running"
+    command = dict(worker="b", id=b["X-NewsRec-Run"], action="pause")
+    assert client.post(PREFIX+"/jobs/control", headers=AUTH, json=command).is_success
+    assert jobs.status()["job"]["command"] == "run"
+    assert jobs.status()["secondary"]["job"]["command"] == "pause"
+    assert client.post(PREFIX+"/power", headers=AUTH, json=dict(worker="b", enabled=False)).is_success
+    assert client.post(url_b+"/csv", headers=b).status_code == 403
+    assert b"First story" in client.post(url_a+"/csv", headers=a).content
+    assert jobs.status()["enabled"] and not jobs.status()["secondary"]["enabled"]
+    assert client.post(PREFIX+"/power", headers=AUTH, json=dict(enabled=False)).is_success
+    assert client.post(url_a+"/csv", headers=a).status_code == 403
+    versions = []
+    monkeypatch.setattr(jobs.kaggle, "status", lambda *args, worker="a": versions.append(worker) or "CANCELED")
+    for worker in queue.WORKERS:
+        with queue.tx(postgres) as db:
+            job = queue.latest(db, worker)
+        assert job["command"] == "stop" and jobs.reconcile(postgres, job)
+    assert versions == ["a", "b"]
+    with queue.tx(postgres) as db:
+        assert not db.scalar(text("SELECT count(*) FROM public.newsrec_reservations"))
+    jobs.change_power(True, "b")
+    assert upload("b", "007,New file\n").status_code == 409
+
+
+def test_direct_a_and_relay_b(client, postgres, dual, monkeypatch):
+    from api import v2c_direct
+    upload, sessions = dual
+    monkeypatch.setenv("NEWSREC_KAGGLE_V2C_DIRECT", "1")
+    monkeypatch.setattr(jobs, "reachable", lambda url: True)
+    monkeypatch.setattr(v2c_direct, "prepare", lambda engine: None)
+    assert upload("a", "1,First\n").is_success
+    assert upload("b", "2,Second\n").is_success
+    assert sessions["a"][0].endswith("/v2c-direct")
+    url, headers = sessions["b"]
+    assert client.post(url+"/claim", headers=headers).is_success
+    jobs.change_power(False, "b")
+    assert jobs.status()["job"]["command"] == "run"
+
+
+def test_same_corpus_concurrent_publications(client, postgres, dual, monkeypatch):
+    import hashlib
+    import numpy as np
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime, timezone
+    from threading import Barrier, Lock
+    from api import v2c_relay
+    from live_pipline_v2.build import recipe, serialize_row
+    from live_pipline_v2.ingestion import cursor
+
+    upload, sessions = dual
+    payloads = []
+    for worker in queue.WORKERS:
+        assert upload(worker, f"{worker},News {worker}\n").is_success
+        url, headers = sessions[worker]
+        assert client.post(url+"/claim", headers=headers).is_success
+        assert client.post(url+"/tick", headers=headers, json=dict(running=True)).is_success
+        row = dict(id=worker, title="News "+worker, date=datetime(2025,1,1,tzinfo=timezone.utc),
+                   input_hash="a"*64, embedding=np.ones(384))
+        raw = serialize_row(row).encode()
+        assert client.post(url+"/block", headers=headers, content=raw).is_success
+        payloads.append((url, headers, dict(parts=1, input=1, staged=1, recipe=recipe(),
+                                           digest=hashlib.sha256(raw).hexdigest())))
+
+    barrier = Barrier(2, timeout=10)
+    original = v2c_relay.publication_lock
+    rebuilding = Lock()
+    rebuild = v2c_relay.rebuild
+
+    def synchronized(cur, running):
+        barrier.wait()
+        original(cur, running)
+
+    def exclusive(cur, mode):
+        assert rebuilding.acquire(blocking=False)
+        try:
+            return rebuild(cur, mode)
+        finally:
+            rebuilding.release()
+
+    def finish(args):
+        url, headers, body = args
+        return client.post(url+"/publish", headers=headers, json=body)
+
+    monkeypatch.setattr(v2c_relay, "publication_lock", synchronized)
+    monkeypatch.setattr(v2c_relay, "rebuild", exclusive)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(finish, payloads))
+    assert [r.status_code for r in results] == [200, 200], [r.text for r in results]
+    with cursor(postgres) as cur:
+        cur.execute("SELECT id FROM live_pipline_v2.articles ORDER BY id")
+        assert cur.fetchall() == [("a",), ("b",)]
+    status = jobs.status()
+    assert status["job"]["result"] == status["secondary"]["job"]["result"] == "completed"
+
+
+def test_relay_cannot_publish_another_workers_article(client, postgres, dual):
+    import hashlib
+    import numpy as np
+    from datetime import datetime, timezone
+    from live_pipline_v2.build import recipe, serialize_row
+
+    upload, sessions = dual
+    assert upload("a", "1,First story\n").is_success
+    assert upload("b", "2,Other story\n").is_success
+    url, headers = sessions["b"]
+    assert client.post(url+"/claim", headers=headers).is_success
+    assert client.post(url+"/tick", headers=headers, json=dict(running=True)).is_success
+    raw = serialize_row(dict(id="1", title="Unexpected", date=datetime(2025,1,1,tzinfo=timezone.utc),
+                             input_hash="a"*64, embedding=np.ones(384))).encode()
+    assert client.post(url+"/block", headers=headers, content=raw).is_success
+    body = dict(parts=1, input=1, staged=1, recipe=recipe(), digest=hashlib.sha256(raw).hexdigest())
+    assert client.post(url+"/publish", headers=headers, json=body).status_code == 409
+    with queue.tx(postgres) as db:
+        assert db.scalar(text("SELECT count(*) FROM live_pipline_v2.articles")) == 0
