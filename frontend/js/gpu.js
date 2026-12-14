@@ -89,9 +89,10 @@ window.GpuDesk = (() => {
   }
 
   async function api(path, body) {
+    const upload = typeof FormData !== 'undefined' && body instanceof FormData;
     const res = await fetch(url() + path, {method: body ? 'POST' : 'GET',
-      headers: {'X-Admin-Token': token(), ...(body ? {'Content-Type': 'application/json'} : {})},
-      body: body && JSON.stringify(body), cache: 'no-store', signal: AbortSignal.timeout(26000)});
+      headers: {'X-Admin-Token': token(), ...(body && !upload ? {'Content-Type': 'application/json'} : {})},
+      body: upload ? body : body && JSON.stringify(body), cache: 'no-store', signal: AbortSignal.timeout(upload ? 300000 : 26000)});
     if (!res.ok) {
       const message = (await res.json().catch(() => ({}))).detail;
       throw new Error(typeof message === 'string' ? message : 'Notebook controls unavailable on this backend.');
@@ -672,6 +673,84 @@ window.GpuDesk = (() => {
   }
 
   let revision = 0;
+  const gpu = id => byId('aws-' + id);
+  let awsState, sending = false, awsRevision = 0, targetKey;
+  function awsError(message) {
+    gpu('error').textContent = gpu('alert').textContent = message;
+  }
+
+  function renderAws() {
+    const data = awsState, job = data?.job, active = job && !job.confirmed;
+    const on = data?.enabled, ready = on && data.quota > 0 && !active && !sending;
+    const quota = data?.quota == null ? 'Quota unavailable' : data.quota === 0
+      ? 'Waiting for AWS GPU quota · L-2F1EB012' : 'GPU quota ' + data.quota;
+    const phase = job?.command === 'stop' ? 'Shutdown requested' : job?.metrics.phase || 'Provisioning';
+    gpu('health').textContent = gpu('state').textContent = !data ? 'AWS status unavailable' :
+      [on ? 'On' : 'Off', quota, active ? phase + ' · ' + data.provider : 'No active job'].join(' · ');
+    gpu('power').textContent = on ? 'Turn off' : active ? 'Retry shutdown' : 'Turn on';
+    gpu('power').disabled = !data || (!on && !active && !data.quota);
+    gpu('stop').disabled = !active && !sending;
+    const targets = report?.power?.targets?.v2c || [];
+    const key = JSON.stringify(targets);
+    if (key !== targetKey) {
+      const old = gpu('target').value;
+      gpu('target').replaceChildren(new Option(targets.length ? 'Choose database' : 'No V2-C database', ''),
+        ...targets.map(t => new Option(t.name + ' · ' + t.id, t.id)));
+      if (targets.some(t => t.id === old)) gpu('target').value = old;
+      else if (targets.length === 1) gpu('target').value = targets[0].id;
+      targetKey = key;
+    }
+    for (const id of ['file','batch','minutes','target']) gpu(id).disabled = !ready;
+    gpu('run').disabled = !ready || !gpu('file').files?.length || !gpu('target').value;
+    gpu('progress').textContent = sending ? 'Uploading and requesting server…' : job ?
+      [job.dataset, new Date(job.created).toLocaleString(), job.minutes + ' min limit',
+       (job.metrics.processed || 0) + ' processed', job.result, job.provider].filter(Boolean).join(' · ') : '';
+  }
+
+  async function syncAws(path = '', body) {
+    const version = ++awsRevision, current = generation;
+    try {
+      const result = await api('/aws' + path, body);
+      if (version !== awsRevision || current !== generation) return;
+      awsState = result;
+      if (body) awsError('');
+      if (path === '/run') gpu('file').value = '';
+    } catch (error) {
+      if (version !== awsRevision || current !== generation) return;
+      if (!body) awsState = null;
+      awsError(error.message);
+    } finally {
+      if (path === '/run') sending = false;
+      if (open && current === generation) renderAws();
+    }
+  }
+
+  if (gpu('panel')) {
+    gpu('open').onclick = () => openData('aws');
+    gpu('settings').onclick = async () => {
+      await window.setAppRole('admin');
+      gpu('panel').scrollIntoView({block:'center'});
+    };
+    gpu('file').onchange = gpu('target').onchange = renderAws;
+    gpu('power').onclick = () => syncAws('/power', {enabled:!awsState.enabled &&
+      !(awsState.job && !awsState.job.confirmed)});
+    gpu('stop').onclick = () => syncAws('/power', {enabled:false});
+    gpu('run').onclick = () => {
+      const minutes = gpu('minutes').value;
+      if (!window.confirm('Start one paid AWS GPU for up to ' + minutes + ' minutes for ' +
+          gpu('target').value + '?')) return;
+      const form = new FormData();
+      form.append('file', gpu('file').files[0]);
+      form.append('dataset', gpu('target').value);
+      form.append('batch', gpu('batch').value);
+      form.append('minutes', minutes);
+      form.append('generation', awsState.generation);
+      sending = true;
+      renderAws();
+      syncAws('/run', form);
+    };
+  }
+
   async function refresh() {
     clearTimeout(timer);
     if (!open || !token()) return;
@@ -684,6 +763,7 @@ window.GpuDesk = (() => {
       disconnected = false;
       if (alive(next.power?.job) && csvRole() !== next.power.job.role) chooseCsv(next.power.job.role);
       report = next;
+      if (!sending && gpu('panel')?.tagName) syncAws();
       draw();
       quota();
     } catch (err) {
@@ -716,7 +796,7 @@ window.GpuDesk = (() => {
     } finally {
       if (current === generation && requestId === revision && open) {
         clearTimeout(timer);
-        timer = setTimeout(refresh, busyB() || alive(report?.power?.job) || report && Object.values(report.roles).some(r => running(r) || r.jobs.length) ? 3500 : 18000);
+        timer = setTimeout(refresh, (awsState?.job && !awsState.job.confirmed) || busyB() || alive(report?.power?.job) || report && Object.values(report.roles).some(r => running(r) || r.jobs.length) ? 3500 : 18000);
       }
     }
   }
@@ -756,6 +836,11 @@ window.GpuDesk = (() => {
     if (open) refresh();
     else {
       report = null;
+      awsState = null;
+      if (gpu('panel')?.tagName) {
+        gpu('file').value = '';
+        renderAws();
+      }
       hideSecondary();
       drawBackend();
       lastQuota = 0;

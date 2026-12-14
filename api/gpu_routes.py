@@ -12,7 +12,7 @@ import requests
 from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile, Form
 from sqlalchemy.exc import SQLAlchemyError
 from api import kaggle_jobs as jobs
-from api import v2c_direct, v2c_relay
+from api import v2c_direct, v2c_relay, aws_jobs
 from db import kaggle_queue as queue
 from pydantic import BaseModel, Field
 
@@ -26,6 +26,7 @@ router = APIRouter(prefix=PREFIX)
 router.include_router(v2c_relay.router)
 router.include_router(v2c_direct.router)
 admin = [Depends(_authorize)]
+router.include_router(aws_jobs.router, dependencies=admin)
 Role = Literal["precompute", "live", "v2c"]
 TERMINAL = {"ended", "failed", "prepared", "expired"}
 _lock = RLock()

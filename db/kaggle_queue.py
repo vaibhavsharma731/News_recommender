@@ -29,6 +29,7 @@ def tx(engine):
 
 
 WORKERS = ("a", "b")
+SLOTS = (*WORKERS, "aws")
 DEFAULT_GPU_WAIT_MINUTES = 120
 # Unqualified so the same cutoff applies to the relay join and the notebook claim.
 CLAIM_DEADLINE_SQL = "created + queue_minutes * interval '1 minute'"
@@ -36,9 +37,9 @@ CLAIM_DEADLINE_SQL = "created + queue_minutes * interval '1 minute'"
 
 def scoped(sql, worker):
     """Keep the original direct writer's grants confined to A's mailbox."""
-    if worker not in WORKERS:
+    if worker not in SLOTS:
         raise ValueError("Invalid Kaggle worker")
-    return sql if worker == "a" else sql.replace("newsrec_", "newsrec_b_")
+    return sql if worker == "a" else sql.replace("newsrec_", f"newsrec_{worker}_")
 
 
 def sql_for(worker):
@@ -49,7 +50,7 @@ def bootstrap(engine):
     with tx(engine) as db:
         db.execute(text("""CREATE TABLE IF NOT EXISTS public.newsrec_reservations (
             worker text PRIMARY KEY, run text NOT NULL, keys bytea NOT NULL)"""))
-        for worker in WORKERS:
+        for worker in SLOTS:
             db.execute(sql_for(worker)("""
           CREATE TABLE IF NOT EXISTS public.newsrec_power (
             id integer PRIMARY KEY CHECK (id=1), enabled boolean NOT NULL DEFAULT false,
@@ -91,6 +92,10 @@ def switch(engine, enabled, worker=None):
     # A legacy global Off must shut down both queues, including uploads in flight.
     targets = (worker,) if worker else (("a",) if enabled else WORKERS)
     with tx(engine) as db:
+        if worker == "aws":
+            # Off can race the serialized SageMaker create call.
+            db.execute(text("SET LOCAL statement_timeout = '20s'"))
+            db.execute(text("SET LOCAL lock_timeout = '18s'"))
         for slot in targets:
             sql = sql_for(slot)
             power(db, True, slot)
@@ -107,15 +112,18 @@ def reserved_keys(packed):
 
 def reserve(db, worker, fields, keys):
     # Both admissions hold A's power lock. A legacy in-flight run may have no manifest.
-    other = latest(db, "b" if worker == "a" else "a")
-    if (other and not other["confirmed"] and other["role"] == "v2c" and other["bytes"]
-            and other["dataset"] == fields["dataset"]):
-        packed = db.scalar(text("SELECT keys FROM public.newsrec_reservations WHERE run=:run"),
-                           dict(run=other["id"]))
-        if not packed:
-            raise Conflict("Wait for the earlier V2-C job to finish before sharing its database.")
-        if not keys.isdisjoint(reserved_keys(packed)):
-            raise Conflict("These CSVs share article IDs. Choose disjoint files or wait for the other job.")
+    for peer in SLOTS:
+        if peer == worker:
+            continue
+        other = latest(db, peer)
+        if (other and not other["confirmed"] and other["role"] == "v2c" and other["bytes"]
+                and other["dataset"] == fields["dataset"]):
+            packed = db.scalar(text("SELECT keys FROM public.newsrec_reservations WHERE run=:run"),
+                               dict(run=other["id"]))
+            if not packed:
+                raise Conflict("Wait for the earlier V2-C job to finish before sharing its database.")
+            if not keys.isdisjoint(reserved_keys(packed)):
+                raise Conflict("These CSVs share article IDs. Choose disjoint files or wait for the other job.")
     db.execute(text("""INSERT INTO public.newsrec_reservations VALUES (:worker,:run,:keys)
         ON CONFLICT (worker) DO UPDATE SET run=excluded.run, keys=excluded.keys"""),
         dict(worker=worker, run=fields["id"], keys=b"".join(keys)))
@@ -127,7 +135,7 @@ def stage(engine, fields, stream, generation, worker="a", article_keys=None):
     # can revoke an upload even if it was turned back on during the transfer.
     with tx(engine) as db:
         if db.scalar(sql("SELECT count(*) FROM public.newsrec_runs WHERE confirmed IS NULL")):
-            raise Conflict("Wait for Kaggle to confirm the previous shutdown.")
+            raise Conflict("Wait for the provider to confirm the previous shutdown.")
         db.execute(sql("""INSERT INTO public.newsrec_runs
             (id,role,dataset,target,split,batch,minutes,bytes,digest,transport,queue_minutes)
             VALUES (:id,:role,:dataset,:target,:split,:batch,:minutes,:bytes,:digest,:transport,:queue_minutes)"""),
@@ -141,7 +149,7 @@ def stage(engine, fields, stream, generation, worker="a", article_keys=None):
             db.execute(sql("INSERT INTO public.newsrec_payload VALUES (:id,:part,:body)"),
                        dict(id=fields["id"], part=part, body=chunk))
             part += 1
-        if article_keys and worker == "b":
+        if article_keys and worker != "a":
             power(db, True, "a")
         gate = power(db, True, worker)
         if not gate["enabled"] or generation != gate["generation"]:

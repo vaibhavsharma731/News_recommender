@@ -1,11 +1,13 @@
 ---
 name: newsrec-guide
-description: Use for questions or changes about the Indian Express NewsRec news recommender, including its local or Render deployment, Kaggle and Colab workers, cached and live pipelines, datasets, ranking, feature switches, UI, operations, tests, and historical research. Locate the owning code and distinguish configured, active, offline, and research-only components.
+description: Use for questions or changes about the Indian Express NewsRec news recommender, including its local or Render deployment, AWS GPU, Kaggle and Colab workers, cached and live pipelines, datasets, ranking, feature switches, UI, operations, tests, and historical research. Locate the owning code and distinguish configured, active, offline, and research-only components.
 ---
 
 # NewsRec project guide
 
 Start with the user's symptom or question. Identify the backend (laptop or Render), registered dataset (cached, live or V2-C) and its schema, and the operation (ingest, serve, backfill or benchmark). For Settings → Kaggle power, Computation → Backend processing and Computation → Full Kaggle job start with `deploy/README.md`, `api/gpu_routes.py`, `frontend/js/gpu.js` and `frontend/js/editor.js`. The two Computation tabs select pipelines and destinations independently. The optional model worker uses the backend pipeline. Trace full Kaggle jobs through `api/kaggle_jobs.py` and `deploy/kaggle_job.py`. The deployment guide lists separate Kaggle and Colab files for Precomputation, Live and Live V2-C. For the Live V2-C anchor picker, saved row counts, Computation workflows and production review start with `docs/LIVE_V2C.md`. For the generic Live V2 CLI start with `docs/LIVE_PIPLINE_V2.md`. For V2 comparisons, GLiNER 2.5 trials and the 500 ms target see `docs/LIVE_V2_TRIALS.md`. For V2-A/B/C/D event and narrative clustering, the default decision, refresh and rollback see `docs/LIVE_V2_CLUSTERING.md`. The earlier Precompute worker also uses the name V2.
+
+For AWS GPU, inspect the admin GPU /aws status, processing quota, power generation, job confirmation and V2-C relay publication separately. See api/aws_jobs.py and deploy/aws_gpu.py.
 
 For concurrent Kaggle V2-C imports, identify worker A or B, submission version and corpus. Inspect the top-level power object for A and its secondary field for B. Both use one account. For each job inspect `transport`, the named database and any stop request. Both workers offer the Render relay or a managed direct RDS login when provisioned. Check the pinned Kaggle version for release. See [worker routing](references/architecture.md) and [power and recovery](references/features.md).
 

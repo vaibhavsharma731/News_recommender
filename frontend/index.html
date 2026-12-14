@@ -741,7 +741,27 @@
               <strong>Full Kaggle job</strong>
               <span>Kaggle processes the CSV and sends the results for publication.</span>
             </button>
+            <button type="button" id="data-aws-tab" aria-controls="aws-data" aria-pressed="false">
+              <strong>AWS GPU</strong><span>Live V2-C on a temporary server in Mumbai.</span>
+            </button>
           </div>
+          <section class="kg-card compute-desk" id="aws-data" hidden>
+            <div class="gpu-heading"><div><small>AWS SAGEMAKER · MUMBAI</small><h2>Live V2-C · GPU processing</h2></div>
+              <button class="btn btn-sm" id="aws-settings" type="button">Power settings</button></div>
+            <p id="aws-state" role="status">Checking AWS access…</p>
+            <div class="kg-inputs">
+              <label>Destination database<select id="aws-target"></select></label>
+              <label>Batch size<select id="aws-batch"><option>16</option><option>32</option><option selected>64</option><option>128</option></select></label>
+              <label>Maximum runtime<select id="aws-minutes"><option value="15">15 min</option><option value="30" selected>30 min</option><option value="60">1 hour</option><option value="120">2 hours</option></select></label>
+            </div>
+            <div class="compute-upload">
+              <label>Article CSV<input type="file" accept=".csv,text/csv" id="aws-file" disabled></label>
+              <button type="button" class="btn btn-primary" id="aws-run" disabled>Run paid GPU job</button>
+              <button type="button" class="btn btn-sm" id="aws-stop" disabled>Stop &amp; power off</button>
+            </div>
+            <p>One ml.g4dn.xlarge per run. Startup and model loading take time. Results publish to RDS through Render at completion. Stopping early discards unpublished results.</p>
+            <p id="aws-progress" role="status"></p><p id="aws-error" role="alert"></p>
+          </section>
           <section class="kg-card compute-desk" id="gpu-data" aria-label="Kaggle CSV jobs" hidden>
             <div class="gpu-heading">
               <div><small>WORKER A &middot; CPU + GPU ON KAGGLE</small><h2>Full CSV job <span id="gpu-data-title" role="status">Checking access</span></h2></div>
@@ -1971,6 +1991,14 @@
                   <p id="admin-billing-error" class="admin-error"></p>
                 </section>
 
+                <section class="admin-panel admin-panel-wide" id="aws-panel">
+                  <div class="gpu-heading"><div><small>AWS · MUMBAI · LIVE V2-C</small><h2>GPU power</h2></div>
+                    <div class="gpu-actions"><button class="btn btn-sm" type="button" id="aws-open">Open computation</button>
+                    <button class="btn btn-primary" type="button" id="aws-power" disabled>Checking…</button></div></div>
+                  <p id="aws-health" role="status"></p>
+                  <p>On allows submissions. A paid server starts only when you run a CSV. Off blocks uploads and requests shutdown. Billing can continue until AWS releases the server.</p>
+                  <p id="aws-alert" role="alert"></p>
+                </section>
                 <section id="gpu-desk" class="admin-panel admin-panel-wide" aria-labelledby="gpu-title">
                   <div class="gpu-heading">
                     <div><small>COMPUTATION</small><h2 id="gpu-title">Kaggle power &amp; usage</h2></div>

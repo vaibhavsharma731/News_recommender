@@ -202,3 +202,7 @@ The laptop already had edits in `.env.example`, `frontend/index.html` and `front
 | Research bundle and `models/experimental_ranker/` | The nested ranking results archive contains the same artifact bytes as the repository file. Its SHA-256 was `8d9a7083b61e64c98e7e3f27c62d642cf2cea825c43fcdc333867ac16e39221a`. The manifest, provenance and upstream notebooks describe the draft labels and model selection. File presence and a valid digest establish provenance. Runtime readiness is reported separately. |
 
 For a future live check, use the selected backend's read-only status, dataset and feature endpoints. On a cold start allow a retry. Record the date, origin, role and whether the observation concerns configuration, database contents, model readiness or a particular recommendation. Keep credentials, connection strings, admin tokens and private worker URLs out of the notes.
+
+## 2026-12-14 AWS GPU setup
+
+Verified the private bucket, controller permissions by IAM simulation, and a pending Mumbai processing quota request for one server. A simulated processing job exercised real disposable PostgreSQL, overlapping ID rejection, shutdown, relay claims and publication. No paid GPU runtime or throughput verified.

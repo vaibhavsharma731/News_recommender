@@ -287,9 +287,9 @@ def watch_access():
 def ready(request: Request):
     """Reject a cancelled batch session before it installs any dependencies."""
     route = request.headers.get("X-NewsRec-Route", "")
-    require(route in ("direct", "direct-b", "relay", "relay-b"))
+    require(route in ("direct", "direct-b", "relay", "relay-b", "relay-aws"))
     authorize(request.headers.get("X-NewsRec-Run", ""), request.headers.get("X-NewsRec-Key", ""),
-              direct=route.startswith("direct"), worker="b" if route.endswith("-b") else "a")
+              direct=route.startswith("direct"), worker="aws" if route == "relay-aws" else "b" if route.endswith("-b") else "a")
     return {"ready": True}
 
 

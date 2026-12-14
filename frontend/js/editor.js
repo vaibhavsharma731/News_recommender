@@ -181,6 +181,7 @@ const Editor = (() => {
 
   function bindEvents() {
     document.getElementById('data-backend-tab').onclick = () => route('backend');
+    document.getElementById('data-aws-tab').onclick = () => route('aws');
     document.getElementById('data-kaggle-tab').onclick = () => route('kaggle');
     document.getElementById('data-monitor').onclick = () => window.setAppRole('monitor');
     document.getElementById('backend-role').onchange = event => route('backend', event.target.value);
@@ -447,11 +448,12 @@ const Editor = (() => {
   function route(mode, id, importCsv = false) {
     const view = document.getElementById('editor-view');
     mode ||= view.dataset.compute || 'backend';
-    const kaggle = mode === 'kaggle';
+    const kaggle = mode === 'kaggle' || mode === 'aws';
     view.dataset.compute = mode;
-    document.getElementById('gpu-data').hidden = !kaggle;
+    document.getElementById('gpu-data').hidden = mode !== 'kaggle';
+    document.getElementById('aws-data').hidden = mode !== 'aws';
     document.getElementById('backend-data').hidden = kaggle;
-    for (const name of ['backend','kaggle']) {
+    for (const name of ['backend','kaggle','aws']) {
       document.getElementById('data-' + name + '-tab').setAttribute('aria-pressed', String(mode === name));
     }
     if (!kaggle && id) switchStudio(id === 'precompute' ? 'cached' : id);

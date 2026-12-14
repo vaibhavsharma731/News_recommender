@@ -33,7 +33,7 @@ def model_code(role):
     return source
 
 
-def build(role, run, split, *, relay=None):
+def build(role, run, split, *, relay=None, processing=False):
     if not re.fullmatch("[a-f0-9]{32}", run):
         raise ValueError("Invalid job ID")
     if relay and (role != "v2c" or split):
@@ -51,12 +51,12 @@ def build(role, run, split, *, relay=None):
         out.writestr("model.py", model_code(role))
     encoded = base64.b64encode(archive.getvalue()).decode("ascii")
     code = f"""import base64, io, os, subprocess, sys, tempfile, zipfile
-from kaggle_secrets import UserSecretsClient
 with tempfile.TemporaryDirectory(prefix="newsrec-") as root:
     with zipfile.ZipFile(io.BytesIO(base64.b64decode({encoded!r}))) as bundle:
         bundle.extractall(root)
     def required_secret(label):
         try:
+            from kaggle_secrets import UserSecretsClient
             value = UserSecretsClient().get_secret(label)
             if value and value.strip():
                 return value.strip()
@@ -99,6 +99,10 @@ with tempfile.TemporaryDirectory(prefix="newsrec-") as root:
         raise RuntimeError("NEWSREC_CHILD_EXIT_" + str(result.returncode))
 print("NewsRec job exited.")
 """
+    if processing:
+        if not relay:
+            raise ValueError("AWS requires an HTTPS relay")
+        return ("import torch\nif not torch.cuda.is_available(): raise RuntimeError('GPU unavailable')\n" + code).encode()
     # Kaggle's batch runner needs an explicit kernel even for a single Python cell.
     metadata = {"kernelspec": {"name": "python3", "display_name": "Python 3", "language": "python"}}
     return json.dumps(dict(nbformat=4, nbformat_minor=4, metadata=metadata, cells=[

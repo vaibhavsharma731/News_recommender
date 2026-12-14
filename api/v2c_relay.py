@@ -31,7 +31,7 @@ def require(condition, status=422):
 def authorize(run, token, *, direct=False, worker="a"):
     relay_enabled = jobs.secondary_available()
     sql = queue.sql_for(worker)
-    require(jobs.full() and jobs.available("v2c") and (jobs.managed_direct() if direct else relay_enabled)
+    require((worker == "aws" or jobs.full() and jobs.available("v2c") and (jobs.managed_direct() if direct else relay_enabled))
             and os.getenv("NEWSREC_V2C_ENABLED") == "1", 404)
     require(re.fullmatch("[a-f0-9]{32}", run) and re.fullmatch("[a-f0-9]{64}", token), 401)
     engine = jobs.database()
@@ -196,10 +196,11 @@ def dispatch(engine, job, action, index, raw):
     raise HTTPException(404)
 
 
+@router.post("/jobs/v2c-relay-aws/{action}", include_in_schema=False)
 @router.post("/jobs/v2c-relay-b/{action}", include_in_schema=False)
 @router.post("/jobs/v2c-relay/{action}", include_in_schema=False)
 async def relay(request: Request, action: str, index: int = 0):
-    worker = "b" if "/v2c-relay-b/" in request.url.path else "a"
+    worker = "aws" if "/v2c-relay-aws/" in request.url.path else "b" if "/v2c-relay-b/" in request.url.path else "a"
     engine, job = await run_in_threadpool(authorize, request.headers.get("X-NewsRec-Run", ""),
                                          request.headers.get("X-NewsRec-Key", ""), worker=worker)
     limit = MAX_BLOCK if action == "block" else 512 * 1024 if action == "hashes" else 16384
