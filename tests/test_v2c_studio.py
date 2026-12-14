@@ -189,6 +189,7 @@ def test_kaggle_relay_roundtrip_and_revocation(local, monkeypatch, tmp_path):
 
 def test_managed_direct_writer(local, monkeypatch, tmp_path):
     import io
+    from pathlib import Path
     import config
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(config, "KAGGLE_CHILD", True)
@@ -206,6 +207,10 @@ def test_managed_direct_writer(local, monkeypatch, tmp_path):
         cur.execute(INDEX)
         cur.execute("SELECT 1 FROM pg_roles WHERE rolname=%s", (name,))
         assert cur.fetchone() is None
+    jobs.database()
+    with cursor(engine) as cur:
+        setup = Path(direct.__file__).resolve().parents[1] / "deploy/rds/setup_v2c_writer.sql"
+        cur.execute(setup.read_text(encoding="utf-8"))
     for flag in ("NEWSREC_KAGGLE_JOBS", "NEWSREC_KAGGLE_V2C", "NEWSREC_V2C_ENABLED",
                  "NEWSREC_KAGGLE_V2C_DIRECT"):
         monkeypatch.setenv(flag, "1")
@@ -245,6 +250,8 @@ def test_managed_direct_writer(local, monkeypatch, tmp_path):
                 assert other.url.username == name and other.url.password not in str(jobs.status())
                 with cursor(other) as cur:
                     cur.execute("SELECT has_table_privilege('public.newsrec_v2c_access','SELECT')")
+                    assert cur.fetchone() == (False,)
+                    cur.execute("SELECT has_schema_privilege('newsrec_v2c_admin','USAGE')")
                     assert cur.fetchone() == (False,)
                 if mode == "off":
                     jobs.change_power(False)

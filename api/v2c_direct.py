@@ -78,17 +78,13 @@ def writer(engine):
     return "newsrec_v2c_writer_" + hashlib.sha256(engine.url.database.encode()).hexdigest()[:12]
 
 
-def verify_role(cur, name, create=False):
+def verify_role(cur, name):
     cur.execute("""SELECT shobj_description(oid,'pg_authid'), rolsuper OR rolcreaterole
                    OR rolcreatedb OR rolreplication OR rolbypassrls OR rolinherit
                    OR EXISTS(SELECT FROM pg_auth_members WHERE member=pg_roles.oid)
                    FROM pg_roles WHERE rolname=%s""", (name,))
     row = cur.fetchone()
-    if row is None and create:
-        role = sql.Identifier(name)
-        cur.execute(sql.SQL("CREATE ROLE {} NOLOGIN NOINHERIT CONNECTION LIMIT 5").format(role))
-        cur.execute(sql.SQL("COMMENT ON ROLE {} IS %s").format(role), (MARK,))
-    elif row != (MARK, False):
+    if row != (MARK, False):
         raise PermissionError("Unmanaged or privileged database role")
 
 
@@ -102,16 +98,19 @@ def provision(engine):
         if db.scalar(text(f"SELECT count(*) FROM {ACCESS}")):
             raise HTTPException(409, "Wait for the previous V2-C network rule to close.")
         with db.connection.cursor() as cur:
-            verify_role(cur, name, create=True)
+            verify_role(cur, name)
+            cur.execute("""SELECT has_function_privilege(
+                'newsrec_v2c_admin.rotate_writer(text,timestamptz)', 'EXECUTE')""")
+            if not cur.fetchone()[0]:
+                raise PermissionError("Missing V2-C writer function permission")
             cur.execute(sql.SQL("""
-                GRANT CONNECT, TEMPORARY ON DATABASE {database} TO {role};
-                GRANT USAGE ON SCHEMA public, live_pipline_v2 TO {role};
+                GRANT USAGE ON SCHEMA live_pipline_v2 TO {role};
                 GRANT SELECT, UPDATE (changed) ON public.newsrec_power TO {role};
                 GRANT SELECT, UPDATE ON public.newsrec_runs, live_pipline_v2.state TO {role};
                 GRANT SELECT, DELETE ON public.newsrec_payload TO {role};
                 GRANT SELECT, INSERT, UPDATE ON live_pipline_v2.articles TO {role};
                 GRANT SELECT, INSERT, DELETE ON live_pipline_v2.postings TO {role}
-            """).format(database=sql.Identifier(engine.url.database), role=role))
+            """).format(role=role))
 
 
 def prepare(engine):
@@ -126,7 +125,7 @@ def prepare(engine):
         raise
     except Exception as exc:
         log.warning("V2-C writer setup failed (%s)", type(exc).__name__)
-        raise HTTPException(409, "Check CREATEROLE and the primary owner's V2-C grants.") from None
+        raise HTTPException(409, "Check deploy/rds/setup_v2c_writer.sql and V2-C table ownership.") from None
 
 
 def lock_job(db, run):
@@ -155,8 +154,7 @@ def issue(engine, run, ip):
         with db.connection.cursor() as cur:
             verify_role(cur, name)
             verifier = encrypt_password(password, name, cur, algorithm="scram-sha-256")
-            cur.execute(sql.SQL("ALTER ROLE {} LOGIN PASSWORD %s VALID UNTIL %s").format(sql.Identifier(name)),
-                        (verifier, row["deadline"].isoformat()))
+            cur.execute("SELECT newsrec_v2c_admin.rotate_writer(%s,%s)", (verifier, row["deadline"]))
         ingress(row, True)
     # Never forward credentials or URL query parameters from the primary owner.
     return URL.create("postgresql+psycopg2", name, password, engine.url.host,
@@ -184,8 +182,7 @@ def cleanup(engine, run=None):
         with db.connection.cursor() as cur:
             name = writer(engine)
             verify_role(cur, name)
-            cur.execute(sql.SQL("ALTER ROLE {} NOLOGIN PASSWORD NULL").format(sql.Identifier(name)))
-            cur.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename=%s", (name,))
+            cur.execute("SELECT newsrec_v2c_admin.rotate_writer(NULL,NULL)")
         if closed:
             db.execute(text(f"DELETE FROM {ACCESS} WHERE run=:run"), {"run": row["run"]})
     if not closed:

@@ -1,6 +1,6 @@
 # Project file catalog
 
-349 application, operations, research, configuration and local artifact paths.
+350 application, operations, research, configuration and local artifact paths.
 Paths are relative to the project root. The catalog omits the navigator itself. The lookup can enumerate installed dependencies, model caches, bytecode and Git internals by filename with --files and --all-files.
 
 ## Repository root
@@ -243,6 +243,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | --- | --- |
 | deploy/rds/create_reader.sql | Reader-role privileges for an RDS deployment. |
 | deploy/rds/preflight.sql | Check export readiness, including Live search rows and optional entity consistency. |
+| deploy/rds/setup_v2c_writer.sql | One-time V2-C writer provisioning and bounded password rotation for the queue owner. |
 
 ## docs
 

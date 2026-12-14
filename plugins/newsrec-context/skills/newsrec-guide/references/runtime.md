@@ -1,5 +1,9 @@
 # Runtime observations and evidence
 
+## RDS role provisioning, 14 December 2026
+
+The hosted backend owns the queue and corpus tables and lacks CREATEROLE. Its first managed-direct preflight was rejected before submission. The primary owner installed the restricted rotation function and tested enabling and disabling the dedicated role in one transaction. The operator rule was removed and the writer was left disabled. The Render account retained its existing role attributes.
+
 ## Direct RDS setup, 14 December 2026
 
 The optional HTTPS relay passed a private Kaggle CPU check on Render at `b9addad`. A separate CPU probe reached the primary PostgreSQL server after a temporary single-IP rule was added. The probe rule was removed and verified absent. A second, empty ingress group was attached to the same instance. The Render identity received ingress and revoke rights on that group alone. A disposable PostgreSQL check exercised the dedicated writer login, replay rejection, two stubbed articles and power-off.
