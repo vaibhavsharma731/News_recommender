@@ -29,8 +29,8 @@ def require(condition, status=422):
         raise HTTPException(status, "Invalid or inactive V2-C job request.")
 
 
-def authorize(run, token):
-    require(jobs.full() and jobs.available("v2c") and jobs.use_relay()
+def authorize(run, token, *, direct=False):
+    require(jobs.full() and jobs.available("v2c") and (jobs.managed_direct() if direct else jobs.use_relay())
             and os.getenv("NEWSREC_V2C_ENABLED") == "1", 404)
     require(re.fullmatch("[a-f0-9]{32}", run) and re.fullmatch("[a-f0-9]{64}", token), 401)
     engine = jobs.database()
@@ -44,7 +44,8 @@ def authorize(run, token):
               AND now() < CASE WHEN r.claimed IS NULL THEN r.created + interval '30 minutes'
                                ELSE r.claimed + r.minutes * interval '1 minute' END
         """), dict(id=run)).mappings().first()
-    require(row and hmac.compare_digest(bytes(row["body"]), hashlib.sha256(token.encode()).digest())
+    key = ("direct:" if direct else "") + token
+    require(row and hmac.compare_digest(bytes(row["body"]), hashlib.sha256(key.encode()).digest())
             and row["target"] == queue.fingerprint(engine.url), 403)
     return engine, row
 

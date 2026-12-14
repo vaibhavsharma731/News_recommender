@@ -12,6 +12,41 @@ import threading
 from time import monotonic, sleep
 
 
+def direct_database(run):
+    import ipaddress
+    import requests
+    from sqlalchemy.engine import make_url
+
+    origin = os.environ.pop("NEWSREC_RELAY_URL")
+    token = os.environ.pop("NEWSREC_RELAY_KEY")
+    if not origin.startswith("https://"):
+        raise ValueError("HTTPS required")
+    response = requests.get("https://checkip.amazonaws.com/", timeout=8, allow_redirects=False)
+    response.raise_for_status()
+    ip = str(ipaddress.IPv4Address(response.text.strip()))
+    response = requests.post(origin, headers={"X-NewsRec-Run": run, "X-NewsRec-Key": token,
+                                              "X-NewsRec-Address": ip}, timeout=35, allow_redirects=False)
+    if response.status_code != 200:
+        raise RuntimeError("Direct access unavailable")
+    url = make_url(response.json()["url"])
+    if not url.host.endswith(".rds.amazonaws.com") or not url.username.startswith("newsrec_v2c_writer_"):
+        raise ValueError("Expected a dedicated RDS writer")
+    os.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)
+    secure_database("DATABASE_URL")
+    # New AWS ingress can take a few seconds to propagate. Verify TLS and
+    # login before the worker makes its single, non-repeatable queue claim.
+    import psycopg2
+    for attempt in range(5):
+        try:
+            dsn = make_url(os.environ["DATABASE_URL"]).set(drivername="postgresql")
+            psycopg2.connect(dsn.render_as_string(hide_password=False), connect_timeout=4).close()
+            return
+        except psycopg2.OperationalError:
+            if attempt == 4:
+                raise
+            sleep(2)
+
+
 def secure_database(key):
     import certifi
     import requests
@@ -267,6 +302,11 @@ if __name__ == "__main__":
     os.environ["NEWSREC_KAGGLE_CHILD"] = "1"
     os.environ["NEWSREC_NEURAL"] = "1"
     os.environ["REMOTE_MODEL_TOKEN"] = os.environ["WORKER_TOKEN"] = secrets.token_urlsafe(32)
+    if sys.argv[1] == "v2c" and os.getenv("NEWSREC_RELAY_URL", "").endswith("/v2c-direct"):
+        try:
+            direct_database(sys.argv[2])
+        except Exception:
+            os._exit(23)
     try:
         for name in ("DATABASE_URL", "NEWSREC_CACHED_DATABASE_URL"):
             if name in os.environ:

@@ -12,7 +12,7 @@ import requests
 from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile, Form
 from sqlalchemy.exc import SQLAlchemyError
 from api import kaggle_jobs as jobs
-from api import v2c_relay
+from api import v2c_direct, v2c_relay
 from db import kaggle_queue as queue
 from pydantic import BaseModel, Field
 
@@ -24,6 +24,7 @@ from src import compute_control as control, model_registry
 PREFIX = "/api/admin/control/gpu"
 router = APIRouter(prefix=PREFIX)
 router.include_router(v2c_relay.router)
+router.include_router(v2c_direct.router)
 admin = [Depends(_authorize)]
 Role = Literal["precompute", "live", "v2c"]
 TERMINAL = {"ended", "failed", "prepared", "expired"}
@@ -462,6 +463,8 @@ def job_control(body: JobAction):
             queue.finish(engine, body.id, "stopped", provider="ADMIN_CONFIRMED")
         else:
             queue.command(engine, body.id, "run" if body.action == "resume" else body.action)
+            if body.action == "stop" and jobs.managed_direct():
+                v2c_direct.cleanup(engine, body.id)
     except queue.Conflict as exc:
         raise HTTPException(409, str(exc)) from None
     except SQLAlchemyError:

@@ -35,14 +35,18 @@ def available(role):
 
 
 def use_relay():
-    return os.getenv("NEWSREC_KAGGLE_V2C_RELAY", "1" if os.getenv("RENDER") else "0") == "1"
+    return os.getenv("NEWSREC_KAGGLE_V2C_RELAY") == "1" and not managed_direct()
 
 
-def relay_url():
+def managed_direct():
+    return os.getenv("NEWSREC_KAGGLE_V2C_DIRECT") == "1"
+
+
+def relay_url(direct=False):
     origin = (os.getenv("NEWSREC_DASHBOARD_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").rstrip("/")
     if not re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::\d{1,5})?", origin):
         raise HTTPException(409, "Set NEWSREC_DASHBOARD_URL to the public HTTPS API origin.")
-    return origin + "/api/admin/control/gpu/jobs/v2c-relay"
+    return origin + "/api/admin/control/gpu/jobs/v2c-" + ("direct" if direct else "relay")
 
 
 def database():
@@ -61,6 +65,9 @@ def change_power(enabled):
     global _local_power
     if full():
         queue.switch(database(), enabled)
+        if not enabled and managed_direct():
+            from api.v2c_direct import cleanup
+            cleanup(database())
     else:
         _local_power = enabled
 
@@ -91,6 +98,9 @@ def reconcile(engine, job):
         except Exception:
             status = "UNREACHABLE"
     if status in TERMINAL:
+        if job["role"] == "v2c" and managed_direct():
+            from api.v2c_direct import cleanup
+            cleanup(engine, job["id"])
         metrics = None
         if job["claimed"]:
             close_ingestion(job)
@@ -158,7 +168,8 @@ def status(include_targets=False):
             data = queue.power(db)
             latest = queue.latest(db)
         monitor(engine, latest)
-        data.update(full=True, job=None, v2c=available("v2c"), v2c_relay=use_relay())
+        data.update(full=True, job=None, v2c=available("v2c"), v2c_relay=use_relay(),
+                    v2c_direct=managed_direct())
         if latest:
             job = {k: v for k, v in latest.items() if k not in ("target", "digest")}
             job["check_only"] = queue.is_access_check(job)
@@ -234,7 +245,8 @@ def submit(role, dataset, batch, minutes, generation, upload):
             raise queue.Conflict("Turn Kaggle on in Settings and refresh before starting.")
     split = role == "precompute" and stores.cached_engine is not None
     relay = role == "v2c" and use_relay()
-    if relay and os.getenv("NEWSREC_V2C_ENABLED", "0") != "1":
+    direct = role == "v2c" and managed_direct()
+    if (relay or direct) and os.getenv("NEWSREC_V2C_ENABLED", "0") != "1":
         raise HTTPException(409, "Enable NEWSREC_V2C_ENABLED=1 and prepare V2-C in Settings.")
     with stores.use_store("cached" if split else "live"):
         target = stores.active_engine().url
@@ -258,15 +270,18 @@ def submit(role, dataset, batch, minutes, generation, upload):
                   target=queue.fingerprint(target), split=split, batch=batch, minutes=minutes,
                   bytes=size, digest=digest)
     options = {}
-    if relay:
+    if relay or direct:
         from deploy.kaggle_job import check_v2c
-        url = relay_url()
+        url = relay_url(direct)
         try:
             check_v2c(engine)
         except Exception:
             raise HTTPException(409, "Check the V2-C corpus and primary database permissions in Settings.") from None
+        if direct:
+            from api.v2c_direct import prepare
+            prepare(engine)
         token = secrets.token_hex(32)
-        fields["relay_hash"] = hashlib.sha256(token.encode()).digest()
+        fields["relay_hash"] = hashlib.sha256((("direct:" if direct else "") + token).encode()).digest()
         options["relay"] = (url, token)
     queue.stage(engine, fields, stream, generation)
     with queue.tx(engine) as db:

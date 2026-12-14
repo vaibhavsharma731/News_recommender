@@ -122,6 +122,7 @@ def test_kaggle_relay_roundtrip_and_revocation(local, monkeypatch, tmp_path):
     for name in ("NEWSREC_KAGGLE_JOBS", "NEWSREC_KAGGLE_V2C", "NEWSREC_V2C_ENABLED", "RENDER"):
         monkeypatch.setenv(name, "1")
     monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://relay.example")
+    monkeypatch.setenv("NEWSREC_KAGGLE_V2C_RELAY", "1")
     monkeypatch.delenv("NEWSREC_DASHBOARD_URL", raising=False)
     monkeypatch.setattr(jobs, "monitor", lambda *a: None)
     monkeypatch.setattr(jobs.kaggle, "configured", lambda: True)
@@ -184,6 +185,95 @@ def test_kaggle_relay_roundtrip_and_revocation(local, monkeypatch, tmp_path):
         cur.execute("SELECT title FROM live_pipline_v2.articles")
         assert all("Chennai" in title for title, in cur.fetchall())
     queue.finish(engine, key, "stopped", provider="COMPLETE")
+
+
+def test_managed_direct_writer(local, monkeypatch, tmp_path):
+    import io
+    import config
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(config, "KAGGLE_CHILD", True)
+    from fastapi import UploadFile
+    from sqlalchemy import create_engine
+    from api import gpu_routes as gpu, kaggle_jobs as jobs, v2c_direct as direct
+    from db import connection, kaggle_queue as queue
+    from deploy import kaggle_job as runner
+    from live_pipline_v2.storage import init, INDEX
+
+    engine, _, worker = local
+    name = direct.writer(engine)
+    with cursor(engine) as cur:
+        init(cur, build.recipe())
+        cur.execute(INDEX)
+        cur.execute("SELECT 1 FROM pg_roles WHERE rolname=%s", (name,))
+        assert cur.fetchone() is None
+    for flag in ("NEWSREC_KAGGLE_JOBS", "NEWSREC_KAGGLE_V2C", "NEWSREC_V2C_ENABLED",
+                 "NEWSREC_KAGGLE_V2C_DIRECT"):
+        monkeypatch.setenv(flag, "1")
+    monkeypatch.setenv("NEWSREC_DASHBOARD_URL", "https://direct.example")
+    monkeypatch.setenv("NEWSREC_KAGGLE_V2C_SG", "sg-0123456789abcdef0")
+    monkeypatch.setattr(jobs, "monitor", lambda *a: None)
+    monkeypatch.setattr(jobs, "reachable", lambda url: True)
+    monkeypatch.setattr(jobs.kaggle, "configured", lambda: True)
+    monkeypatch.setattr(jobs.kaggle, "owner", lambda: "test")
+    options, rules = {}, []
+    monkeypatch.setattr(jobs.kaggle, "submit", lambda *a, **kw: options.update(kw) or 9)
+    monkeypatch.setattr(direct, "validate_target", lambda url: None)
+    monkeypatch.setattr(direct, "ingress", lambda row, allow: rules.append((row["ip"], allow)))
+    monkeypatch.setattr(runner, "install", lambda *a: None)
+    monkeypatch.setattr(runner, "serve", lambda *a: None)
+    app = FastAPI()
+    app.include_router(gpu.router)
+    api = TestClient(app)
+    jobs.change_power(True)
+    generation = jobs.status()["generation"]
+    assert jobs.status()["v2c_direct"] and not jobs.status()["v2c_relay"]
+    try:
+        for mode in ("check", "publish", "off"):
+            csv = UploadFile(io.BytesIO(CSV.encode()), filename="demo.csv") if mode == "publish" else None
+            run = jobs.submit("v2c", "v2c", 1, 15, generation, csv)["id"]
+            url, token = options["relay"]
+            headers = {"X-NewsRec-Run": run, "X-NewsRec-Key": token, "X-NewsRec-Address": "8.8.8.8"}
+            assert url.endswith("v2c-direct")
+            assert api.post(url, headers={**headers, "X-NewsRec-Key": "0"*64}).status_code == 403
+            for ip in ("0.0.0.0/0", "127.0.0.1", "10.0.0.1", "224.0.0.1"):
+                assert api.post(url, headers={**headers, "X-NewsRec-Address": ip}).status_code == 422
+            result = api.post(url, headers=headers)
+            assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
+            assert api.post(url, headers=headers).status_code == 403
+            other = create_engine(result.json()["url"])
+            try:
+                assert other.url.username == name and other.url.password not in str(jobs.status())
+                with cursor(other) as cur:
+                    cur.execute("SELECT has_table_privilege('public.newsrec_v2c_access','SELECT')")
+                    assert cur.fetchone() == (False,)
+                if mode == "off":
+                    jobs.change_power(False)
+                else:
+                    with monkeypatch.context() as changes:
+                        changes.setattr(connection, "engine", other)
+                        code = runner.run("v2c", run)
+                    assert code == 0, jobs.status()["job"]["metrics"]
+                    assert jobs.status()["job"]["result"] == "completed"
+                    direct.cleanup(engine)
+            finally:
+                other.dispose()
+            queue.finish(engine, run, "stopped", provider="COMPLETE")
+            with cursor(engine) as cur:
+                cur.execute("SELECT rolcanlogin FROM pg_roles WHERE rolname=%s", (name,))
+                assert cur.fetchone() == (False,)
+            assert rules[-2:] == [("8.8.8.8", True), ("8.8.8.8", False)]
+        assert worker.calls == 2
+    finally:
+        if options:
+            latest = jobs.status()["job"]
+            if latest and not latest["confirmed"]:
+                jobs.change_power(False)
+                queue.finish(engine, latest["id"], "stopped", provider="COMPLETE")
+        with cursor(engine) as cur:
+            cur.execute("SELECT 1 FROM pg_roles WHERE rolname=%s", (name,))
+            if cur.fetchone():
+                cur.execute(f"DROP OWNED BY {name}")
+                cur.execute(f"DROP ROLE {name}")
 
 
 def test_corpus_setup_is_guarded_and_non_destructive(local, monkeypatch):

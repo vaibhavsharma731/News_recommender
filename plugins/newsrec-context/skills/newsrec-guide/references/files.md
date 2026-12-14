@@ -1,6 +1,6 @@
 # Project file catalog
 
-348 application, operations, research, configuration and local artifact paths.
+349 application, operations, research, configuration and local artifact paths.
 Paths are relative to the project root. The catalog omits the navigator itself. The lookup can enumerate installed dependencies, model caches, bytecode and Git internals by filename with --files and --all-files.
 
 ## Repository root
@@ -68,6 +68,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | api/production_server.py | Production ASGI entrypoint with protected editor mutations. |
 | api/server.py | API assembly, database and V2-C availability, Reader recommendations and per-pipeline serving instrumentation. |
 | api/store_routing.py | Select the physical database before opening a session, including on worker threads. |
+| api/v2c_direct.py | NEWSREC_KAGGLE_V2C_DIRECT single-use job access, dedicated PostgreSQL writer and RDS rule cleanup. |
 | api/v2c_relay.py | Job-scoped V2-C HTTPS access, staged results and atomic database publication. |
 
 ## api/recommendations

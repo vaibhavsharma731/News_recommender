@@ -1,5 +1,9 @@
 # Runtime observations and evidence
 
+## Direct RDS setup, 14 December 2026
+
+The optional HTTPS relay passed a private Kaggle CPU check on Render at `b9addad`. A separate CPU probe reached the primary PostgreSQL server after a temporary single-IP rule was added. The probe rule was removed and verified absent. A second, empty ingress group was attached to the same instance. The Render identity received ingress and revoke rights on that group alone. A disposable PostgreSQL check exercised the dedicated writer login, replay rejection, two stubbed articles and power-off.
+
 ## V2-C connection path, 14 December 2026
 
 Render served `4f341de`. Twelve consecutive V2-C status reads succeeded and initialization was repeatable. The primary RDS network rules allow the Render ranges only. The direct notebook secret by itself could not supply that network path. The HTTPS relay passed a local PostgreSQL test with stub inference, two sample articles, reuse on retry and rollback on power-off. The targeted runs passed 108 Python tests, two Node tests and the production import check.

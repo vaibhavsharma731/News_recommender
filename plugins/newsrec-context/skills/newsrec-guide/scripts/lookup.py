@@ -32,6 +32,7 @@ SPECIAL = {
     "docs/LIVE_V2C.md": "Live V2-C setup, random sampling, evaluation, JSON export, controls and performance.",
     "api/gpu_routes.py": "Notebook controls, explicit Start power opt-in, worker and full-job exclusion, verified pairing and header states.",
     "api/kaggle_jobs.py": "Full Kaggle CSV and CPU check admission, NEWSREC_KAGGLE_V2C_RELAY, monitoring and cleanup.",
+    "api/v2c_direct.py": "NEWSREC_KAGGLE_V2C_DIRECT single-use job access, dedicated PostgreSQL writer and RDS rule cleanup.",
     "api/v2c_relay.py": "Job-scoped V2-C HTTPS access, staged results and atomic database publication.",
     "deploy/kaggle_relay.py": "Kaggle V2-C HTTPS client, digest checks, CSV inference and result uploads.",
     "api/kaggle_bundle.py": "Private Python 3 job notebook, reviewed sources, direct database secrets or one-job HTTPS access.",

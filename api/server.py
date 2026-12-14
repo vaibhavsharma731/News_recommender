@@ -121,7 +121,12 @@ async def lifespan(_app: FastAPI):
     except Exception as e:
         _app.state.live_search_cache = {"state": "warmup_failed", "error": str(e)}
         print(f"[Startup] Live search cache warmup skipped: {e}")
-    yield
+    from api.v2c_direct import watch_access
+    stop_access = watch_access()
+    try:
+        yield
+    finally:
+        stop_access.set()
 
 
 app = FastAPI(
