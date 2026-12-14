@@ -392,6 +392,7 @@ def command(body: Command):
 
 
 Worker = Literal["a", "b"]
+Transport = Literal["auto", "direct", "relay"]
 
 
 class Power(BaseModel):
@@ -402,7 +403,7 @@ class Power(BaseModel):
 class JobAction(BaseModel):
     worker: Worker = "a"
     id: str = Field(pattern=r"^[a-f0-9]{32}$")
-    action: Literal["pause", "resume", "stop", "confirm-ended"]
+    action: Literal["pause", "resume", "stop", "confirm-ended", "refresh"]
 
 
 @router.post("/power", dependencies=admin)
@@ -427,6 +428,7 @@ def power(body: Power):
 
 
 class AccessCheck(BaseModel):
+    transport: Transport = "auto"
     worker: Worker = "a"
     role: Literal["v2c"]
     dataset: str = "v2c"
@@ -435,26 +437,27 @@ class AccessCheck(BaseModel):
 
 @router.post("/jobs/check", dependencies=admin)
 def check_database(body: AccessCheck):
-    return _submit(body.role, body.dataset, 1, 10, body.generation, None, body.worker)
+    return _submit(body.role, body.dataset, 1, 10, body.generation, None, body.worker, body.transport)
 
 
 @router.post("/jobs", dependencies=admin)
 def start_job(file: UploadFile, role: Role = Form(...), dataset: str | None = Form(None, max_length=64),
               batch: int = Form(64, ge=1, le=512), minutes: int = Form(60, ge=15, le=720),
-              generation: int = Form(..., ge=0), worker: Worker = Form("a")):
+              generation: int = Form(..., ge=0), worker: Worker = Form("a"),
+              transport: Transport = Form("auto")):
     if dataset is None:
         dataset = "v2c" if role == "v2c" else "default"
-    return _submit(role, dataset, batch, minutes, generation, file, worker)
+    return _submit(role, dataset, batch, minutes, generation, file, worker, transport)
 
 
-def _submit(role, dataset, batch, minutes, generation, file, worker):
+def _submit(role, dataset, batch, minutes, generation, file, worker, transport):
     with _lock:
         if worker in _submitting or control.busy(role) or any(r["state"] not in TERMINAL for r in _runs.values()):
             raise HTTPException(409, "Finish existing jobs and notebook connections first.")
         # Reserve admission without blocking status or emergency power-off during staging.
         _submitting.add(worker)
     try:
-        return jobs.submit(role, dataset, batch, minutes, generation, file, worker)
+        return jobs.submit(role, dataset, batch, minutes, generation, file, worker, transport)
     except queue.Conflict as exc:
         raise HTTPException(409, str(exc)) from None
     except SQLAlchemyError:
@@ -470,6 +473,12 @@ def job_control(body: JobAction):
         raise HTTPException(409, "Full jobs are disabled.")
     try:
         engine = jobs.database()
+        if body.action == "refresh":
+            with queue.tx(engine) as db:
+                job = queue.latest(db, body.worker)
+            if not job or job["id"] != body.id:
+                raise HTTPException(409, "The selected job has changed. Refresh status.")
+            return {"released": bool(job["confirmed"]) or jobs.reconcile(engine, job)}
         if body.action == "confirm-ended":
             with queue.tx(engine) as db:
                 job = queue.latest(db, body.worker)
@@ -481,8 +490,8 @@ def job_control(body: JobAction):
             queue.finish(engine, body.id, "stopped", provider="ADMIN_CONFIRMED", worker=body.worker)
         else:
             queue.command(engine, body.id, "run" if body.action == "resume" else body.action, body.worker)
-            if body.worker == "a" and body.action == "stop" and jobs.managed_direct():
-                v2c_direct.cleanup(engine, body.id)
+            if body.action == "stop" and jobs.managed_direct():
+                v2c_direct.cleanup(engine, body.id, body.worker)
     except queue.Conflict as exc:
         raise HTTPException(409, str(exc)) from None
     except SQLAlchemyError:

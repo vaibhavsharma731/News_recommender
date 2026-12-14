@@ -74,8 +74,19 @@ def ingress(row, allow):
             raise
 
 
-def writer(engine):
-    return "newsrec_v2c_writer_" + hashlib.sha256(engine.url.database.encode()).hexdigest()[:12]
+def secondary_ready(db):
+    # Existing installations keep B on HTTPS until its owner-only setup is applied.
+    return db.scalar(text("""SELECT coalesce(has_function_privilege(
+        to_regprocedure('newsrec_v2c_admin.rotate_writer_b(text,timestamptz)'), 'EXECUTE'), false)"""))
+
+
+def rotation(worker):
+    return {"a": "newsrec_v2c_admin.rotate_writer", "b": "newsrec_v2c_admin.rotate_writer_b"}[worker]
+
+
+def writer(engine, worker="a"):
+    prefix = {"a": "newsrec_v2c_writer_", "b": "newsrec_v2c_writer_b_"}[worker]
+    return prefix + hashlib.sha256(engine.url.database.encode()).hexdigest()[:12]
 
 
 def verify_role(cur, name):
@@ -88,32 +99,34 @@ def verify_role(cur, name):
         raise PermissionError("Unmanaged or privileged database role")
 
 
-def provision(engine):
-    name = writer(engine)
+def provision(engine, worker):
+    name = writer(engine, worker)
+    access = queue.scoped(ACCESS, worker)
     role = sql.Identifier(name)
     with queue.tx(engine) as db:
-        db.execute(text(f"""CREATE TABLE IF NOT EXISTS {ACCESS} (
+        db.execute(text(f"""CREATE TABLE IF NOT EXISTS {access} (
             slot integer PRIMARY KEY CHECK (slot=1), run text UNIQUE NOT NULL,
             ip text NOT NULL, port integer NOT NULL, sg text NOT NULL, deadline timestamptz NOT NULL)"""))
-        if db.scalar(text(f"SELECT count(*) FROM {ACCESS}")):
+        db.execute(text(f"ALTER TABLE {access} ADD COLUMN IF NOT EXISTS opened boolean NOT NULL DEFAULT true"))
+        if db.scalar(text(f"SELECT count(*) FROM {access}")):
             raise HTTPException(409, "Wait for the previous V2-C network rule to close.")
         with db.connection.cursor() as cur:
             verify_role(cur, name)
-            cur.execute("""SELECT has_function_privilege(
-                'newsrec_v2c_admin.rotate_writer(text,timestamptz)', 'EXECUTE')""")
+            cur.execute("SELECT has_function_privilege(%s, 'EXECUTE')",
+                        (rotation(worker) + "(text,timestamptz)",))
             if not cur.fetchone()[0]:
                 raise PermissionError("Missing V2-C writer function permission")
-            cur.execute(sql.SQL("""
+            cur.execute(sql.SQL(queue.scoped("""
                 GRANT SELECT, UPDATE (changed) ON public.newsrec_power TO {role};
                 GRANT SELECT, UPDATE ON public.newsrec_runs TO {role};
                 GRANT SELECT, DELETE ON public.newsrec_payload TO {role}
-            """).format(role=role))
+            """, worker)).format(role=role))
 
 
-def select_corpus(cur, name, run):
+def select_corpus(cur, name, run, worker):
     """Scope the short-lived login to the queued destination while holding the job lock."""
     from live_pipline_v2.datasets import catalog
-    cur.execute("SELECT dataset FROM public.newsrec_runs WHERE id=%s", (run,))
+    cur.execute(queue.scoped("SELECT dataset FROM public.newsrec_runs WHERE id=%s", worker), (run,))
     dataset, = cur.fetchone()
     role = sql.Identifier(name)
     targets = {entry["id"]: entry["schema"] for entry in catalog(cur)}
@@ -140,61 +153,91 @@ def select_corpus(cur, name, run):
         provision(cur, targets[dataset], role)
 
 
-def prepare(engine):
+def prepare(engine, worker="a"):
     try:
         validate_target(engine.url)
     except Exception:
         raise HTTPException(409, "Check the primary RDS endpoint and dedicated V2-C security group.") from None
     try:
-        cleanup(engine)
-        provision(engine)
+        cleanup(engine, worker=worker)
+        provision(engine, worker)
     except HTTPException:
         raise
     except Exception as exc:
         log.warning("V2-C writer setup failed (%s)", type(exc).__name__)
-        raise HTTPException(409, "Check deploy/rds/setup_v2c_writer.sql and V2-C table ownership.") from None
+        raise HTTPException(409, "Check the worker setup in deploy/rds and V2-C table ownership.") from None
 
 
-def lock_job(db, run):
-    require(queue.power(db, True)["enabled"], 403)
-    require(db.scalar(text("""SELECT id FROM public.newsrec_runs WHERE id=:run AND role='v2c'
+def lock_job(db, run, worker):
+    require(queue.power(db, True, worker)["enabled"], 403)
+    require(db.scalar(queue.sql_for(worker)("""SELECT id FROM public.newsrec_runs WHERE id=:run AND role='v2c'
         AND command='run' AND claimed IS NULL AND finished IS NULL AND confirmed IS NULL
         AND created > now()-interval '30 minutes' FOR UPDATE"""), {"run": run}), 403)
 
 
-def issue(engine, run, ip):
+def shared_rule(db, row, worker):
+    """Serialize changes to the same /32. Two Kaggle VMs can share one NAT."""
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:rule))"),
+               dict(rule=f"newsrec:{row['sg']}:{row['ip']}:{row['port']}"))
+    peer = queue.scoped(ACCESS, "b" if worker == "a" else "a")
+    if not db.scalar(text("SELECT to_regclass(:peer) IS NOT NULL"), {"peer": peer}):
+        return False
+    return db.scalar(text(f"""SELECT EXISTS (SELECT 1 FROM {peer} WHERE sg=:sg AND ip=:ip
+                           AND port=:port AND opened)"""), dict(row))
+
+
+def issue(engine, run, ip, worker="a"):
+    statement = queue.sql_for(worker)
+    access = queue.scoped(ACCESS, worker)
     # Persist the exact cleanup instructions before making an external change.
     with queue.tx(engine) as db:
-        lock_job(db, run)
-        require(db.execute(text("DELETE FROM public.newsrec_payload WHERE run=:run AND part=-1"),
+        lock_job(db, run, worker)
+        require(db.execute(statement("DELETE FROM public.newsrec_payload WHERE run=:run AND part=-1"),
                            {"run": run}).rowcount == 1, 403)
-        db.execute(text(f"""INSERT INTO {ACCESS} SELECT 1,id,:ip,:port,:sg,
-            created + minutes * interval '1 minute' FROM public.newsrec_runs
+        db.execute(statement(f"""INSERT INTO {ACCESS} (slot,run,ip,port,sg,deadline,opened) SELECT 1,id,:ip,:port,:sg,
+            created + minutes * interval '1 minute',false FROM public.newsrec_runs
             WHERE id=:run AND created + minutes * interval '1 minute' > now()"""),
             dict(run=run, ip=ip, port=engine.url.port or 5432, sg=group()))
-    name = writer(engine)
+    name = writer(engine, worker)
     password = secrets.token_urlsafe(36)
     with queue.tx(engine) as db:
-        lock_job(db, run)
-        row = db.execute(text(f"SELECT * FROM {ACCESS} WHERE run=:run FOR UPDATE"),
+        lock_job(db, run, worker)
+        row = db.execute(text(f"SELECT * FROM {access} WHERE run=:run FOR UPDATE"),
                          dict(run=run)).mappings().one()
         with db.connection.cursor() as cur:
             verify_role(cur, name)
-            select_corpus(cur, name, run)
+            # Both slots change ACLs on the same corpus relations and may create
+            # its first checkpoint table. Serialize this short setup, not inference.
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext('newsrec:v2c:writer-bootstrap'))")
+            select_corpus(cur, name, run, worker)
             verifier = encrypt_password(password, name, cur, algorithm="scram-sha-256")
-            cur.execute("SELECT newsrec_v2c_admin.rotate_writer(%s,%s)", (verifier, row["deadline"]))
-        ingress(row, True)
+            cur.execute(f"SELECT {rotation(worker)}(%s,%s)", (verifier, row["deadline"]))
+        if not shared_rule(db, row, worker):
+            ingress(row, True)
+        db.execute(text(f"UPDATE {access} SET opened=true WHERE run=:run"), dict(run=run))
     # Never forward credentials or URL query parameters from the primary owner.
     return URL.create("postgresql+psycopg2", name, password, engine.url.host,
                       engine.url.port or 5432, engine.url.database).render_as_string(hide_password=False)
 
 
-def cleanup(engine, run=None):
-    """Revoke on provider release, Stop, Off or timeout. Retain failed work for retry."""
+def cleanup(engine, run=None, worker=None):
+    """Attempt both revocations even when one AWS request fails."""
+    errors = []
+    for slot in ((worker,) if worker else queue.WORKERS):
+        try:
+            revoke(engine, run, slot)
+        except Exception as exc:
+            errors.append(exc)
+    if errors:
+        raise errors[0]
+
+
+def revoke(engine, run, worker):
+    statement = queue.sql_for(worker)
     with queue.tx(engine) as db:
-        if not db.scalar(text("SELECT to_regclass('public.newsrec_v2c_access') IS NOT NULL")):
+        if not db.scalar(statement("SELECT to_regclass('public.newsrec_v2c_access') IS NOT NULL")):
             return
-        row = db.execute(text(f"""SELECT a.* FROM {ACCESS} a LEFT JOIN public.newsrec_runs r ON r.id=a.run
+        row = db.execute(statement(f"""SELECT a.* FROM {ACCESS} a LEFT JOIN public.newsrec_runs r ON r.id=a.run
             WHERE a.run=:run OR a.deadline<=now() OR r.id IS NULL OR r.command='stop'
                 OR r.finished IS NOT NULL OR r.confirmed IS NOT NULL
                 OR NOT (SELECT enabled FROM public.newsrec_power WHERE id=1)
@@ -202,17 +245,19 @@ def cleanup(engine, run=None):
         if not row:
             return
         # An AWS outage must not keep the login usable.
+        shared = shared_rule(db, row, worker)
         closed = True
         try:
-            ingress(row, False)
+            if not shared:
+                ingress(row, False)
         except Exception:
             closed = False
         with db.connection.cursor() as cur:
-            name = writer(engine)
+            name = writer(engine, worker)
             verify_role(cur, name)
-            cur.execute("SELECT newsrec_v2c_admin.rotate_writer(NULL,NULL)")
+            cur.execute(f"SELECT {rotation(worker)}(NULL,NULL)")
         if closed:
-            db.execute(text(f"DELETE FROM {ACCESS} WHERE run=:run"), {"run": row["run"]})
+            db.execute(statement(f"DELETE FROM {ACCESS} WHERE run=:run"), {"run": row["run"]})
     if not closed:
         raise HTTPException(503, "Writer disabled. Retrying V2-C network cleanup.")
 
@@ -239,17 +284,29 @@ def watch_access():
     return stop
 
 
+@router.post("/jobs/v2c-ready", include_in_schema=False)
+def ready(request: Request):
+    """Reject a cancelled batch session before it installs any dependencies."""
+    route = request.headers.get("X-NewsRec-Route", "")
+    require(route in ("direct", "direct-b", "relay", "relay-b"))
+    authorize(request.headers.get("X-NewsRec-Run", ""), request.headers.get("X-NewsRec-Key", ""),
+              direct=route.startswith("direct"), worker="b" if route.endswith("-b") else "a")
+    return {"ready": True}
+
+
+@router.post("/jobs/v2c-direct-b", include_in_schema=False)
 @router.post("/jobs/v2c-direct", include_in_schema=False)
 def bootstrap(request: Request):
     run = request.headers.get("X-NewsRec-Run", "")
-    engine, _ = authorize(run, request.headers.get("X-NewsRec-Key", ""), direct=True)
+    worker = "b" if request.url.path.endswith("-b") else "a"
+    engine, _ = authorize(run, request.headers.get("X-NewsRec-Key", ""), direct=True, worker=worker)
     ip = address(request.headers.get("X-NewsRec-Address", ""))
     try:
-        url = issue(engine, run, ip)
+        url = issue(engine, run, ip, worker)
     except HTTPException:
         raise
     except Exception as exc:
         log.warning("V2-C access setup failed (%s)", type(exc).__name__)
-        cleanup(engine, run)
+        cleanup(engine, run, worker)
         raise HTTPException(503, "Could not enable the V2-C writer.") from None
     return JSONResponse({"url": url, "checkpoints": jobs.v2c_checkpoints()}, headers={"Cache-Control": "no-store"})

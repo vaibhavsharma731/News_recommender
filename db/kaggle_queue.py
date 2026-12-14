@@ -61,6 +61,9 @@ def bootstrap(engine):
             provider text, claimed timestamptz, started timestamptz,
             heartbeat timestamptz, finished timestamptz, confirmed timestamptz,
             result text, metrics jsonb NOT NULL DEFAULT '{}');
+          ALTER TABLE public.newsrec_runs ADD COLUMN IF NOT EXISTS transport text;
+          ALTER TABLE IF EXISTS public.newsrec_v2c_access
+            ADD COLUMN IF NOT EXISTS opened boolean NOT NULL DEFAULT true;
           CREATE UNIQUE INDEX IF NOT EXISTS newsrec_one_run
             ON public.newsrec_runs ((1)) WHERE confirmed IS NULL;
           CREATE TABLE IF NOT EXISTS public.newsrec_payload (
@@ -122,8 +125,8 @@ def stage(engine, fields, stream, generation, worker="a", article_keys=None):
         if db.scalar(sql("SELECT count(*) FROM public.newsrec_runs WHERE confirmed IS NULL")):
             raise Conflict("Wait for Kaggle to confirm the previous shutdown.")
         db.execute(sql("""INSERT INTO public.newsrec_runs
-            (id,role,dataset,target,split,batch,minutes,bytes,digest)
-            VALUES (:id,:role,:dataset,:target,:split,:batch,:minutes,:bytes,:digest)"""), fields)
+            (id,role,dataset,target,split,batch,minutes,bytes,digest,transport)
+            VALUES (:id,:role,:dataset,:target,:split,:batch,:minutes,:bytes,:digest,:transport)"""), {"transport": None, **fields})
         # Nonnegative parts hold CSV bytes. -1 authorizes this run only and
         # parts below -1 hold staged V2-C results. Stop deletes all three.
         if "relay_hash" in fields:
@@ -146,8 +149,8 @@ def command(engine, run, action, worker="a"):
     sql = sql_for(worker)
     with tx(engine) as db:
         if not db.execute(sql("""UPDATE public.newsrec_runs SET command=:action WHERE id=:id
-            AND confirmed IS NULL AND finished IS NULL AND command<>'stop'
-            AND (:action='stop' OR state='running')"""), dict(id=run, action=action)).rowcount:
+            AND confirmed IS NULL AND finished IS NULL
+            AND (:action='stop' OR (state='running' AND command<>'stop'))"""), dict(id=run, action=action)).rowcount:
             raise Conflict("Job is no longer controllable. Refresh its status.")
         if action == "stop":
             db.execute(sql("DELETE FROM public.newsrec_payload WHERE run=:id"), dict(id=run))
@@ -164,10 +167,11 @@ def claim(engine, run, role, worker="a"):
             dict(id=run, role=role)).mappings().first()
 
 
-def download(engine, job, path):
+def download(engine, job, path, worker="a"):
+    sql = sql_for(worker)
     digest = hashlib.sha256()
     with tx(engine) as db, path.open("wb") as output:
-        parts = db.execution_options(stream_results=True, max_row_buffer=4).execute(text(
+        parts = db.execution_options(stream_results=True, max_row_buffer=4).execute(sql(
             "SELECT body FROM public.newsrec_payload WHERE run=:id AND part>=0 ORDER BY part"), dict(id=job["id"]))
         for body, in parts:
             output.write(body)
@@ -176,7 +180,7 @@ def download(engine, job, path):
     if path.stat().st_size != job["bytes"] or digest.hexdigest() != job["digest"]:
         raise ValueError("Incomplete CSV")
     with tx(engine) as db:
-        db.execute(text("DELETE FROM public.newsrec_payload WHERE run=:id"), dict(id=job["id"]))
+        db.execute(sql("DELETE FROM public.newsrec_payload WHERE run=:id"), dict(id=job["id"]))
 
 
 def tick(engine, run, metrics, running, worker="a"):
@@ -195,8 +199,10 @@ def finish(engine, run, result, metrics=None, provider=None, worker="a"):
     sql = sql_for(worker)
     # A worker exit and Kaggle releasing its accelerator are different events.
     with tx(engine) as db:
-        db.execute(sql("""UPDATE public.newsrec_runs SET result=coalesce(result,:result),
-            metrics=coalesce(CAST(:m AS jsonb),metrics), finished=coalesce(finished,now()),
+        db.execute(sql("""UPDATE public.newsrec_runs SET
+            result=coalesce(result, CASE WHEN command='stop' AND :result='failed' THEN 'stopped' ELSE :result END),
+            metrics=CASE WHEN command='stop' AND :result='failed' THEN metrics
+                         ELSE coalesce(CAST(:m AS jsonb),metrics) END, finished=coalesce(finished,now()),
             state=CASE WHEN CAST(:p AS text) IS NULL THEN 'releasing' ELSE 'ended' END,
             confirmed=CASE WHEN CAST(:p AS text) IS NOT NULL THEN now() END, provider=coalesce(:p,provider)
             WHERE id=:id AND confirmed IS NULL"""),

@@ -242,7 +242,7 @@ test('pipeline selection, provider state, job controls and connection loss', asy
   assert.doesNotMatch(nodes['gpu-k-help'].textContent, /NEWSREC_KAGGLE_DATABASE_URL/);
   assert.match(nodes['gpu-start-hint'].textContent, /Full Kaggle job/);
   await nodes['gpu-check'].onclick();
-  assert.deepEqual(requests.at(-1), {role:'v2c', dataset:'edition', generation:4});
+  assert.deepEqual(requests.at(-1), {role:'v2c', dataset:'edition', transport:'relay', generation:4});
   nodes['gpu-file'].files = [new Blob(['test'])];
   nodes['gpu-file'].onchange();
   assert.equal(nodes['gpu-start-job'].disabled, false);
@@ -274,7 +274,8 @@ test('pipeline selection, provider state, job controls and connection loss', asy
   assert.doesNotMatch(nodes['gpu-count'].textContent, /checkpointed/);
   assert.equal(nodes['gpu-diagnosis'].hidden, true);
 
-  report.power.secondary = {enabled:false, available:true, generation:7, job:null};
+  report.power.relay_available = true;
+  report.power.secondary = {enabled:false, available:true, v2c_direct:true, generation:7, job:null};
   await refresh();
   assert.equal(nodes['gpu-b-desk'].hidden, false);
   assert.equal(nodes['gpu-b-file'].disabled, true);
@@ -284,6 +285,10 @@ test('pipeline selection, provider state, job controls and connection loss', asy
   report.power.job = {role:'v2c', dataset:'edition', state:'running', batch:128, minutes:30,
     created:new Date(0).toISOString(), id:'run-a', metrics:{processed:100}};
   await refresh();
+  assert.equal(nodes['gpu-b-transport'].value, 'direct');
+  assert.equal(nodes['gpu-b-transport'].disabled, false);
+  nodes['gpu-b-transport'].value = 'relay';
+  nodes['gpu-b-transport'].onchange();
   nodes['gpu-b-target'].value = 'edition';
   nodes['gpu-b-target'].onchange();
   nodes['gpu-b-file'].files = [new Blob(['other'])];
@@ -297,7 +302,9 @@ test('pipeline selection, provider state, job controls and connection loss', asy
   assert.equal(requests.at(-1).generation, '7');
   assert.equal(requests.at(-1).dataset, 'edition');
   assert.equal(requests.at(-1).batch, '512');
-  report.power.secondary.job = {...report.power.job, id:'run-b', metrics:{processed:55}};
+  assert.equal(requests.at(-1).transport, 'relay');
+  report.power.secondary.job = {...report.power.job, id:'run-b', version:8, transport:'relay',
+    notebook:'https://www.kaggle.com/code/example/newsrec-live-v2c-b', metrics:{processed:55}};
   await refresh();
   assert.match(nodes['gpu-count'].textContent, /100 processed/);
   assert.match(nodes['gpu-b-count'].textContent, /55 processed/);
@@ -310,6 +317,17 @@ test('pipeline selection, provider state, job controls and connection loss', asy
   report.power.job = null;
   await refresh();
   assert.match(label(), /V2-C B/);
+  assert.equal(nodes['gpu-b-transport'].disabled, true);
+  await nodes['gpu-b-stop-job'].onclick();
+  assert.deepEqual(requests.at(-1), {worker:'b', id:'run-b', action:'stop'});
+  Object.assign(report.power.secondary.job, {command:'stop',state:'stopping',provider:'QUEUED'});
+  await refresh();
+  assert.match(nodes['gpu-b-cancel-link'].textContent, /Cancel v8 on Kaggle/);
+  assert.equal(nodes['gpu-b-cancel-link'].href, report.power.secondary.job.notebook);
+  assert.match(nodes['gpu-b-diagnosis'].textContent, /Active Events/);
+  assert.equal(nodes['gpu-b-release'].hidden, false);
+  await nodes['gpu-b-release'].onclick();
+  assert.deepEqual(requests.at(-1), {worker:'b', id:'run-b', action:'refresh'});
   await nodes['gpu-power'].onclick();
   assert.deepEqual(requests.at(-1), {enabled:false});
   offline = true;

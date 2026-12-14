@@ -74,6 +74,17 @@ with tempfile.TemporaryDirectory(prefix="newsrec-") as root:
         env["DATABASE_URL"] = required_secret("NEWSREC_KAGGLE_DATABASE_URL")
         if {bool(split)}:
             env["NEWSREC_CACHED_DATABASE_URL"] = required_secret("NEWSREC_KAGGLE_CACHED_DATABASE_URL")
+    if {bool(relay)}:
+        import requests
+        origin, route = env["NEWSREC_RELAY_URL"].rsplit("/v2c-", 1)
+        gate = requests.post(origin + "/v2c-ready", headers={{"X-NewsRec-Route": route,
+            "X-NewsRec-Run": {run!r}, "X-NewsRec-Key": env["NEWSREC_RELAY_KEY"]}},
+            allow_redirects=False, timeout=(6, 40))
+        if gate.status_code == 403:
+            print("NewsRec cancelled or expired before startup.")
+            raise SystemExit(0)
+        if gate.status_code != 200:
+            raise RuntimeError("NEWSREC_CHILD_EXIT_22")
     # db.__init__ imports pgvector before the worker can claim a job.
     try:
         subprocess.check_call([sys.executable, "-m", "pip", "install", "-q",

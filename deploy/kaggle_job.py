@@ -159,14 +159,15 @@ def execute(job, path, metrics, *, checkpoints=False):
     return "completed"
 
 
-def check_v2c(engine, dataset="v2c", *, checkpoints=False):
+def check_v2c(engine, dataset="v2c", *, checkpoints=False, worker="a"):
+    from db.kaggle_queue import scoped
     from live_pipline_v2.ingestion import cursor, recipe
     from live_pipline_v2.storage import check_writer
 
     with cursor(engine, dataset) as cur:
         cur.execute("SET LOCAL statement_timeout='10s'")
-        cur.execute("""SELECT has_table_privilege('public.newsrec_payload', 'SELECT')
-                       AND has_table_privilege('public.newsrec_payload', 'DELETE')""")
+        cur.execute(scoped("""SELECT has_table_privilege('public.newsrec_payload', 'SELECT')
+                       AND has_table_privilege('public.newsrec_payload', 'DELETE')""", worker))
         if not cur.fetchone()[0]:
             raise PermissionError("Missing CSV queue privileges")
         check_writer(cur, recipe())
@@ -175,7 +176,9 @@ def check_v2c(engine, dataset="v2c", *, checkpoints=False):
             check_access(cur)
 
 
-def run(role, key, *, checkpoints=False):
+def run(role, key, *, checkpoints=False, worker="a"):
+    from functools import partial
+    from types import SimpleNamespace
     import psutil
     from db import kaggle_queue as queue
     from db.connection import engine, cached_engine
@@ -185,7 +188,10 @@ def run(role, key, *, checkpoints=False):
     if role == "v2c" and os.environ.get("NEWSREC_RELAY_URL"):
         from kaggle_relay import Relay
         relay = Relay(os.environ.pop("NEWSREC_RELAY_URL"), os.environ.pop("NEWSREC_RELAY_KEY"), key)
-    transport = relay or queue
+    transport = relay or SimpleNamespace(**{
+        name: partial(getattr(queue, name), worker=worker)
+        for name in ("claim", "download", "tick", "finish")
+    })
     try:
         job = transport.claim(engine, key, role)
     except Exception:
@@ -212,7 +218,7 @@ def run(role, key, *, checkpoints=False):
                 metrics["phase"] = "Checking V2-C access"
                 try:
                     if not relay:
-                        check_v2c(engine, job["dataset"], checkpoints=checkpoints)
+                        check_v2c(engine, job["dataset"], checkpoints=checkpoints, worker=worker)
                 except Exception:
                     metrics["hint"] = ("Prepare the V2-C corpus in Settings and check the Kaggle login’s "
                                        "queue, V2-C table and temporary table permissions.")
@@ -293,7 +299,13 @@ def run(role, key, *, checkpoints=False):
     last = control.snapshot(role)["last"]
     if last:
         metrics["batches"] = last["batches"]
-    transport.finish(engine, key, result, dict(metrics))
+    try:
+        transport.finish(engine, key, result, dict(metrics))
+    except Exception:
+        # Direct Stop can terminate the connection before this last write.
+        # Never leave the child hanging on non-daemon model threads.
+        if not stop.is_set():
+            raise
     return int(result == "failed")
 
 
@@ -309,7 +321,9 @@ if __name__ == "__main__":
     os.environ["NEWSREC_NEURAL"] = "1"
     os.environ["REMOTE_MODEL_TOKEN"] = os.environ["WORKER_TOKEN"] = secrets.token_urlsafe(32)
     checkpoints = False
-    if sys.argv[1] == "v2c" and os.getenv("NEWSREC_RELAY_URL", "").endswith("/v2c-direct"):
+    route = os.getenv("NEWSREC_RELAY_URL", "")
+    worker = "b" if route.endswith("/v2c-direct-b") else "a"
+    if sys.argv[1] == "v2c" and route.endswith(("/v2c-direct", "/v2c-direct-b")):
         try:
             checkpoints = direct_database(sys.argv[2])
         except Exception:
@@ -322,5 +336,8 @@ if __name__ == "__main__":
         os._exit(20)
     # Dedicated child process. A blocked GPU call must not keep a notebook alive
     # through non-daemon model pools after the stop grace period.
-    code = run(*sys.argv[1:], checkpoints=checkpoints)
+    try:
+        code = run(*sys.argv[1:], checkpoints=checkpoints, worker=worker)
+    except Exception:
+        os._exit(21)
     os._exit(code)

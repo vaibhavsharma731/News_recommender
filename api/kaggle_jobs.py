@@ -78,12 +78,12 @@ def database():
 def change_power(enabled, worker=None):
     global _local_power
     if worker == "b" and (not full() or (enabled and not secondary_available())):
-        raise HTTPException(409, "Worker B needs Live V2-C full jobs and the public HTTPS relay.")
+        raise HTTPException(409, "Worker B needs Live V2-C full jobs and a public HTTPS API origin.")
     if full():
         queue.switch(database(), enabled, worker)
-        if not enabled and managed_direct() and worker != "b":
+        if not enabled and managed_direct():
             from api.v2c_direct import cleanup
-            cleanup(database())
+            cleanup(database(), worker=worker)
     else:
         _local_power = enabled
 
@@ -117,9 +117,9 @@ def reconcile(engine, job):
         except Exception:
             status = "UNREACHABLE"
     if status in TERMINAL:
-        if worker == "a" and job["role"] == "v2c" and managed_direct():
+        if job["role"] == "v2c" and managed_direct():
             from api.v2c_direct import cleanup
-            cleanup(engine, job["id"])
+            cleanup(engine, job["id"], worker)
         metrics = None
         if job["claimed"]:
             close_ingestion(job)
@@ -200,9 +200,11 @@ def status(include_targets=False):
             data = queue.power(db)
             latest = queue.latest(db)
             secondary = queue.power(db, worker="b")
+            from api.v2c_direct import secondary_ready
+            secondary["v2c_direct"] = managed_direct() and secondary_ready(db)
             second = queue.latest(db, "b")
         secondary.update(available=secondary_available(), job=job_status(engine, second))
-        data.update(full=True, job=job_status(engine, latest), secondary=secondary, v2c=available("v2c"), v2c_relay=use_relay(),
+        data.update(full=True, relay_available=secondary_available(), job=job_status(engine, latest), secondary=secondary, v2c=available("v2c"), v2c_relay=use_relay(),
                     v2c_direct=managed_direct(), v2c_checkpoints=v2c_checkpoints())
         if include_targets:
             from db.models import Dataset
@@ -295,20 +297,30 @@ def article_keys(stream):
     return keys
 
 
-def submit(role, dataset, batch, minutes, generation, upload, worker="a"):
+def submit(role, dataset, batch, minutes, generation, upload, worker="a", transport="auto"):
     if worker == "b" and (role != "v2c" or not secondary_available()):
-        raise HTTPException(409, "Worker B supports Live V2-C via HTTPS only.")
+        raise HTTPException(409, "Worker B supports Live V2-C full jobs only.")
     sql = queue.sql_for(worker)
     if not full() or not available(role) or not kaggle.configured():
         raise HTTPException(409, "Enable full Kaggle jobs and this pipeline on the backend first.")
     engine = database()
     with queue.tx(engine) as db:
         gate = queue.power(db, worker=worker)
+        from api.v2c_direct import secondary_ready
+        can_direct = role == "v2c" and managed_direct() and (worker == "a" or secondary_ready(db))
         if not gate["enabled"] or generation != gate["generation"]:
             raise queue.Conflict("Turn Kaggle on in Settings and refresh before starting.")
     split = role == "precompute" and stores.cached_engine is not None
-    relay = role == "v2c" and (worker == "b" or use_relay())
-    direct = role == "v2c" and worker == "a" and managed_direct()
+    if transport == "auto":
+        transport = ("direct" if can_direct else "relay" if role == "v2c" and
+                     (worker == "b" or use_relay()) else "manual")
+    elif transport not in ("direct", "relay") or role != "v2c":
+        raise HTTPException(422, "Select a V2-C route only for a Live V2-C job.")
+    relay, direct = transport == "relay", transport == "direct"
+    if direct and not can_direct:
+        raise HTTPException(409, "Direct RDS is unavailable for this worker. Check the dedicated writer setup.")
+    if relay and not secondary_available():
+        raise HTTPException(409, "The V2-C HTTPS relay is unavailable.")
     if (relay or direct) and os.getenv("NEWSREC_V2C_ENABLED", "0") != "1":
         raise HTTPException(409, "Enable NEWSREC_V2C_ENABLED=1 and prepare V2-C in Settings.")
     with stores.use_store("cached" if split else "live"):
@@ -336,7 +348,7 @@ def submit(role, dataset, batch, minutes, generation, upload, worker="a"):
         size, digest = validate_file(upload, role)
         stream = upload.file
     key = uuid4().hex
-    fields = dict(id=key, worker=worker, role=role, dataset=dataset,
+    fields = dict(id=key, worker=worker, role=role, dataset=dataset, transport=transport,
                   target=queue.fingerprint(target), split=split, batch=batch, minutes=minutes,
                   bytes=size, digest=digest)
     keys = article_keys(stream) if role == "v2c" and not check_only else None
@@ -345,12 +357,12 @@ def submit(role, dataset, batch, minutes, generation, upload, worker="a"):
         from deploy.kaggle_job import check_v2c
         url = relay_url(direct) + ("-b" if worker == "b" else "")
         try:
-            check_v2c(engine, dataset)
+            check_v2c(engine, dataset, worker=worker)
         except Exception:
             raise HTTPException(409, "Check the V2-C corpus and primary database permissions in Settings.") from None
         if direct:
             from api.v2c_direct import prepare
-            prepare(engine)
+            prepare(engine, worker)
         token = secrets.token_hex(32)
         fields["relay_hash"] = hashlib.sha256((("direct:" if direct else "") + token).encode()).digest()
         options["relay"] = (url, token)

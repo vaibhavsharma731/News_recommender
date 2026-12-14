@@ -755,6 +755,9 @@
               <label id="gpu-target-label">Destination database
                 <select id="gpu-target" disabled><option>Choose a dataset</option></select>
               </label>
+              <label id="gpu-transport-label" hidden>V2-C result route
+                <select id="gpu-transport" disabled aria-label="Worker A V2-C result route"></select>
+              </label>
               <label>Batch size
                 <select id="gpu-batch"><option>16</option><option>32</option><option selected>64</option><option>128</option><option>256</option><option>512</option></select>
               </label>
@@ -777,7 +780,9 @@
               <div class="gpu-heading"><span id="gpu-throughput"></span>
                 <div class="gpu-actions">
                   <button type="button" class="btn btn-sm" id="gpu-pause-job">Pause</button>
-                  <button type="button" class="btn btn-sm" id="gpu-stop-job">Stop job</button>
+                  <button type="button" class="btn btn-sm kg-stop" id="gpu-stop-job">Stop job</button>
+                  <a class="btn btn-sm kg-stop" id="gpu-cancel-link" target="_blank" rel="noopener noreferrer" hidden>Cancel on Kaggle ↗</a>
+                  <button type="button" class="btn btn-sm" id="gpu-release" hidden>Check release</button>
                 </div>
               </div>
             </div>
@@ -793,6 +798,9 @@
                 <label id="gpu-b-target-label">Destination database
                   <select id="gpu-b-target" disabled><option>Choose a dataset</option></select>
                 </label>
+                <label id="gpu-b-transport-label" hidden>V2-C result route
+                  <select id="gpu-b-transport" disabled aria-label="Worker B V2-C result route"></select>
+                </label>
                 <label>Batch size
                   <select id="gpu-b-batch"><option>16</option><option>32</option><option selected>64</option><option>128</option><option>256</option><option>512</option></select>
                 </label>
@@ -805,7 +813,7 @@
               </div>
               <p id="gpu-b-data-hint">Unlock System Settings to check Kaggle power.</p>
               <div class="gpu-heading kg-route">
-                <span>Kaggle runs the models. Render publishes to RDS. Staged rows expire if the job stops.</span>
+                <span id="gpu-b-db-instructions">Choose a result route before running a database check.</span>
                 <a id="gpu-b-notebook" target="_blank" rel="noopener noreferrer" hidden>Check session &#8599;</a>
               </div>
               <div id="gpu-b-progress" hidden>
@@ -815,7 +823,9 @@
                 <div class="gpu-heading"><span id="gpu-b-throughput"></span>
                   <div class="gpu-actions">
                     <button type="button" class="btn btn-sm" id="gpu-b-pause-job">Pause</button>
-                    <button type="button" class="btn btn-sm" id="gpu-b-stop-job">Stop job</button>
+                    <button type="button" class="btn btn-sm kg-stop" id="gpu-b-stop-job">Stop job</button>
+                    <a class="btn btn-sm kg-stop" id="gpu-b-cancel-link" target="_blank" rel="noopener noreferrer" hidden>Cancel on Kaggle ↗</a>
+                    <button type="button" class="btn btn-sm" id="gpu-b-release" hidden>Check release</button>
                   </div>
                 </div>
               </div>
@@ -1990,7 +2000,7 @@
                     </div>
                     <div id="gpu-b-panel" hidden>
                     <div class="gpu-heading kg-slot" id="gpu-b-controls" hidden>
-                      <div><strong>Worker B &middot; Live V2-C via Render</strong><p id="gpu-b-status" role="status"></p></div>
+                      <div><strong>Worker B &middot; Live V2-C</strong><p id="gpu-b-status" role="status"></p></div>
                       <button type="button" class="kg-switch" id="gpu-b-power" role="switch" aria-checked="false" aria-label="Worker B power" disabled>Off</button>
                     </div>
                     <div class="kg-time">

@@ -415,9 +415,9 @@ def dual(client, postgres, monkeypatch):
     for worker in queue.WORKERS:
         assert client.post(PREFIX + "/power", headers=AUTH, json=dict(worker=worker, enabled=True)).is_success
 
-    def upload(worker, rows, generation=1, role="v2c"):
+    def upload(worker, rows, generation=1, role="v2c", transport="auto"):
         return client.post(PREFIX + "/jobs", headers=AUTH,
-            data=dict(worker=worker, role=role, dataset="v2c", batch=512, generation=generation),
+            data=dict(worker=worker, role=role, dataset="v2c", batch=512, generation=generation, transport=transport),
             files={"file": ("x.csv", ("articleId,title\n" + rows).encode())})
 
     return upload, submissions
@@ -471,7 +471,7 @@ def test_direct_a_and_relay_b(client, postgres, dual, monkeypatch):
     upload, sessions = dual
     monkeypatch.setenv("NEWSREC_KAGGLE_V2C_DIRECT", "1")
     monkeypatch.setattr(jobs, "reachable", lambda url: True)
-    monkeypatch.setattr(v2c_direct, "prepare", lambda engine: None)
+    monkeypatch.setattr(v2c_direct, "prepare", lambda engine, worker: None)
     assert upload("a", "1,First\n").is_success
     assert upload("b", "2,Second\n").is_success
     assert sessions["a"][0].endswith("/v2c-direct")
@@ -556,3 +556,117 @@ def test_relay_cannot_publish_another_workers_article(client, postgres, dual):
     assert client.post(url+"/publish", headers=headers, json=body).status_code == 409
     with queue.tx(postgres) as db:
         assert db.scalar(text("SELECT count(*) FROM live_pipline_v2.articles")) == 0
+
+
+@pytest.mark.parametrize("slot", ["a", "b"])
+def test_select_relay_and_cancel_before_install(client, postgres, dual, monkeypatch, slot):
+    upload, sessions = dual
+    monkeypatch.setenv("NEWSREC_KAGGLE_V2C_DIRECT", "1")
+    if slot == "b":
+        assert upload(slot, "1,First\n", transport="direct").status_code == 409
+    assert upload(slot, "1,First\n", transport="relay").is_success
+    url, headers = sessions[slot]
+    route = url.split("/v2c-")[1]
+    assert route == ("relay-b" if slot == "b" else "relay")
+    ready = PREFIX + "/jobs/v2c-ready"
+    headers["X-NewsRec-Route"] = route
+    assert client.post(ready, headers=headers).is_success
+    assert client.post(ready, headers={**headers, "X-NewsRec-Route": route.replace("relay", "direct")}).status_code == 403
+    command = dict(worker=slot, id=headers["X-NewsRec-Run"], action="stop")
+    for _ in range(2):
+        assert client.post(PREFIX+"/jobs/control", headers=AUTH, json=command).is_success
+    assert client.post(ready, headers=headers).status_code == 403
+    assert client.post(url+"/claim", headers=headers).status_code == 403
+    for status, released in (("QUEUED", False), ("CANCEL_REQUESTED", False), ("CANCEL_ACKNOWLEDGED", True)):
+        def verify(role, version, worker="a"):
+            assert (role, version, worker) == ("v2c", 13, slot)
+            return status
+        monkeypatch.setattr(jobs.kaggle, "status", verify)
+        response = client.post(PREFIX+"/jobs/control", headers=AUTH, json={**command, "action": "refresh"})
+        assert response.json() == {"released": released}
+    with queue.tx(postgres) as db:
+        job = queue.latest(db, slot)
+        assert job["transport"] == "relay" and job["result"] == "stopped" and job["confirmed"]
+
+
+def test_stop_racing_with_provider_status(client, postgres, dual, monkeypatch):
+    upload, sessions = dual
+    assert upload("b", "1,First\n", transport="relay").is_success
+    with queue.tx(postgres) as db:
+        snapshot = queue.latest(db, "b")
+    queue.command(postgres, snapshot["id"], "stop", worker="b")
+    monkeypatch.setattr(jobs.kaggle, "status", lambda *args, **kwargs: "CANCEL_ACKNOWLEDGED")
+    assert jobs.reconcile(postgres, snapshot)
+    with queue.tx(postgres) as db:
+        final = queue.latest(db, "b")
+    assert final["confirmed"] and final["result"] == "stopped" and not final["metrics"]
+
+
+def test_parallel_direct_writer_isolation(client, postgres, dual, monkeypatch, tmp_path):
+    from pathlib import Path
+    from api import v2c_direct as direct
+    from deploy.rds.worker_b import setup_sql
+    from deploy import kaggle_job as runner
+
+    upload, sessions = dual
+    monkeypatch.setenv("NEWSREC_KAGGLE_V2C_DIRECT", "1")
+    monkeypatch.setenv("NEWSREC_KAGGLE_V2C_SG", "sg-0123456789abcdef0")
+    monkeypatch.setattr(direct, "validate_target", lambda u: None)
+    monkeypatch.setattr(jobs, "reachable", lambda u: True)
+    rules = []
+    monkeypatch.setattr(direct, "ingress", lambda row, allow: rules.append((row["ip"], allow)))
+    template = Path(direct.__file__).resolve().parents[1] / "deploy/rds/setup_v2c_writer.sql"
+    with postgres.begin() as db:
+        for worker in queue.WORKERS:
+            assert not db.scalar(text("SELECT 1 FROM pg_roles WHERE rolname=:name"),
+                                 dict(name=direct.writer(postgres, worker)))
+        with db.connection.cursor() as cur:
+            cur.execute(template.read_text(encoding="utf-8"))
+            cur.execute(setup_sql())
+    connections, keys = {}, {}
+    try:
+        assert jobs.status()["secondary"]["v2c_direct"]
+        for slot in queue.WORKERS:
+            assert upload(slot, f"{slot},First\n", transport="direct").is_success
+            url, headers = sessions[slot]
+            assert url.endswith("v2c-direct" + ("-b" if slot == "b" else ""))
+            keys[slot] = headers["X-NewsRec-Run"]
+            headers["X-NewsRec-Address"] = "8.8.8.8"
+            assert client.post(PREFIX+"/jobs/v2c-ready", headers={
+                **headers, "X-NewsRec-Route": url.split("/v2c-")[1]}).is_success
+            response = client.post(url, headers=headers)
+            assert response.is_success, response.status_code
+            assert response.json()["checkpoints"]
+            db = connections[slot] = create_engine(response.json()["url"])
+            assert db.url.username == direct.writer(postgres, slot)
+            with db.begin() as conn:
+                peer = queue.scoped("public.newsrec_payload", "b" if slot == "a" else "a")
+                assert not conn.scalar(text("SELECT has_table_privilege(:peer,'SELECT')"), dict(peer=peer))
+            runner.check_v2c(db, checkpoints=True, worker=slot)
+            job = queue.claim(db, keys[slot], "v2c", slot)
+            path = tmp_path / (slot + ".csv")
+            queue.download(db, job, path, slot)
+            assert path.read_text().endswith(f"{slot},First\n")
+            assert queue.tick(db, keys[slot], {}, True, slot) == "run"
+        assert rules == [("8.8.8.8", True)]
+        assert client.post(PREFIX+"/jobs/control", headers=AUTH, json=dict(
+            worker="b", id=keys["b"], action="stop")).is_success
+        assert queue.tick(connections["a"], keys["a"], {}, True) == "run"
+        with postgres.begin() as db:
+            assert not db.scalar(text("SELECT rolcanlogin FROM pg_roles WHERE rolname=:name"),
+                                 dict(name=direct.writer(postgres, "b")))
+        assert len(rules) == 1
+        jobs.change_power(False)
+        assert rules[-1] == ("8.8.8.8", False)
+    finally:
+        for db in connections.values():
+            db.dispose()
+        jobs.change_power(False)
+        for slot, key in keys.items():
+            queue.finish(postgres, key, "stopped", provider="CANCEL_ACKNOWLEDGED", worker=slot)
+        with postgres.begin() as db:
+            for slot in queue.WORKERS:
+                name = direct.writer(postgres, slot)
+                db.exec_driver_sql(f"DROP OWNED BY {name}")
+                db.exec_driver_sql(f"DROP ROLE {name}")
+            db.exec_driver_sql("DROP FUNCTION newsrec_v2c_admin.rotate_writer_b(text,timestamptz)")

@@ -29,7 +29,7 @@ def require(condition, status=422):
 
 
 def authorize(run, token, *, direct=False, worker="a"):
-    relay_enabled = jobs.secondary_available() if worker == "b" else jobs.use_relay()
+    relay_enabled = jobs.secondary_available()
     sql = queue.sql_for(worker)
     require(jobs.full() and jobs.available("v2c") and (jobs.managed_direct() if direct else relay_enabled)
             and os.getenv("NEWSREC_V2C_ENABLED") == "1", 404)

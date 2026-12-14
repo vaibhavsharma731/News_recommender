@@ -84,3 +84,20 @@
 .kg-route a { color: #20543c; text-decoration:underline; }
 #gpu-b-panel .kg-time { margin-bottom:12px; }
 #gpu-b-job-error, #gpu-b-diagnosis { color:#a33232; }
+
+#gpu-data .kg-inputs label[hidden] { display:none; }
+@media (min-width:1081px) {
+  #gpu-data .kg-inputs:has(select[id$="transport"]):not(:has(label[hidden])) {
+    grid-template-columns: 1fr 1.35fr minmax(210px,1.5fr) .8fr .85fr;
+  }
+}
+@media (min-width:661px) and (max-width:1080px) {
+  #gpu-data .kg-inputs label[id$="transport-label"] { grid-column:1/-1; }
+}
+
+.kg-card .kg-stop { color: #9c2c20; border-color: #df9b8d; background: #fff1ea; }
+.kg-card .kg-stop:hover { color: white; background: #9c2c20; }
+.kg-card .gpu-actions { flex-wrap: wrap; }
+.kg-card :is(#gpu-diagnosis, #gpu-b-diagnosis):not([hidden]) {
+  padding: 10px 14px; background: #fff4df; border-left: 3px solid #c67629; color: #683711;
+}

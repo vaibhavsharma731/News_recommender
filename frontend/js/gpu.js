@@ -134,6 +134,27 @@ window.GpuDesk = (() => {
   const masterOn = p => p?.enabled || p?.secondary?.enabled || false;
   const busyB = () => uploadingB || report?.submitting_b || alive(report?.power?.secondary?.job);
 
+  const routeName = value => ({direct:'Kaggle → RDS', relay:'Kaggle → Render → RDS'}[value] || '');
+  function drawRoute(prefix, power, job, locked, visible) {
+    const select = el(prefix + 'transport');
+    const active = alive(job);
+    const routes = [];
+    if (prefix ? power.secondary.v2c_direct : power.v2c_direct) routes.push('direct');
+    if (power.relay_available ?? (prefix ? power.secondary.available : power.v2c_relay)) routes.push('relay');
+    const chosen = active ? job.transport || (prefix ? 'relay' : routes[0]) :
+      routes.includes(select.value) ? select.value : routes[0];
+    const options = active && chosen ? [chosen] : routes;
+    const signature = options.join(',');
+    if (select.dataset.routes !== signature) {
+      select.replaceChildren(...options.map(key => new Option(routeName(key), key)));
+      select.dataset.routes = signature;
+    }
+    select.value = chosen || '';
+    el(prefix + 'transport-label').hidden = !visible || !options.length;
+    select.disabled = locked || options.length < 2;
+    return visible ? chosen : '';
+  }
+
   function drawPower() {
     const p = report?.power;
     if (!p) return;
@@ -160,7 +181,7 @@ window.GpuDesk = (() => {
     drawSecondary(p, current);
     const mode = p.full ? 'Full jobs start only from Computation and exit after one CSV.'
       : 'Model only. Set NEWSREC_KAGGLE_JOBS=1 on a backend with a reachable database for full CSV jobs.';
-    text('power-detail', p.error || (pending ? 'Open the private notebook to cancel a queued session or verify GPU release.' :
+    text('power-detail', p.error || (stopping ? 'Job access revoked. Open the matching notebook → Active Events → cancel its queued version. Check release in Computation.' :
       mode + (hasB(p) ? ' On enables A. Off stops both workers. Each notebook uses the same account allowance.' :
         ' Off requests shutdown of every managed Kaggle run. Manual sessions and Colab are separate.')));
     drawSession('', p, j, current, other);
@@ -214,8 +235,8 @@ window.GpuDesk = (() => {
     const check = id === 'v2c' && p.full && p.v2c;
     el('check').hidden = !check;
     el('check').disabled = !check || el('file').disabled;
-    const relay = id === 'v2c' && p.v2c_relay;
-    const direct = id === 'v2c' && p.v2c_direct;
+    const route = drawRoute('', p, j, locked, check);
+    const relay = route === 'relay', direct = route === 'direct';
     el('db-setup').hidden = !check;
     el('db-notebook').hidden = !report.roles[id].notebook;
     if (report.roles[id].notebook) el('db-notebook').href = report.roles[id].notebook + (relay || direct ? '' : '/edit');
@@ -243,7 +264,7 @@ window.GpuDesk = (() => {
       other?.started ? seconds((other.ended || report.now) - other.started) : '\u2014');
     const m = j?.metrics || {};
     const lastSeen = j?.heartbeat && Math.max(0, report.now - Date.parse(j.heartbeat) / 1000);
-    text(prefix + 'session', j ? [roles[j.role], j.result || j.state, j.provider, j.version && 'v' + j.version,
+    text(prefix + 'session', j ? [roles[j.role], j.result || j.state, routeName(j.transport), j.provider, j.version && 'v' + j.version,
       j.claimed && 'Worker started ' + date(j.claimed), j.started && 'Compute started ' + date(j.started),
       j.confirmed && 'Closed ' + date(j.confirmed), j.minutes + ' min limit',
       active && j.heartbeat && (lastSeen > 20 ? 'Heartbeat delayed \u00b7 ' : 'Last seen ') + seconds(lastSeen) + ' ago',
@@ -256,15 +277,22 @@ window.GpuDesk = (() => {
     ].filter(Boolean).join(' \u00b7 ') : p.changed ? 'Power changed ' + date(p.changed) : '');
     el(prefix + 'session-link').hidden = !j?.notebook;
     if (j) el(prefix + 'session-link').href = j.notebook;
+    text(prefix + 'session-link', active && j.command === 'stop' ?
+      'Cancel ' + (j.version ? 'v' + j.version + ' ' : '') + 'on Kaggle ↗' : 'Check session ↗');
     el(prefix + 'confirm').hidden = !(active && !j.version && j.command === 'stop' && report.now - Date.parse(j.created)/1000 >= 60);
   }
 
   function drawProgress(prefix, j, id, dataset, current) {
     const active = alive(j), m = j?.metrics || {}, finish = j?.finished || current;
-    el(prefix + 'progress').hidden = !j || j.role !== id || (!active && j.dataset !== dataset);
+    const route = el(prefix + 'transport').value;
+    el(prefix + 'progress').hidden = !j || j.role !== id || (!active &&
+      (j.dataset !== dataset || (j.check_only && j.transport && route && j.transport !== route)));
     if (el(prefix + 'progress').hidden) return;
+    const stopping = active && j.command === 'stop';
+    const version = j.version ? 'v' + j.version : '';
     const name = (j.check_only ? 'V2-C database check' : roles[j.role]) + ' / ' + j.dataset;
-    text(prefix + 'phase', name + ' · ' + (j.result || j.state) + (m.phase ? ' · ' + m.phase : ''));
+    text(prefix + 'phase', [name, routeName(j.transport), version, active && j.provider,
+      stopping ? 'Awaiting Kaggle release' : j.result || j.state, !stopping && m.phase].filter(Boolean).join(' · '));
     const processed = (m.processed ?? m.input ?? 0) + (m.total ? ' / ' + m.total : '');
     const v2cBuild = j.role === 'v2c' && !j.check_only;
     const unit = v2cBuild ? ' processed' + (m.staged != null ? ' · ' + m.staged + ' staged' : '') : ' articles';
@@ -273,13 +301,17 @@ window.GpuDesk = (() => {
     const resumed = protectedRows && m.resumed ? ' · ' + m.resumed.toLocaleString('en-IN') + ' reused from RDS' : '';
     text(prefix + 'count', j.check_only ? 'CPU only' : processed + unit + saved + resumed + ' · ' + (m.batches ?? 0) + ' batches');
     const stopped = v2cBuild && ['stopped', 'failed'].includes(j.result);
-    const hint = m.hint || (stopped && protectedRows
+    const hint = stopping ? (j.claimed ? 'Stop requested. ' : 'CSV revoked before processing. ') +
+      (j.provider === 'CANCEL_REQUESTED' ? 'Kaggle is cancelling this session.' :
+       'Open Kaggle → Active Events at the lower left. Cancel only ' + (version || 'this session') +
+       ' for Worker ' + (prefix ? 'B' : 'A') + ', then check release here.') :
+      m.hint || (stopped && protectedRows
       ? 'Run the same CSV on this database again within 7 days. Matching checkpoints skip inference. Articles appear after publication.'
       : stopped ? 'Staged rows are temporary. Check saved article counts in System settings before retrying.' : '');
     el(prefix + 'diagnosis').hidden = !hint;
     text(prefix + 'diagnosis', hint);
     const bar = el(prefix + 'bar');
-    bar.hidden = !active && j.result !== 'completed';
+    bar.hidden = stopping || !active && j.result !== 'completed';
     bar.max = m.total || 1;
     if (j.result === 'completed') bar.value = bar.max;
     else if (m.total) bar.value = m.processed || 0;
@@ -287,8 +319,17 @@ window.GpuDesk = (() => {
     const elapsed = (Date.parse(finish) - Date.parse(j.started)) / 1000;
     text(prefix + 'throughput', [span(j.created, j.confirmed || current) + ' elapsed',
       elapsed > 0 && m.processed && (m.processed / elapsed).toFixed(1) + ' articles/s',
-      active && !j.check_only && 'Pause holds GPU time for up to 2 min', m.error_type].filter(Boolean).join(' \u00b7 '));
-    el(prefix + 'stop-job').hidden = !active || !!j.finished;
+      active && !stopping && !j.check_only && 'Pause holds GPU time for up to 2 min', m.error_type].filter(Boolean).join(' \u00b7 '));
+    const link = el(prefix + 'cancel-link');
+    link.hidden = !stopping || !j.notebook;
+    if (!link.hidden) {
+      link.href = j.notebook;
+      link.textContent = 'Cancel ' + (version ? version + ' ' : '') + 'on Kaggle ↗';
+    }
+    el(prefix + 'release').hidden = !active || !j.version || !(stopping || j.finished);
+    el(prefix + 'release').disabled = changing;
+    el(prefix + 'stop-job').hidden = stopping || !active || !!j.finished;
+    text(prefix + 'stop-job', 'Stop ' + (prefix ? 'B' : 'A') + (version ? ' · ' + version : ''));
     el(prefix + 'pause-job').hidden = el(prefix + 'stop-job').hidden || !!j.check_only;
     el(prefix + 'pause-job').disabled = changing || !['running', 'paused', 'pausing'].includes(j.state);
     el(prefix + 'stop-job').disabled = changing || j.command === 'stop';
@@ -314,7 +355,7 @@ window.GpuDesk = (() => {
       text(id + '-status', alive(run) ? [roles[run.role], run.dataset, stateName(run.state),
         run.metrics?.phase].filter(Boolean).join(' · ') : slot.enabled ? 'Ready for a CSV' : 'Off');
     }
-    drawSession('b-', {...b, v2c_relay:true}, j, current);
+    drawSession('b-', {...b, v2c_relay:!b.v2c_direct}, j, current);
     el('b-confirm').disabled = changing;
     const targets = p.targets?.v2c || [], select = el('b-target');
     const key = JSON.stringify(targets.map(t => [t.id, t.name]));
@@ -340,6 +381,11 @@ window.GpuDesk = (() => {
       !select.value ? 'Choose a V2-C database before selecting a CSV.' :
       report.roles.v2c.jobs.length || Object.values(report.roles).some(r => running(r))
         ? 'Finish backend processing and model connections before starting a job.' : '';
+    const route = drawRoute('b-', p, j, locked, true);
+    text('b-db-instructions', route === 'direct'
+      ? 'Kaggle writes directly to RDS with its own temporary login.' +
+        (p.v2c_checkpoints ? ' Saves every 10,000 articles and at the end of the CSV.' : '')
+      : 'Kaggle runs the models. Render publishes to RDS. Staged rows expire if the job stops.');
     select.disabled = locked || !targets.length;
     el('b-batch').disabled = el('b-job-limit').disabled = locked;
     el('b-file').disabled = el('b-check').disabled = locked || !!blocked;
@@ -443,6 +489,8 @@ window.GpuDesk = (() => {
   byId('backend-settings').onclick = () => settings(backendRole());
   el('pick').onclick = () => openData('kaggle');
   el('file').onchange = el('job-limit').onchange = drawPower;
+  el('transport').onchange = el('b-transport').onchange = drawPower;
+  const transport = prefix => !prefix && csvRole() !== 'v2c' ? 'auto' : el(prefix + 'transport').value || 'auto';
   el('target').onchange = () => {
     destinations[csvRole()] = el('target').value;
     if (csvRole() === 'v2c') window.V2C?.select(el('target').value);
@@ -462,9 +510,10 @@ window.GpuDesk = (() => {
     drawPower();
   };
   el('b-check').onclick = () => request('/jobs/check', {worker:'b', role:'v2c',
-    dataset:el('b-target').value, generation:report.power.secondary.generation});
+    dataset:el('b-target').value, transport:transport('b-'), generation:report.power.secondary.generation});
   const controlB = action => request('/jobs/control', {worker:'b', id:report.power.secondary.job.id, action});
   el('b-pause-job').onclick = () => controlB(report.power.secondary.job.command === 'pause' ? 'resume' : 'pause');
+  el('b-release').onclick = () => controlB('refresh');
   el('b-stop-job').onclick = () => controlB('stop');
   el('b-confirm').onclick = () => {
     if (confirm('Confirm the private Worker B notebook has ended.')) return controlB('confirm-ended');
@@ -473,16 +522,17 @@ window.GpuDesk = (() => {
     if (el('b-start-job').disabled) return;
     const form = new FormData();
     for (const [key, value] of Object.entries({worker:'b', role:'v2c', dataset:el('b-target').value,
-      batch:el('b-batch').value, minutes:el('b-job-limit').value,
+      transport:transport('b-'), batch:el('b-batch').value, minutes:el('b-job-limit').value,
       generation:report.power.secondary.generation, file:el('b-file').files[0]})) form.append(key, value);
     return request('/jobs', form);
   };
   el('check').onclick = () => {
     if (!el('check').disabled && csvRole() === 'v2c')
-      return request('/jobs/check', {role:'v2c', dataset:el('target').value, generation:report.power.generation});
+      return request('/jobs/check', {role:'v2c', dataset:el('target').value, transport:transport(''), generation:report.power.generation});
   };
   const jobAction = action => request('/jobs/control', {id:currentJob.id, action});
   el('pause-job').onclick = () => jobAction(currentJob.command === 'pause' ? 'resume' : 'pause');
+  el('release').onclick = () => jobAction('refresh');
   el('stop-job').onclick = () => jobAction('stop');
   el('confirm').onclick = () => {
     if (confirm('Confirm you checked the private notebook and the session is no longer running.')) jobAction('confirm-ended');
@@ -491,7 +541,7 @@ window.GpuDesk = (() => {
     if (el('start-job').disabled) return;
     const form = new FormData();
     for (const [key, value] of Object.entries({role:csvRole(), dataset:el('target').value, batch:el('batch').value,
-      minutes:el('job-limit').value, generation:report.power.generation, file:el('file').files[0]})) form.append(key, value);
+      transport:transport(''), minutes:el('job-limit').value, generation:report.power.generation, file:el('file').files[0]})) form.append(key, value);
     return request('/jobs', form);
   };
 

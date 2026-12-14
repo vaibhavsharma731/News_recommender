@@ -143,7 +143,7 @@ def startup_failure(role, version, worker="a"):
         "NEWSREC_CHILD_EXIT_21": "Check access to the primary database, including the network, login and queue permissions.",
         "NEWSREC_CHILD_EXIT_22": "Kaggle could not reach the V2-C job. Check the public HTTPS API origin, power and Render logs.",
         "NEWSREC_CHILD_EXIT_23": "Direct V2-C startup failed. Check notebook internet access, the dedicated security group and writer permissions.",
-        "No kernel name found": "The notebook needs a Python 3 kernel. Submit a new job from Data.",
+        "No kernel name found": "The notebook needs a Python 3 kernel. Submit a new job from Computation.",
     }
     from kagglesdk.kernels.types.kernels_api_service import ApiListKernelSessionOutputRequest
     with client() as api:
