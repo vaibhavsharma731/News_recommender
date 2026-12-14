@@ -141,7 +141,7 @@ def execute(job, path, metrics):
         role = job["role"]
         if role == "v2c":
             from live_pipline_v2.build import build_c
-            metrics.update(build_c(engine, path, job["batch"], progress=metrics.update))
+            metrics.update(build_c(engine, path, job["batch"], progress=metrics.update, dataset_id=job["dataset"]))
         else:
             key = "kg-" + job["id"]
             if role == "live":
@@ -156,11 +156,11 @@ def execute(job, path, metrics):
     return "completed"
 
 
-def check_v2c(engine):
+def check_v2c(engine, dataset="v2c"):
     from live_pipline_v2.ingestion import cursor, recipe
     from live_pipline_v2.storage import check_writer
 
-    with cursor(engine) as cur:
+    with cursor(engine, dataset) as cur:
         cur.execute("SET LOCAL statement_timeout='10s'")
         cur.execute("""SELECT has_table_privilege('public.newsrec_payload', 'SELECT')
                        AND has_table_privilege('public.newsrec_payload', 'DELETE')""")
@@ -206,7 +206,7 @@ def run(role, key):
                 metrics["phase"] = "Checking V2-C access"
                 try:
                     if not relay:
-                        check_v2c(engine)
+                        check_v2c(engine, job["dataset"])
                 except Exception:
                     metrics["hint"] = ("Prepare the V2-C corpus in Settings and check the Kaggle login’s "
                                        "queue, V2-C table and temporary table permissions.")

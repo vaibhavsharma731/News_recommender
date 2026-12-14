@@ -7,12 +7,15 @@ from psycopg2 import sql
 import config
 from src import compute_control, inference_cache
 from . import DIM, VERSION
+from .datasets import DEFAULT, DatasetCursor, schema_for
 from .storage import check_recipe, digest, publish, timestamp, web_url
 
 
 @contextmanager
-def cursor(engine):
-    with engine.begin() as connection, connection.connection.cursor() as cur:
+def cursor(engine, dataset=DEFAULT):
+    schema = schema_for(dataset)
+    with engine.begin() as connection, connection.connection.cursor(cursor_factory=DatasetCursor) as cur:
+        cur.dataset_schema = schema
         yield cur
 
 
@@ -57,7 +60,7 @@ def verify_worker(worker):
     return health
 
 
-def infer(engine, records, worker, *, strict=False, existing=None):
+def infer(engine, records, worker, *, strict=False, existing=None, dataset=DEFAULT):
     from src.entities import extraction_text
 
     pending = {}
@@ -73,7 +76,7 @@ def infer(engine, records, worker, *, strict=False, existing=None):
         row["input_hash"] = digest([row, r["text_embed"], text])
         pending[row["id"]] = (row, r["text_embed"], text)
     if existing is None:
-        with cursor(engine) as cur:
+        with cursor(engine, dataset) as cur:
             check_recipe(cur, recipe())
             cur.execute("SELECT id,input_hash FROM live_pipline_v2.articles WHERE id=ANY(%s)",
                         (list(pending),))

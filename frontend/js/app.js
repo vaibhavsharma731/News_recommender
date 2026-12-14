@@ -46,9 +46,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     ConnectionManager.updateWorkerIndicator(workers, state, backend);
     const provider = backend === 'local' ? 'Local CPU' : remoteGpu ? 'Remote GPU' : 'Remote worker';
     const labels = {
-      off: ['Model Off', 'Enable neural search and ingestion. Live article-to-article retrieval works with models off.'],
+      off: ['Search model off', 'Enable neural search and ingestion. Live article-to-article retrieval works with models off.'],
       loading: ['Starting Model…', 'Connecting to worker or loading local CPU model.'],
-      ready: [provider, 'Embedding model ready on ' + provider + '.'],
+      ready: ['Search · ' + provider, 'Embedding model ready on ' + provider + '.'],
       disabled: ['Light Mode', 'Neural models disabled (NEWSREC_NEURAL=0).'],
       error: ['Retry Model', 'Model loading failed. Check server logs and retry.'],
       unknown: ['Check Status', 'Could not reach server. Click to check model status.'],
@@ -195,7 +195,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       return { title: 'Live V2-C', sourceSelect: null, showDataset: false };
     }
     if (currentRole === 'editor') {
-      return {title:'Data', label:'Dataset', sourceSelect:null, showDataset:false};
+      return {title:'Computation', label:'Dataset', sourceSelect:null, showDataset:false};
     }
     if (currentRole === 'monitor') {
       return { title: 'Monitoring', label: 'Dataset', sourceSelect: null, showDataset: false };
@@ -579,7 +579,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     Overview.bindNavigation(setAppRole);
     btnEmptyGotoEditor?.addEventListener('click', () => setAppRole('editor'));
 
-    // Also sync header when Data Studio switches between Cached & Live
+    // Also sync header when Computation switches between Cached & Live
     const savedRole = localStorage.getItem('app_role');
     const initialRole = ['v2c', 'monitor', 'admin'].includes(savedRole) ? savedRole : (!statusData || statusData.database_empty || statusData.total_articles === 0)
       ? 'overview'

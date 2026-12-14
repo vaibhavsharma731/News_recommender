@@ -6,7 +6,7 @@ window.GpuDesk = (() => {
   const terminal = ['failed', 'ended', 'prepared', 'expired'];
   const running = r => r?.state && !terminal.includes(r.state);
   const byId = id => document.getElementById(id);
-  const role = () => el('worker-role').value;
+  const role = () => byId('backend-role').value;
   const csvRole = () => el('role').value;
   const backendRole = () => byId('backend-role').value;
   const stateName = state => ({ready:'Online', submitting:'Starting', waiting:'Waiting', starting:'Starting',
@@ -20,24 +20,43 @@ window.GpuDesk = (() => {
   let report, timer, open = false, busy = false, workerHealth = {}, live = {}, lastHeader = 0;
   let lastQuota = 0, generation = 0, quotaBusy = false, disconnected = false;
 
+  let powered = null, serverNow = 0, observedAt = 0;
+  const destinations = {};
+  function powerState(value, now) {
+    powered = value;
+    observedAt = Date.now();
+    serverNow = (now || observedAt / 1000) * 1000;
+  }
+
   function drawHeader() {
-    const pill = document.getElementById('worker-live-indicator');
+    const pill = byId('worker-live-indicator');
     if (!pill) return;
     const ids = Object.keys(roles);
     const runs = ids.filter(id => live[id] && !live[id].prepare);
-    const selected = runs.includes(role()) ? role() : runs.find(id => live[id].state === 'ready')
-      || runs[0] || ids.find(id => workerHealth[id]?.online);
+    const selected = runs.find(id => live[id].full_job) || (runs.includes(role()) ? role() :
+      runs.find(id => live[id].state === 'ready') || runs[0] || ids.find(id => workerHealth[id]?.online));
     const describe = id => {
       const r = live[id];
       const provider = providers[r?.provider || workerHealth[id]?.health?.provider] || 'GPU';
-      return [provider, roles[id], stateName(r?.state || 'ready')].join(' · ');
+      const state = r?.state || 'ready';
+      const age = serverNow + Date.now() - observedAt - Date.parse(r?.heartbeat);
+      const work = r?.full_job && ['running','paused','pausing'].includes(state);
+      const stale = work && !(age <= 30000);
+      const online = state === 'ready' || (work && !stale);
+      const hardware = r?.check_only ? 'CPU check' : r?.gpu || r?.metrics?.devices?.length ? 'GPU' : '';
+      const detail = stale ? 'Checking' : [hardware, stateName(state)].filter(Boolean).join(' ');
+      return {label:[provider, roles[id], detail].join(' · '), state:online ? 'online' : 'checking'};
     };
-    const state = live[selected]?.state || (selected ? 'ready' : disconnected ? 'unknown' : 'offline');
-    const label = selected ? describe(selected) : 'GPU · ' + stateName(state);
+    const idle = disconnected || powered == null ? {label:'GPU · Unknown', state:'checking'}
+      : powered ? {label:'Kaggle on · GPU idle', state:'idle'} : {label:'GPU · Offline', state:'offline'};
+    const {label, state} = selected ? describe(selected) : idle;
     pill.textContent = label + (runs.length > 1 ? ' +' + (runs.length - 1) : '');
-    pill.dataset.state = state === 'ready' ? 'online' : ['offline','unknown','unreachable'].includes(state) ? 'offline' : 'checking';
-    pill.title = runs.map(describe).join('\n') || label;
+    pill.dataset.state = state;
+    pill.title = (runs.map(id => describe(id).label).join('\n') || label) +
+      (selected ? ' · Open Computation' : ' · Open Kaggle power in Settings');
     pill.setAttribute('aria-label', pill.title);
+    pill.onclick = () => selected ? (live[selected]?.full_job ? openData('kaggle', selected) : settings(selected))
+      : settings(csvRole(), 'power');
   }
 
   function updateRuns(next) {
@@ -58,7 +77,8 @@ window.GpuDesk = (() => {
       .then(data => {
         if (lastHeader !== requested) return;
         if (!data) workerHealth = {};
-        disconnected = !data;
+        disconnected = !data || !!data.queue_unknown;
+        powerState(data?.kaggle_enabled, data?.now);
         updateRuns(data?.workers || data || {});
         if (document.getElementById('app')?.dataset.desk !== 'monitor') {
           PipelineActivity.badge(data?.states, !data || data.queue_unknown);
@@ -128,7 +148,7 @@ window.GpuDesk = (() => {
       : active ? roles[j.role] + ' \u00b7 ' + j.state : connected.length ? connected.length + ' active notebook(s)'
       : enabled ? 'On · no active job' : 'Off · no active session';
     text('power-status', summary);
-    const mode = p.full ? 'Full jobs start only from Data and exit after one CSV.'
+    const mode = p.full ? 'Full jobs start only from Computation and exit after one CSV.'
       : 'Model only. Set NEWSREC_KAGGLE_JOBS=1 on a backend with a reachable database for full CSV jobs.';
     text('power-detail', p.error || (pending ? 'Open the private notebook to cancel a queued session or verify GPU release.' :
       mode + ' Off requests shutdown of every managed Kaggle run. Manual sessions and Colab are separate.'));
@@ -154,14 +174,22 @@ window.GpuDesk = (() => {
     el('session-link').hidden = !j?.notebook;
     if (j) el('session-link').href = j.notebook;
     el('confirm').hidden = !(active && !j.version && j.command === 'stop' && report.now - Date.parse(j.created)/1000 >= 60);
-    const id = csvRole(), targets = id === 'v2c' ? [{id:'v2c', name:'V2-C corpus'}] : p.targets?.[id] || [];
-    const key = JSON.stringify([id, targets]);
+    const id = csvRole(), targets = p.targets?.[id] || [];
+    const key = JSON.stringify([id, targets.map(t => [t.id, t.name])]);
     if (selectedTargets !== key) {
-      const old = selectedTargets && el('target').value;
-      el('target').replaceChildren(...targets.map(d => new Option(d.name, d.id)));
+      const old = destinations[id];
+      el('target').replaceChildren(...targets.map(d => new Option(d.name + ' · ' + d.id, d.id)));
       if (!targets.length) el('target').replaceChildren(new Option('No dataset available', ''));
       if (targets.some(d => d.id === old)) el('target').value = old;
-      else el('file').value = '';
+      else {
+        el('target').value = targets.length === 1 ? targets[0].id : '';
+        if (targets.length > 1) {
+          el('target').prepend(new Option('Choose a database', ''));
+          el('target').value = '';
+        }
+        el('file').value = '';
+      }
+      if (el('target').value) destinations[id] = el('target').value;
       selectedTargets = key;
     }
     if (active) {
@@ -174,7 +202,7 @@ window.GpuDesk = (() => {
       selectedTargets = '';
     }
     const locked = changing || busy || uploading || report.submitting || !!active;
-    el('create').hidden = !enabled || !p.full || !!locked || !!targets.length;
+    el('create').hidden = !p.full || !!locked;
     const manage = !active && workerId && !locked;
     text('settings', manage ? 'Manage ' + roles[workerId] + ' worker ↗' : 'Kaggle settings ↗');
     el('settings').onclick = () => manage ? settings(workerId) : settings(id, 'power');
@@ -185,11 +213,12 @@ window.GpuDesk = (() => {
       id === 'v2c' && !p.v2c ? 'Set NEWSREC_KAGGLE_V2C=1 to allow remote V2-C writes.' :
       p.local_targets?.includes(id) ? 'Kaggle cannot reach localhost. Connect a remote database in Settings.' :
       !targets.length ? 'Create or connect a dataset for this pipeline first.' :
-      workerId ? 'Stop the ' + roles[workerId] + ' worker in Settings before starting a full job.' :
+      !el('target').value ? 'Choose the destination database before selecting a CSV.' :
+      workerId ? 'Stop the ' + roles[workerId] + ' worker in Backend processing before starting a full job.' :
       Object.values(report.roles).some(r => running(r)) ? 'Wait for notebook setup to finish.' :
       report.roles[id].jobs.length ? 'Wait for backend processing to finish for this pipeline.' : '');
     el('role').disabled = !!locked;
-    el('target').disabled = !!locked || !targets.length || id === 'v2c';
+    el('target').disabled = !!locked || !targets.length;
     el('batch').disabled = el('job-limit').disabled = !!locked;
     el('file').disabled = !!blocked || !!locked;
     const check = id === 'v2c' && p.full && p.v2c;
@@ -212,7 +241,7 @@ window.GpuDesk = (() => {
       (direct ? 'Kaggle → RDS · Temporary writer' : relay ? 'Kaggle → Render → V2-C corpus' : 'Results go directly to the selected database.'));
     el('progress').hidden = !j || j.role !== id || (!active && j.dataset !== el('target').value);
     if (el('progress').hidden) return;
-    const name = j.check_only ? 'V2-C database check' : j.role === 'v2c' ? 'V2-C corpus' : roles[j.role] + ' / ' + j.dataset;
+    const name = (j.check_only ? 'V2-C database check' : roles[j.role]) + ' / ' + j.dataset;
     text('phase', name + ' · ' + (j.result || j.state) + (m.phase ? ' · ' + m.phase : ''));
     text('count', j.check_only ? 'CPU only' : (m.processed ?? m.input ?? 0) + (m.total ? ' / ' + m.total : '') + ' articles · ' + (m.batches ?? 0) + ' batches');
     el('diagnosis').hidden = !m.hint;
@@ -284,18 +313,28 @@ window.GpuDesk = (() => {
       button.click();
       button.scrollIntoView({block:'center'});
     } else {
-      if (target === 'worker') select(id);
       byId(target === 'power' ? 'gpu-power-panel' : 'gpu-desk').scrollIntoView({block:'start'});
     }
   }
 
   async function settings(id, target = 'worker') {
+    if (target === 'worker' && token()) {
+      await openData('backend', id);
+      el('model-controls').open = true;
+      el('model-controls').scrollIntoView({block:'center'});
+      return;
+    }
     await window.setAppRole('admin');
-    pendingSettings = {id, target};
+    pendingSettings = {id, target:target === 'worker' ? 'power' : target};
     focusSettings();
   }
 
-  async function openData(mode, id) {
+  async function openData(mode, id, dataset) {
+    if (dataset && mode === 'kaggle' && !alive(currentJob) && !uploading) {
+      if (destinations[id] !== dataset) el('file').value = '';
+      destinations[id] = dataset;
+      selectedTargets = '';
+    }
     await window.setAppRole('editor');
     if (mode === 'kaggle' && id && id !== csvRole() && !alive(currentJob) && !uploading) chooseCsv(id);
     window.Editor.route(mode, id, mode === 'backend');
@@ -306,14 +345,19 @@ window.GpuDesk = (() => {
   el('create').onclick = () => settings(csvRole(), 'create');
   byId('backend-create').onclick = () => settings(backendRole(), 'create');
   byId('backend-settings').onclick = () => settings(backendRole());
-  el('pick').onclick = () => openData('kaggle', role());
-  el('open').onclick = () => openData('backend', role());
+  el('pick').onclick = () => openData('kaggle');
   el('file').onchange = el('job-limit').onchange = drawPower;
-  el('target').onchange = () => { el('file').value = ''; drawPower(); };
+  el('target').onchange = () => {
+    destinations[csvRole()] = el('target').value;
+    if (csvRole() === 'v2c') window.V2C?.select(el('target').value);
+    el('file').value = '';
+    text('job-error', '');
+    drawPower();
+  };
   el('power').onclick = () => request('/power', {enabled: !report.power.enabled});
   el('check').onclick = () => {
     if (!el('check').disabled && csvRole() === 'v2c')
-      return request('/jobs/check', {role:'v2c', generation:report.power.generation});
+      return request('/jobs/check', {role:'v2c', dataset:el('target').value, generation:report.power.generation});
   };
   const jobAction = action => request('/jobs/control', {id:currentJob.id, action});
   el('pause-job').onclick = () => jobAction(currentJob.command === 'pause' ? 'resume' : 'pause');
@@ -335,8 +379,10 @@ window.GpuDesk = (() => {
     const id = backendRole(), r = report?.roles[id];
     byId('backend-tab-name').textContent = hostName();
     byId('backend-host').textContent = hostName().toUpperCase();
-    const dest = id === 'v2c' ? 'v2c' : byId(id === 'live' ? 'live-active-dataset-select' : 'editor-active-dataset-select').value;
-    byId('backend-create').hidden = !!dest || id === 'v2c';
+    const dest = id === 'v2c' ? byId('backend-v2c-dataset').value : byId(id === 'live' ? 'live-active-dataset-select' : 'editor-active-dataset-select').value;
+    byId('backend-create').hidden = !!dest && id !== 'v2c';
+    el('model-controls').hidden = !token();
+    byId('backend-settings').textContent = token() ? 'Model controls' : 'Unlock settings ↗';
     byId('backend-state').dataset.online = String(r?.state === 'ready' && !r.prepare);
     const job = r?.jobs.find(item => item.dataset === dest) || r?.jobs[0];
     const sample = job || (r?.last && r.last.dataset === dest ? r.last : null);
@@ -346,7 +392,7 @@ window.GpuDesk = (() => {
     if (!sample) return;
     const {processed, total, batches, elapsed} = sample;
     const paused = ['paused', 'pausing'].includes(sample.state);
-    byId('backend-phase').textContent = [!job && 'Last job', roles[id], id !== 'v2c' && sample.dataset, stateName(sample.state), sample.phase].filter(Boolean).join(' · ');
+    byId('backend-phase').textContent = [!job && 'Last job', roles[id], sample.dataset, stateName(sample.state), sample.phase].filter(Boolean).join(' · ');
     byId('backend-count').textContent = (processed ?? 0) + (total ? ' / ' + total : '') + ' articles · ' + batches + ' batches';
     const bar = byId('backend-bar');
     bar.hidden = !job && !total;
@@ -381,14 +427,12 @@ window.GpuDesk = (() => {
     const allowed = {download: true, colab: !blocked && report.callback, start: !blocked && report.kaggle && powerKnown && !stopping,
       prepare: !occupied && !active && !job && (report.power?.full || !blocked) && report.kaggle, auto: managed, stop: managed && !job, pause: job && !paused && !saving,
       resume: paused, 'save-stop': job && !saving};
-    el('desk').querySelectorAll('[data-gpu]').forEach(b => { b.disabled = busy || !allowed[b.dataset.gpu]; });
+    el('model-controls').querySelectorAll('[data-gpu]').forEach(b => { b.disabled = busy || !allowed[b.dataset.gpu]; });
     el('auto').disabled = busy || (active && !managed);
     if (active && !busy) el('auto').checked = r.auto_stop;
-    el('worker-role').disabled = busy;
     byId('backend-role').disabled = busy;
     el('limit').disabled = busy || !!active;
     if (active && r.minutes) el('limit').value = String(r.minutes);
-    el('open').disabled = busy;
     el('refresh').disabled = !report.kaggle || quotaBusy;
     el('private').hidden = !r.notebook;
     if (r.notebook) el('private').href = r.notebook;
@@ -396,22 +440,22 @@ window.GpuDesk = (() => {
     el('local').href = 'http://127.0.0.1:5000/?compute=' + id;
     text('route', hostName() + ' runs the import. The worker handles model inference for ' + roles[id] + '.');
     text('k-help', id === 'v2c' && report.power.v2c_direct
-      ? 'For direct RDS writes, turn on master power and open Data → Full Kaggle job → Live V2-C. Use Check database first. No database secret or model worker start required.'
+      ? 'For direct RDS writes, turn on master power and open Computation → Full Kaggle job → Live V2-C. Use Check database first. No database secret or model worker start required.'
       : id === 'v2c' && report.power.v2c_relay
-      ? 'For V2-C, turn on master power and open Data → Full Kaggle job. Render handles database access. Only a separate model worker needs WORKER_TOKEN.'
+      ? 'For V2-C, turn on master power and open Computation → Full Kaggle job. Render handles database access. Only a separate model worker needs WORKER_TOKEN.'
       : 'For full jobs, enable NEWSREC_KAGGLE_DATABASE_URL in the private notebook’s Secrets. Split precompute also needs NEWSREC_KAGGLE_CACHED_DATABASE_URL. Only model workers need WORKER_TOKEN.');
     text('start-hint', !powerKnown ? 'Cannot verify master power. Check the database connection.' :
       alive(report.power.job) || report.submitting || uploading ? 'Wait for the full CSV job to close before starting a worker.' :
       active && r.prepare ? 'Saving setup only. This does not connect a worker.' :
-      active && r.state === 'ready' ? 'Worker verified. Open backend import to process a CSV.' :
+      active && r.state === 'ready' ? 'Worker verified. Select the destination and CSV below.' :
       active ? r.message || 'Waiting for the worker to connect.' :
       stopping ? 'Waiting for Kaggle shutdown.' :
       job ? 'Wait for backend processing to finish.' :
-      report.power.full && report.kaggle && !report.secret ? 'For full jobs, turn on master power and open Data → Full Kaggle job. Start worker is for model-only processing and requires REMOTE_MODEL_TOKEN.' :
+      report.power.full && report.kaggle && !report.secret ? 'For full jobs, turn on master power and open Computation → Full Kaggle job. Start worker is for model-only processing and requires REMOTE_MODEL_TOKEN.' :
       !r.enabled ? 'GPU processing is disabled for this pipeline on this backend.' :
       !report.secret ? 'Set REMOTE_MODEL_TOKEN on this backend.' :
       !report.kaggle ? 'Set KAGGLE_USERNAME and KAGGLE_API_TOKEN on this backend.' :
-      (report.power.enabled ? '' : 'Start turns on master power. ') + 'For a full Kaggle CSV job, go directly to Data.');
+      (report.power.enabled ? '' : 'Start turns on master power. ') + 'For a full Kaggle CSV job, go directly to Computation.');
     text('c-help', !report.secret ? 'Set REMOTE_MODEL_TOKEN on this backend.'
       : !report.callback ? 'Standalone downloads work now. For automatic pairing, set NEWSREC_DASHBOARD_URL to this backend’s public HTTPS address.'
       : 'Pair & download connects ' + r.name + ' automatically after you run the cells with WORKER_TOKEN. No worker URL to paste.');
@@ -431,7 +475,9 @@ window.GpuDesk = (() => {
     drawPower();
     const entries = Object.fromEntries(Object.entries(report.roles).filter(([, value]) => running(value) && !value.prepare));
     const fullJob = report.power?.job;
-    if (alive(fullJob)) entries[fullJob.role] = {provider:'kaggle', state:fullJob.state};
+    powerState(report.power?.enabled, report.now);
+    if (alive(fullJob)) entries[fullJob.role] = {provider:'kaggle', state:fullJob.state,
+      full_job:true, heartbeat:fullJob.heartbeat, check_only:fullJob.check_only, metrics:fullJob.metrics};
     const states = Object.fromEntries(Object.entries(report.roles).map(([key, value]) =>
       [key, value.jobs.map(job => job.state)]));
     if (alive(fullJob)) states[fullJob.role].push(fullJob.state);
@@ -478,7 +524,7 @@ window.GpuDesk = (() => {
         for (const id of ['device', 'uptime', 'compute', 'batches', 'log']) text(id, '');
         text('notice', err.message);
         el('power').disabled = true;
-        el('desk').querySelectorAll('[data-gpu]').forEach(b => { b.disabled = true; });
+        el('model-controls').querySelectorAll('[data-gpu]').forEach(b => { b.disabled = true; });
       }
     } finally {
       if (current === generation && requestId === revision && open) {
@@ -529,6 +575,7 @@ window.GpuDesk = (() => {
       el('db-setup').hidden = true;
       el('progress').hidden = true;
       if (!token()) {
+        el('model-controls').hidden = true;
         el('file').value = '';
         el('create').hidden = true;
         el('settings').onclick = () => settings(csvRole(), 'power');
@@ -545,7 +592,7 @@ window.GpuDesk = (() => {
 
   function select(value) {
     if (!roles[value]) return;
-    el('worker-role').value = value;
+    byId('backend-role').value = value;
     text('notice', '');
     el('auto').checked = true;
     draw();
@@ -553,17 +600,16 @@ window.GpuDesk = (() => {
   }
 
   el('role').onchange = () => chooseCsv(csvRole());
-  el('worker-role').onchange = () => select(role());
   byId('backend-pause').onclick = () => act(['paused','pausing'].includes(report?.roles[backendRole()].jobs[0]?.state) ? 'resume' : 'pause', true);
   byId('backend-stop').onclick = () => act('save-stop', true);
-  el('desk').querySelectorAll('[data-gpu]').forEach(b => {
+  el('model-controls').querySelectorAll('[data-gpu]').forEach(b => {
     b.disabled = true;
     b.onclick = () => act(b.dataset.gpu);
   });
   el('refresh').onclick = () => quota(true);
   el('auto').onchange = () => { if (running(report?.roles[role()])) act('auto'); };
   setInterval(() => {
-    if (!open && (Object.keys(live).length || !document.getElementById('mon-job-count').hidden)) header();
+    if (!open) header();
   }, 12000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) open ? refresh() : header(); });
   return {access, select, header, settings, focusSettings, openData, backend:drawBackend, refresh};

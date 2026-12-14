@@ -1,14 +1,14 @@
-#gpu-desk { scroll-margin-top: 100px; min-width: 0; }
-#gpu-desk [hidden] { display: none; }
-#gpu-desk h2 { font-size: 1.35rem; margin: 4px 0; }
-#gpu-desk h3 { display: flex; align-items: center; gap: 10px; font-size: 1rem; margin: 0; color: var(--ink-primary); }
-#gpu-desk small { font-size: .66rem; letter-spacing: .11em; font-weight: 700; color: var(--ink-secondary); }
-#gpu-desk p { margin: 0; line-height: 1.55; font-size: .82rem; overflow-wrap: anywhere; }
-#gpu-desk label, #gpu-desk a, #gpu-desk .gpu-link { display: inline-flex; align-items: center; gap: 8px; font-size: .8rem; font-weight: 600; }
-#gpu-desk select { padding: 8px; border-radius: 7px; border: 1px solid var(--border-color); background: var(--surface-paper); font: inherit; color: inherit; }
-#gpu-desk input[type=checkbox] { margin: 0; width: 16px; height: 16px; accent-color: #168368; }
-#gpu-desk a, #gpu-desk .gpu-link { border: none; background: transparent; color: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-#gpu-desk button:disabled { opacity: .5; cursor: not-allowed; }
+:is(#gpu-desk,#gpu-model-controls) { scroll-margin-top: 100px; min-width: 0; }
+:is(#gpu-desk,#gpu-model-controls) [hidden] { display: none; }
+:is(#gpu-desk,#gpu-model-controls) h2 { font-size: 1.35rem; margin: 4px 0; }
+:is(#gpu-desk,#gpu-model-controls) h3 { display: flex; align-items: center; gap: 10px; font-size: 1rem; margin: 0; color: var(--ink-primary); }
+:is(#gpu-desk,#gpu-model-controls) small { font-size: .66rem; letter-spacing: .11em; font-weight: 700; color: var(--ink-secondary); }
+:is(#gpu-desk,#gpu-model-controls) p { margin: 0; line-height: 1.55; font-size: .82rem; overflow-wrap: anywhere; }
+:is(#gpu-desk,#gpu-model-controls) label, :is(#gpu-desk,#gpu-model-controls) a, :is(#gpu-desk,#gpu-model-controls) .gpu-link { display: inline-flex; align-items: center; gap: 8px; font-size: .8rem; font-weight: 600; }
+:is(#gpu-desk,#gpu-model-controls) select { padding: 8px; border-radius: 7px; border: 1px solid var(--border-color); background: var(--surface-paper); font: inherit; color: inherit; }
+:is(#gpu-desk,#gpu-model-controls) input[type=checkbox] { margin: 0; width: 16px; height: 16px; accent-color: #168368; }
+:is(#gpu-desk,#gpu-model-controls) a, :is(#gpu-desk,#gpu-model-controls) .gpu-link { border: none; background: transparent; color: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+:is(#gpu-desk,#gpu-model-controls) button:disabled { opacity: .5; cursor: not-allowed; }
 .gpu-heading, .gpu-actions, .gpu-route { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
 .gpu-actions { justify-content: flex-start; margin-top: auto; gap: 8px; }
 .gpu-route { margin: 12px 0 16px; padding: 12px 14px; border-radius: 9px; background: color-mix(in srgb, #248972 9%, transparent); font-size: .84rem; }

@@ -23,6 +23,55 @@ window.V2C = (() => {
   let active = false, info, selected, timer, poll, page, statusId = 0, uploading = false;
   let searchRequest, runRequest, filterRequest, backend, current, indexBuild;
   const runs = [];
+  const pickers = [el('dataset'), document.getElementById('backend-v2c-dataset')];
+  let datasetId = 'v2c', catalogId = 0, hasDestination = false;
+
+  function select(id) {
+    if (!id || uploading) return;
+    if (id !== datasetId) {
+      datasetId = id;
+      statusId++;
+      clearTimeout(poll);
+      filterRequest?.abort();
+      closeList();
+      info = selected = indexBuild = null;
+      runs.length = 0;
+      el('count').textContent = '0';
+      renderHistory();
+      clearFilters();
+      el('file').value = '';
+      el('source').replaceChildren();
+      el('ready').textContent = 'Checking database…';
+      invalidate();
+    }
+    for (const picker of pickers) picker.value = id;
+    window.GpuDesk?.backend?.();
+  }
+
+  async function destinations(reopen = false) {
+    const version = ++catalogId;
+    hasDestination = false;
+    enable();
+    try {
+      const {datasets} = await Api.v2cDatasets();
+      if (!active || version !== catalogId) return;
+      for (const picker of pickers) {
+        picker.replaceChildren(...datasets.map(d => new Option(d.name + ' · ' + d.id, d.id)));
+        if (!datasets.length) picker.replaceChildren(new Option('Create a database in Settings', ''));
+      }
+      hasDestination = !!datasets.length;
+      select(datasets.some(d => d.id === datasetId) ? datasetId : datasets[0]?.id || 'v2c');
+      enable();
+      await refresh(reopen);
+    } catch (err) {
+      if (!active || version !== catalogId) return;
+      renderStatus({ready:false, reason:err.message});
+    }
+  }
+  for (const picker of pickers) picker.onchange = () => {
+    select(picker.value);
+    refresh();
+  };
   const filters = ['section','from_day','to_day','grouped'];
   const presets = [
     ['All signals', controls.map(([key]) => key)],
@@ -55,7 +104,8 @@ window.V2C = (() => {
     return RequestActivity.track(() => request(path, options));
   }
   async function request(path, options = {}) {
-    const response = await fetch(ConnectionManager.apiBase() + '/v2c/' + path, {cache:'no-store', ...options});
+    const query = (path.includes('?') ? '&' : '?') + 'dataset=' + encodeURIComponent(datasetId);
+    const response = await fetch(ConnectionManager.apiBase() + '/v2c/' + path + query, {cache:'no-store', ...options});
     if (path === 'status' && response.status === 404) {
       return {ready:false, can_build:false, reason:'Live V2-C is unavailable on this backend.'};
     }
@@ -117,8 +167,10 @@ window.V2C = (() => {
     if (el('next')) el('next').disabled = el('random-run').disabled;
     el('scope').textContent = canRetrieve ? 'Filters apply to source articles only. Random picks use all matches.'
       : 'Enable a retrieval signal to run. Context and freshness only affect ranking.';
-    el('submit').disabled = uploading || !info?.can_build || !info.worker_configured || !!info.job?.running;
-    el('rebuild').disabled = uploading || !info?.can_build || !!info.job?.running;
+    for (const picker of pickers) picker.disabled = uploading || !hasDestination;
+    el('file').disabled = uploading || !hasDestination || !info?.can_build || !!info.job?.running;
+    el('submit').disabled = uploading || !hasDestination || !info?.can_build || !info.worker_configured || !!info.job?.running;
+    el('rebuild').disabled = uploading || !hasDestination || !info?.can_build || !!info.job?.running;
     el('refresh').disabled = uploading;
   }
   function invalidate() {
@@ -462,7 +514,7 @@ window.V2C = (() => {
   }
   function setupPrompt(data) {
     if (data.compatible === false) return ['Incompatible index', data.reason];
-    if (data.can_build) return ['Prepare your V2-C index',
+    if (data.can_build && data.initialized && !data.needs_index) return ['Prepare your V2-C index',
       'Build from a CSV or refresh the event groups in Compute. Once the index is ready, you can sample stories, adjust signals and rate results without a GPU.',
       'Open Compute →', () => panel('compute')];
     if (data.can_initialize) {
@@ -470,8 +522,8 @@ window.V2C = (() => {
         'Open System Settings to prepare the primary database and search index before importing a CSV.',
         'Open Settings →', () => window.GpuDesk.settings('v2c', 'create')];
       return ['Ready for a V2-C import',
-        'Turn on master power in Settings. In Data, use Check database before running your CSV on Kaggle. Once the build publishes, check again to start evaluating articles.',
-        'Open full Kaggle job →', () => window.GpuDesk.openData('kaggle', 'v2c')];
+        'Turn on master power in Settings. In Computation, use Check database before running your CSV on Kaggle. Once the build publishes, check again to start evaluating articles.',
+        'Open full Kaggle job →', () => window.GpuDesk.openData('kaggle', 'v2c', datasetId)];
     }
     return ['No index available', data.can_initialize === false
       ? 'This backend is read-only. Connect to a backend with a published V2-C index.'
@@ -489,9 +541,9 @@ window.V2C = (() => {
     }
     for (const id of ['settings','build','rebuild','local-note']) el(id).hidden = !data.can_build;
     el('full-job').hidden = !!data.can_build;
-    el('worker').textContent = !data.can_build ? 'Backend builds require local PostgreSQL. For a remote database, check full Kaggle job availability in Data.'
+    el('worker').textContent = !data.can_build ? 'Backend builds require local PostgreSQL. For a remote database, check full Kaggle job availability in Computation.'
       : data.worker_configured ? 'Worker URL and token configured. Compute verifies the V2-C model versions before processing.'
-      : 'Choose Live V2-C in Settings under Notebook control to connect a worker.';
+      : 'Open model controls in Computation to connect a worker.';
     jobView(data.job);
     for (const item of [el('q'), el('browse'), el('clear'), ...filters.map(el), el('search-form').querySelector('button')]) {
       item.disabled = !data.ready;
@@ -604,10 +656,10 @@ window.V2C = (() => {
   };
   el('compute-tab').onclick = () => panel('compute');
   el('settings').onclick = () => window.GpuDesk.settings('v2c');
-  el('full-job').onclick = () => window.GpuDesk.openData('kaggle', 'v2c');
+  el('full-job').onclick = () => window.GpuDesk.openData('kaggle', 'v2c', datasetId);
   el('build').onsubmit = event => { event.preventDefault(); compute(false); };
   el('rebuild').onclick = () => compute(true);
-  el('refresh').onclick = refresh;
+  el('refresh').onclick = () => destinations();
   el('search-form').onsubmit = event => { event.preventDefault(); search(); };
   el('q').oninput = () => {
     closeList();
@@ -636,7 +688,7 @@ window.V2C = (() => {
         dest.append(el('compute'));
         active = true;
         el('compute').hidden = false;
-        refresh();
+        destinations();
       } else if (!show && dest.contains(el('compute'))) this.deactivate();
     },
     activate() {
@@ -646,7 +698,7 @@ window.V2C = (() => {
         renderStatus({ready:false, reason:'Checking index…'});
       }
       panel('lab');
-      refresh(true);
+      destinations(true);
     },
     deactivate() {
       if (!root.contains(el('compute'))) {
@@ -654,11 +706,12 @@ window.V2C = (() => {
         root.append(el('compute'));
       }
       active = false;
+      catalogId++;
       statusId++;
       clearTimeout(poll);
       closeList();
       if (runRequest) invalidate();
     },
-    panel
+    select, dataset: () => datasetId, panel
   };
 })();

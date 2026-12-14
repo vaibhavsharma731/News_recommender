@@ -8,6 +8,8 @@ from itertools import batched
 import numpy as np
 from psycopg2.extras import execute_values
 
+from .datasets import scoped
+
 from . import VERSION
 from .events import conflict, recurring
 
@@ -119,11 +121,11 @@ def assign(rows, mode):
 def articles(cur):
     with cur.connection.cursor(name="v2_cluster_input") as reader:
         reader.itersize = 512
-        reader.execute("""
+        reader.execute(scoped(cur, """
             SELECT id,published,evidence,substring(vector_send(embedding) FROM 5)
             FROM live_pipline_v2.articles WHERE published <= now()
             ORDER BY published,id COLLATE "C"
-        """)
+        """))
         for aid, published, evidence, binary in reader:
             # pgvector sends two int16 fields before the network-order float32s.
             yield dict(id=aid, published=published, evidence=evidence,

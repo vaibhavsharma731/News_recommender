@@ -68,23 +68,34 @@ const AdminControl = (() => {
   let creating = false;
   let localBuild = false;
 
-  async function refreshCorpus(created = false) {
+  async function refreshCorpus(created = false, preferred) {
     if (creating) return;
     const version = ++setupVersion;
     const start = el('admin-init-v2c'), next = el('admin-v2c-next');
     const note = el('admin-v2c-note'), storage = el('admin-v2c-storage');
-    start.disabled = true;
+    const picker = el('admin-v2c-dataset');
+    start.disabled = el('admin-create-v2c-submit').disabled = true;
+    next.hidden = true;
     try {
       const config = await Api.databaseConfig();
-      const info = config.v2c ? await Api.v2cStatus() : null;
+      const choices = config.v2c ? (await Api.v2cDatasets()).datasets : [];
       if (version !== setupVersion) return;
+      const wanted = preferred || picker.value || window.V2C?.dataset();
+      picker.replaceChildren(...choices.map(d => new Option(d.name + ' · ' + d.id, d.id)));
+      if (choices.some(d => d.id === wanted)) picker.value = wanted;
+      picker.disabled = !choices.length;
+      if (!choices.length) picker.add(new Option('No databases yet', ''));
+      const info = config.v2c ? await Api.v2cStatus(picker.value || 'v2c') : null;
+      if (version !== setupVersion) return;
+      el('admin-create-v2c-submit').disabled = !info?.can_initialize;
+      el('admin-v2c-schema').textContent = info?.initialized ? info.schema : '';
       localBuild = Boolean(info?.can_build);
       const prepared = info?.initialized && !info.needs_index;
-      start.textContent = info?.needs_index ? 'Prepare V2-C index' : 'Create V2-C corpus';
+      start.textContent = info?.needs_index ? 'Prepare V2-C index' : 'Prepare default database';
       start.hidden = Boolean(prepared);
       start.disabled = !info?.can_initialize || prepared;
       next.hidden = !info || info.compatible === false || (!info.ready && (!info.can_initialize || !prepared));
-      next.textContent = info?.ready ? 'Open V2-C' : localBuild ? 'Open Compute' : 'Open Data';
+      next.textContent = info?.ready ? 'Open V2-C' : 'Open Computation';
       next.dataset.ready = String(!!info?.ready);
       if (!info) {
         storage.textContent = 'Disabled';
@@ -93,16 +104,16 @@ const AdminControl = (() => {
         storage.textContent = 'Incompatible';
         note.textContent = info.reason;
       } else if (info.ready) {
-        storage.textContent = 'Ready · ' + info.articles.toLocaleString() + ' articles';
+        storage.textContent = picker.value + ' · ' + info.articles.toLocaleString() + ' articles';
         note.textContent = 'The index is published. You can run recommendations now.';
       } else {
-        storage.textContent = info.initialized ? 'Created · unpublished' : 'Not created';
+        storage.textContent = info.initialized ? picker.value + ' · unpublished' : 'Not created';
         const state = created ? 'Corpus created. ' : info.initialized ? 'Corpus exists. ' : '';
         note.textContent = state + (!info.can_initialize
           ? 'Read-only backend. Use a writable local backend or enable full Kaggle jobs and V2-C writes on this server.'
           : !prepared ? 'Prepare the empty corpus and its search index before importing articles.'
           : localBuild ? 'Use Compute to import a CSV or refresh event groups.'
-            : 'In Data → Full Kaggle job, check database access before running the V2-C CSV.');
+            : 'In Computation → Full Kaggle job, check database access before running the V2-C CSV.');
       }
     } catch (err) {
       if (version !== setupVersion) return;
@@ -119,7 +130,7 @@ const AdminControl = (() => {
     el('admin-init-v2c').disabled = true;
     el('admin-v2c-note').textContent = 'Preparing V2-C on the primary database…';
     try {
-      await Api.initializeV2c();
+      await Api.initializeV2c(el('admin-v2c-dataset').value || 'v2c');
     } catch (err) {
       el('admin-v2c-note').textContent = err.message;
       el('admin-init-v2c').disabled = false;
@@ -145,14 +156,35 @@ const AdminControl = (() => {
       el(id).addEventListener('click', () => show(null));
     }
     el('admin-init-v2c').addEventListener('click', createCorpus);
-    el('admin-v2c-next').addEventListener('click', async event => {
-      const ready = event.currentTarget.dataset.ready === 'true';
-      if (localBuild || ready) {
-        await window.setAppRole('v2c');
-        if (!ready) V2C.panel('compute');
-      } else {
-        await window.GpuDesk.openData('kaggle', 'v2c');
+    el('admin-v2c-dataset').onchange = () => refreshCorpus();
+    el('create-v2c-dataset-form').onsubmit = async event => {
+      event.preventDefault();
+      if (creating || el('admin-create-v2c-submit').disabled) return;
+      const result = el('admin-v2c-result');
+      const id = el('new-v2c-id').value.trim();
+      creating = true;
+      ++setupVersion;
+      el('admin-create-v2c-submit').disabled = el('admin-v2c-dataset').disabled = true;
+      el('admin-v2c-next').hidden = true;
+      result.textContent = 'Creating database…';
+      try {
+        await Api.createV2c({id, name:el('new-v2c-name').value.trim(), description:el('new-v2c-desc').value.trim()});
+        result.textContent = 'Created ' + id + '. Select Open Computation below to import a CSV.';
+        el('create-v2c-dataset-form').reset();
+        window.V2C.select(id);
+        creating = false;
+        await Promise.all([refreshCorpus(true, id), refreshStorage(), refreshDatasets(), window.GpuDesk.refresh()]);
+      } catch (err) {
+        result.textContent = err.message;
+        creating = false;
+        await refreshCorpus();
       }
+    };
+    el('admin-v2c-next').addEventListener('click', async event => {
+      const id = el('admin-v2c-dataset').value;
+      window.V2C.select(id);
+      if (event.currentTarget.dataset.ready === 'true') await window.setAppRole('v2c');
+      else await window.GpuDesk.openData(localBuild ? 'backend' : 'kaggle', 'v2c', id);
     });
   }
 
@@ -162,7 +194,8 @@ const AdminControl = (() => {
     try {
       const response = await Api.listDatasets();
       body.replaceChildren();
-      const datasets = response.datasets || [];
+      const v2c = await Api.v2cDatasets(true).catch(() => null);
+      const datasets = [...(response.datasets || []), ...(v2c?.datasets || []).map(d => ({...d, pipeline_type:'v2c'}))];
       if (!datasets.length) {
         const row = body.insertRow();
         const cell = row.insertCell();
@@ -178,6 +211,19 @@ const AdminControl = (() => {
         id.className = 'job-id';
         id.textContent = dataset.id;
         name.append(title, id);
+        if (dataset.pipeline_type === 'v2c') {
+          row.insertCell().textContent = 'Primary · Live V2-C';
+          row.insertCell().textContent = dataset.article_count?.toLocaleString() ?? 'Unpublished';
+          const use = document.createElement('button');
+          use.className = 'btn btn-sm';
+          use.textContent = 'Open';
+          use.onclick = () => {
+            window.V2C.select(dataset.id);
+            window.setAppRole('v2c');
+          };
+          row.insertCell().append(use);
+          continue;
+        }
         const store = (dataset.database_store === 'supabase' ? 'Supabase' : 'Primary') +
           (dataset.pipeline_type === 'live' ? ' · Live' : ' · Precompute');
         row.insertCell().textContent = store;

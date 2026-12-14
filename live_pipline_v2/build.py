@@ -89,7 +89,7 @@ from src import compute_control
 
 
 @compute_control.managed("v2c")
-def build_c(engine, path, batch_size=128, progress=lambda **kw: None):
+def build_c(engine, path, batch_size=128, progress=lambda **kw: None, *, dataset_id="v2c"):
     if not 1 <= batch_size <= 512:
         raise ValueError("Use a batch size from 1 to 512")
     started = perf_counter()
@@ -110,7 +110,7 @@ def build_c(engine, path, batch_size=128, progress=lambda **kw: None):
             health = verify_worker(worker)
             if health.get("v2c_version") != 1:
                 raise ValueError("Start the Live V2-C notebook")
-            with cursor(engine) as cur:
+            with cursor(engine, dataset_id) as cur:
                 cur.execute("SET LOCAL lock_timeout='3s'")
                 if config.KAGGLE_CHILD:
                     check_writer(cur, recipe())
@@ -121,7 +121,7 @@ def build_c(engine, path, batch_size=128, progress=lambda **kw: None):
             for records in read_csv(path, batch_size):
                 progress(phase="Embedding and extracting entities")
                 compute_control.boundary("v2c")
-                for row in infer(engine, records, worker, strict=True):
+                for row in infer(engine, records, worker, strict=True, dataset=dataset_id):
                     spool.write(serialize_row(row))
                     staged += 1
                 seen += len(records)
@@ -130,7 +130,7 @@ def build_c(engine, path, batch_size=128, progress=lambda **kw: None):
             worker.close()
         phase("prepare_and_infer")
         compute_control.boundary("v2c")
-        with cursor(engine) as cur:
+        with cursor(engine, dataset_id) as cur:
             cur.execute("SET LOCAL lock_timeout='5s'")
             progress(phase="Publishing articles")
             for batch in batched(staged_rows(spool), batch_size):

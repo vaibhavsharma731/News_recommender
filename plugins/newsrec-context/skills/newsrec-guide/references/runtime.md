@@ -1,5 +1,11 @@
 # Runtime observations and evidence
 
+## Named V2-C databases and Computation, 14 December 2026
+
+A staged checkout passed the local PostgreSQL tests with disposable databases. The default and a named V2-C schema held the same article IDs with different content. Rebuilding the named database through the CSV endpoint left the default intact. Checks covered duplicate and invalid IDs, access control, article counts, filters, recommendations and job visibility. Local checks used a test worker. Dashboard tests covered status changes and matching the Kaggle database check to the CSV destination.
+
+Before this release, Render was on `c51d7f2`. A read-only check showed Kaggle power off, the last full job ended and zero active worker jobs on all three pipelines. The earlier hosted check below applies to the original database. These local tests did not start a new hosted GPU job.
+
 ## Hosted V2-C direct connection verified, 14 December 2026
 
 Render served `d39b04d` with managed direct enabled and the relay off. Repeating initialization returned the prepared V2-C corpus and index. The admin check rejected a request without authorization, and the writer endpoint rejected a request without a job key. Private Kaggle CPU run 11 claimed its job over verified TLS on the primary RDS instance and completed the queue and V2-C permission checks without a notebook database secret. The dedicated group went from zero to one PostgreSQL /32 rule and back to zero. Both original Render ranges remained in place.

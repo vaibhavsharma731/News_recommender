@@ -59,7 +59,7 @@ const PipelineActivity = (() => {
   function jobDetails(parent, job, role, now) {
     const remote = job.source === 'Kaggle';
     const details = node(parent, 'div', null, 'mon-work');
-    const name = role === 'v2c' ? 'V2-C corpus' : job.dataset;
+    const name = job.dataset || names[role];
     const phase = job.result ? title(job.result) + ' · Waiting for Kaggle shutdown'
       : job.phase || labels[job.state] || title(job.state);
     node(details, 'strong', phase);
@@ -116,9 +116,9 @@ const PipelineActivity = (() => {
       const status = !info ? 'Index check unavailable' : info.disabled ? 'Index disabled on this backend'
         : info.ready ? 'Index ready · ' + num(info.articles) + ' articles'
         : info.compatible === false ? 'Incompatible index · Check Settings'
-        : info.initialized ? 'Unpublished · ' + (info.can_build ? 'Open Compute' : info.can_initialize ? 'Open Data' : 'Read-only')
+        : info.initialized ? 'Unpublished · ' + (info.can_build ? 'Open Compute' : info.can_initialize ? 'Open Computation' : 'Read-only')
           : info.can_initialize ? 'No corpus · Create in Settings' : 'No corpus · Read-only backend';
-      node(panel, 'p', status, !info || info.compatible === false ? 'mon-alert' : '');
+      node(panel, 'p', (info?.dataset ? info.dataset + ' · ' : '') + status, !info || info.compatible === false ? 'mon-alert' : '');
       if (info?.job && !info.job.running) {
         const j = info.job;
         node(panel, 'p', 'Last local build · ' + (j.error && j.phase !== 'Stopped' ? 'Failed during ' : '') +
@@ -164,7 +164,7 @@ const PipelineActivity = (() => {
   async function refresh(enabled) {
     const request = ++revision;
     const [snapshot, index] = await Promise.allSettled([
-      Api.monitoringActivity(), enabled === false ? {disabled: true} : Api.v2cStatus(),
+      Api.monitoringActivity(), enabled === false ? {disabled: true} : Api.v2cStatus(window.V2C?.dataset()),
     ]);
     if (request !== revision) return;
     const root = el('mon-pipelines');

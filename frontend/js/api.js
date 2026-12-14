@@ -610,8 +610,10 @@ const Api = (() => {
     monitoringActivity: () => _fetch('/monitoring/activity', {
       ...(adminToken() ? adminOptions(adminToken()) : {cache: 'no-store'}), signal: AbortSignal.timeout(8000),
     }),
-    v2cStatus: () => _fetch('/v2c/status', {signal: AbortSignal.timeout(8000), cache: 'no-store'}),
-    initializeV2c: () => _fetch('/v2c/initialize', {method: 'POST'}),
+    v2cDatasets: (counts = false) => _fetch('/v2c/datasets' + (counts ? '?counts=true' : ''), {signal: AbortSignal.timeout(8000), cache: 'no-store'}),
+    createV2c: data => _fetch('/v2c/datasets', {method:'POST', body:JSON.stringify(data)}),
+    v2cStatus: (dataset = 'v2c') => _fetch('/v2c/status?dataset=' + encodeURIComponent(dataset), {signal: AbortSignal.timeout(8000), cache: 'no-store'}),
+    initializeV2c: (dataset = 'v2c') => _fetch('/v2c/initialize?dataset=' + encodeURIComponent(dataset), {method: 'POST'}),
     storageStatus: () => _fetch('/admin/control/storage', {cache: 'no-store'}),
   };
 })();

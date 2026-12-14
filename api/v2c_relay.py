@@ -94,7 +94,7 @@ def commit(engine, job, data):
             dict(id=run)).rowcount, 409)
     digest = hashlib.sha256()
     changed = total = 0
-    with writer(engine), cursor(engine) as cur:
+    with writer(engine), cursor(engine, job["dataset"]) as cur:
         cur.execute("SET LOCAL lock_timeout='5s'")
         check_writer(cur, recipe())
         cur.execute("SELECT count(*) FROM public.newsrec_payload WHERE run=%s AND part < -1", (run,))
@@ -133,11 +133,11 @@ def dispatch(engine, job, action, index, raw):
     if action == "claim":
         require(queue.claim(engine, run, "v2c"), 409)
         try:
-            check_v2c(engine)
+            check_v2c(engine, job["dataset"])
         except Exception:
             queue.finish(engine, run, "failed", {"hint": "Check the V2-C corpus in Settings."})
             raise
-        return {k: job[k] for k in ("id", "role", "batch", "minutes", "bytes", "digest", "split")}
+        return {k: job[k] for k in ("id", "role", "dataset", "batch", "minutes", "bytes", "digest", "split")}
     require(job["claimed"], 409)
     check = queue.is_access_check(job)
     if action == "block" and not check:
@@ -163,7 +163,7 @@ def dispatch(engine, job, action, index, raw):
         ids = data["ids"]
         require(data["recipe"] == recipe() and isinstance(ids, list) and 0 < len(ids) <= job["batch"]
                 and all(isinstance(i, str) and 0 < len(i) <= 100 for i in ids))
-        with cursor(engine) as cur:
+        with cursor(engine, job["dataset"]) as cur:
             check_recipe(cur, recipe())
             cur.execute("SELECT id,input_hash FROM live_pipline_v2.articles WHERE id=ANY(%s)", (ids,))
             return cur.fetchall()

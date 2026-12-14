@@ -275,7 +275,7 @@ def database_storage(db: Session = Depends(get_db)):
                 pg_size_pretty(pg_indexes_size(c.oid)) AS index_size_pretty
             FROM pg_class c
             JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE c.relkind = 'r' AND (n.nspname = 'live_pipline_v2' OR
+            WHERE c.relkind = 'r' AND (n.nspname ~ '^live_pipline_v2(_[a-z][a-z0-9_]{0,39})?$' OR
               (n.nspname = 'public' AND c.relname IN
                 ('articles', 'article_recommendations', 'ingestion_jobs', 'execution_records', 'execution_stages')))
             ORDER BY pg_total_relation_size(c.oid) DESC;

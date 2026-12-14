@@ -104,13 +104,32 @@ def provision(engine):
             if not cur.fetchone()[0]:
                 raise PermissionError("Missing V2-C writer function permission")
             cur.execute(sql.SQL("""
-                GRANT USAGE ON SCHEMA live_pipline_v2 TO {role};
                 GRANT SELECT, UPDATE (changed) ON public.newsrec_power TO {role};
-                GRANT SELECT, UPDATE ON public.newsrec_runs, live_pipline_v2.state TO {role};
-                GRANT SELECT, DELETE ON public.newsrec_payload TO {role};
-                GRANT SELECT, INSERT, UPDATE ON live_pipline_v2.articles TO {role};
-                GRANT SELECT, INSERT, DELETE ON live_pipline_v2.postings TO {role}
+                GRANT SELECT, UPDATE ON public.newsrec_runs TO {role};
+                GRANT SELECT, DELETE ON public.newsrec_payload TO {role}
             """).format(role=role))
+
+
+def select_corpus(cur, name, run):
+    """Scope the short-lived login to the queued destination while holding the job lock."""
+    from live_pipline_v2.datasets import catalog
+    cur.execute("SELECT dataset FROM public.newsrec_runs WHERE id=%s", (run,))
+    dataset, = cur.fetchone()
+    role = sql.Identifier(name)
+    targets = {entry["id"]: entry["schema"] for entry in catalog(cur)}
+    require(dataset in targets, 409)
+    for key, schema in targets.items():
+        if key != dataset:
+            cur.execute(sql.SQL("""
+                REVOKE ALL ON SCHEMA {schema} FROM {role};
+                REVOKE ALL ON {schema}.state, {schema}.articles, {schema}.postings FROM {role}
+            """).format(role=role, schema=sql.Identifier(schema)))
+    cur.execute(sql.SQL("""
+        GRANT USAGE ON SCHEMA {schema} TO {role};
+        GRANT SELECT, UPDATE ON {schema}.state TO {role};
+        GRANT SELECT, INSERT, UPDATE ON {schema}.articles TO {role};
+        GRANT SELECT, INSERT, DELETE ON {schema}.postings TO {role}
+    """).format(role=role, schema=sql.Identifier(targets[dataset])))
 
 
 def prepare(engine):
@@ -153,6 +172,7 @@ def issue(engine, run, ip):
                          dict(run=run)).mappings().one()
         with db.connection.cursor() as cur:
             verify_role(cur, name)
+            select_corpus(cur, name, run)
             verifier = encrypt_password(password, name, cur, algorithm="scram-sha-256")
             cur.execute("SELECT newsrec_v2c_admin.rotate_writer(%s,%s)", (verifier, row["deadline"]))
         ingress(row, True)

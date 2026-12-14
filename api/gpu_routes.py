@@ -293,7 +293,11 @@ def header(activity: bool = False):
                   for role in kaggle.NOTEBOOKS}
         if job and not job["confirmed"]:
             states[job["role"]].append(job["state"])
-        return dict(workers=visible, states=states, queue_unknown=bool(status.get("error")))
+            visible[job["role"]].update(
+                full_job=True, check_only=job.get("check_only", False),
+                heartbeat=job.get("heartbeat"), gpu=bool((job.get("metrics") or {}).get("devices")))
+        return dict(workers=visible, states=states, queue_unknown=bool(status.get("error")),
+                    kaggle_enabled=status.get("enabled"), now=time())
     return visible
 
 
@@ -413,18 +417,21 @@ def power(body: Power):
 
 class AccessCheck(BaseModel):
     role: Literal["v2c"]
+    dataset: str = "v2c"
     generation: int = Field(ge=0)
 
 
 @router.post("/jobs/check", dependencies=admin)
 def check_database(body: AccessCheck):
-    return _submit(body.role, "v2c", 1, 10, body.generation, None)
+    return _submit(body.role, body.dataset, 1, 10, body.generation, None)
 
 
 @router.post("/jobs", dependencies=admin)
-def start_job(file: UploadFile, role: Role = Form(...), dataset: str = Form("default", max_length=64),
+def start_job(file: UploadFile, role: Role = Form(...), dataset: str | None = Form(None, max_length=64),
               batch: int = Form(64, ge=1, le=512), minutes: int = Form(60, ge=15, le=720),
               generation: int = Form(..., ge=0)):
+    if dataset is None:
+        dataset = "v2c" if role == "v2c" else "default"
     return _submit(role, dataset, batch, minutes, generation, file)
 
 

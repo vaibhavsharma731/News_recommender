@@ -8,6 +8,9 @@ from time import monotonic
 import psycopg2
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.exc import SQLAlchemyError
+from pydantic import BaseModel, Field
+
+from .datasets import DEFAULT, ID, catalog, register, registered, schema_for
 
 from api.admin_routes import _authorize
 from db.connection import engine
@@ -49,8 +52,18 @@ async def protect(request: Request, response: Response):
 router = APIRouter(prefix="/api/v2c", tags=["Live V2-C"], dependencies=[Depends(protect)])
 
 
-def read(op, args, start, deadline):
-    with cursor(engine) as cur:
+def require_dataset(cur, dataset):
+    try:
+        if registered(cur, dataset):
+            return
+    except psycopg2.errors.UndefinedTable:
+        pass
+    raise HTTPException(404, "Unknown V2-C database. Choose one from Computation.")
+
+
+def read(op, args, start, dataset, deadline):
+    with cursor(engine, dataset) as cur:
+        require_dataset(cur, dataset)
         checked_out = monotonic()
         if checked_out >= deadline:
             raise Unavailable()
@@ -60,10 +73,10 @@ def read(op, args, start, deadline):
     return result
 
 
-async def query(op, *args, timeout=None):
+async def query(op, *args, timeout=None, dataset=DEFAULT):
     start = monotonic()
     try:
-        result = await bounded(read, op, args, start, timeout=timeout)
+        result = await bounded(read, op, args, start, dataset, timeout=timeout)
     except LookupError as exc:
         raise HTTPException(404, "This article is no longer published") from exc
     except (Unavailable, asyncio.TimeoutError, SQLAlchemyError, psycopg2.Error) as exc:
@@ -100,13 +113,42 @@ def can_initialize(request):
 
 
 @router.post("/initialize", dependencies=[Depends(_authorize)])
-def initialize(request: Request):
-    """Prepare the single primary corpus. Never publish, replace or clear an index."""
+def initialize(request: Request, dataset: str = Query(DEFAULT, pattern=ID)):
+    return prepare(request, dataset)
+
+
+class NewDataset(BaseModel):
+    id: str = Field(pattern=ID)
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=500)
+
+
+@router.get("/datasets")
+def datasets(request: Request, counts: bool = False):
+    with cursor(engine) as cur:
+        return {"datasets": catalog(cur, counts=counts), "can_initialize": can_initialize(request)}
+
+
+@router.post("/datasets", status_code=201, dependencies=[Depends(_authorize)])
+def create_dataset(request: Request, body: NewDataset):
+    if not body.name.strip() or "\x00" in body.name + body.description:
+        raise HTTPException(422, "Enter a database name and valid description.")
+    state = prepare(request, body.id, body)
+    return dict(id=body.id, name=body.name.strip(), schema=schema_for(body.id), **state)
+
+
+def prepare(request, dataset, new=None):
+    """Register and initialize atomically. Never replace an existing schema."""
     if not can_initialize(request):
         raise HTTPException(403, "This backend has V2-C writes disabled")
     try:
-        with writer(engine), cursor(engine) as cur:
+        with writer(engine), cursor(engine, dataset) as cur:
             cur.execute("SET LOCAL lock_timeout='2s'")
+            if new:
+                if not register(cur, dataset, new.name.strip(), new.description.strip()):
+                    raise HTTPException(409, "This database ID is reserved or already exists.")
+            else:
+                require_dataset(cur, dataset)
             state = snapshot(cur)
             if state.get("compatible") is False:
                 raise HTTPException(409, state["reason"])
@@ -129,13 +171,15 @@ def initialize(request: Request):
 
 
 @router.get("/status")
-async def status(request: Request):
+async def status(request: Request, dataset: str = Query(DEFAULT, pattern=ID)):
     import config
     writable = can_build(request)
-    return {**await query(snapshot, timeout=CATALOG_SECONDS),
+    job = current_job() if writable else None
+    return {**await query(snapshot, timeout=CATALOG_SECONDS, dataset=dataset),
+            "dataset": dataset, "schema": schema_for(dataset),
             "can_build": writable, "can_initialize": can_initialize(request),
             "worker_configured": bool(writable and worker_url() and config.REMOTE_MODEL_TOKEN),
-            "job": current_job() if writable else None}
+            "job": job if job and job.get("dataset", DEFAULT) == dataset else None}
 
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -151,8 +195,8 @@ def sections(cur):
 
 
 @router.get("/filters")
-async def filters():
-    return await query(sections, timeout=CATALOG_SECONDS)
+async def filters(dataset: str = Query(DEFAULT, pattern=ID)):
+    return await query(sections, timeout=CATALOG_SECONDS, dataset=dataset)
 
 
 def search(cur, q, before, last_id, size, section, start, end, grouped, shuffle, avoid):
@@ -185,7 +229,8 @@ async def articles(q: str = Query("", max_length=160), before: datetime | None =
                    last_id: str = Query("", max_length=100), size: int = Query(12, ge=1, le=40),
                    section: str = Query("", max_length=160), from_day: date | None = None,
                    to_day: date | None = None, grouped: bool | None = None,
-                   shuffle: bool = False, avoid: str = Query("", max_length=100)):
+                   shuffle: bool = False, avoid: str = Query("", max_length=100),
+                   dataset: str = Query(DEFAULT, pattern=ID)):
     if ("\x00" in q + last_id + section + avoid or bool(before) != bool(last_id)
             or (before and (before.tzinfo is None or shuffle))):
         raise HTTPException(422, "Invalid search or page cursor")
@@ -194,7 +239,7 @@ async def articles(q: str = Query("", max_length=160), before: datetime | None =
     start = datetime.combine(from_day, time.min, IST) if from_day else None
     end = datetime.combine(to_day + timedelta(days=1), time.min, IST) if to_day else None
     return await query(search, q.strip(), before, last_id, size, section.strip(),
-                       start, end, grouped, shuffle, avoid, timeout=CATALOG_SECONDS)
+                       start, end, grouped, shuffle, avoid, timeout=CATALOG_SECONDS, dataset=dataset)
 
 
 def lookup(cur, article_id, top_k, controls):
@@ -203,11 +248,12 @@ def lookup(cur, article_id, top_k, controls):
 
 @router.get("/recommend")
 async def run_live(response: Response, article_id: str = Query(min_length=1, max_length=100),
-                   top_k: int = Query(5, ge=1, le=20), controls: Controls = Depends()):
+                   top_k: int = Query(5, ge=1, le=20), controls: Controls = Depends(),
+                   dataset: str = Query(DEFAULT, pattern=ID)):
     if not article_id.strip() or "\x00" in article_id:
         raise HTTPException(422, "Invalid article ID")
     with serving("v2c") as sample:
-        result = await query(lookup, article_id.strip(), top_k, controls)
+        result = await query(lookup, article_id.strip(), top_k, controls, dataset=dataset)
         sample["count"] = len(result["results"])
     response.headers["Server-Timing"] = ", ".join(
         f"{k};dur={v}" for k, v in result["timing_ms"].items() if k != "total")
@@ -216,9 +262,11 @@ async def run_live(response: Response, article_id: str = Query(min_length=1, max
 
 @router.post("/compute", status_code=202)
 async def compute(request: Request, refresh_only: bool = False,
-                  batch_size: int = Query(128, ge=1, le=512)):
+                  batch_size: int = Query(128, ge=1, le=512), dataset: str = Query(DEFAULT, pattern=ID)):
     origin = request.headers.get("origin", "")
     if (not can_build(request) or request.headers.get("x-newsrec-compute") != "v2c"
             or (origin and origin != str(request.base_url).rstrip("/"))):
         raise HTTPException(403, "Compute requires the local dashboard and a local database")
-    return await start_job(request, engine, batch_size, refresh_only)
+    if dataset != DEFAULT:
+        await query(snapshot, timeout=CATALOG_SECONDS, dataset=dataset)
+    return await start_job(request, engine, batch_size, refresh_only, dataset)

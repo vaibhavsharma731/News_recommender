@@ -100,12 +100,12 @@
 .compute-upload { display:flex; flex-wrap:wrap; gap:14px; align-items:end; }
 .compute-upload label { display:grid; flex:1 1 240px; gap:6px; font-size:.8rem; font-weight:600; min-width:0; }
 #gpu-file { min-width:0; width:100%; padding:8px; border-radius:6px; border:1px dashed var(--border-strong); background:#f7f8f5; }
-#gpu-start-job, #gpu-desk .worker-launch button { min-height:41px; }
-#gpu-desk .worker-launch { display:flex; flex-wrap:wrap; gap:12px; align-items:end; padding:16px; background:#f2f5ee; border-radius:8px; margin:16px 0; }
-#gpu-desk .worker-launch label { display:grid; flex:1 1 140px; min-width:0; }
-#gpu-desk .worker-launch select { background:white; min-height:41px; min-width:0; }
-#gpu-desk .worker-status { margin-bottom:8px; }
-#gpu-desk .worker-setup { margin-top:18px; border-top:1px solid var(--border-color); }
+#gpu-start-job, #gpu-model-controls .worker-launch button { min-height:41px; }
+#gpu-model-controls .worker-launch { display:flex; flex-wrap:wrap; gap:12px; align-items:end; padding:16px; background:#f2f5ee; border-radius:8px; margin:16px 0; }
+#gpu-model-controls .worker-launch label { display:grid; flex:1 1 140px; min-width:0; }
+#gpu-model-controls .worker-launch select { background:white; min-height:41px; min-width:0; }
+#gpu-model-controls .worker-status { margin-bottom:8px; }
+#gpu-model-controls .worker-setup { margin-top:18px; border-top:1px solid var(--border-color); }
 .worker-setup summary { padding:16px 0; font-size:.92rem; font-weight:600; cursor:pointer; }
 @media (max-width:660px) {
   .compute-routes { gap:6px; }
@@ -113,7 +113,7 @@
   .compute-routes strong { font-size:.92rem; gap:6px; }
   .compute-routes strong::before { flex:none; width:10px; height:10px; }
   .compute-routes span { font-size:.77rem; }
-  #gpu-desk .worker-launch button, #gpu-start-job { flex:1 0 auto; }
+  #gpu-model-controls .worker-launch button, #gpu-start-job { flex:1 0 auto; }
 }
 #editor-view .data-subnav-bar { padding: 0; border-bottom: 1px solid var(--border-strong); }
 #editor-view .data-section-tabs { gap: 4px; max-width: 100%; }
@@ -161,3 +161,20 @@
     animation: none !important; transition: none !important;
   }
 }
+
+/* The power switch stays in Settings. Worker options belong with the backend run. */
+#gpu-model-controls { margin:16px 0; border:1px solid var(--border-color); border-radius:10px; background:var(--surface-paper); }
+#gpu-model-controls[open] { padding:0 16px 16px; }
+#gpu-model-controls summary { padding:14px 16px; cursor:pointer; font-weight:650; font-size:.88rem; }
+#gpu-model-controls[open] summary { margin:0 -16px; }
+#gpu-desk .gpu-allowance { margin-top:12px; }
+.vc-destination { display:grid; gap:5px; min-width:0; font-size:.8rem; font-weight:650; }
+.vc-destination select { border:1px solid var(--border-color); border-radius:7px; font:inherit; color:var(--ink-primary); background:var(--surface-paper); min-height:40px; padding:6px 10px; width:min(19rem,100%); max-width:100%; }
+#create-v2c-form-card { margin:12px 0; }
+#admin-v2c-schema { overflow-wrap:anywhere; }
+#admin-v2c-dataset, #backend-v2c-dataset, #gpu-target { max-width:100%; min-width:0; text-overflow:ellipsis; }
+#app #worker-live-indicator { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
+#app #worker-live-indicator::before { content:""; display:block; flex:0 0 7px; height:7px; border-radius:50%; background:#89928f; }
+#app #worker-live-indicator[data-state="idle"]::before { background:transparent; box-shadow:inset 0 0 0 1.5px #22796e; }
+#app #worker-live-indicator[data-state="checking"]::before { background:#d5901d; }
+#app #worker-live-indicator[data-state="online"]::before { background:#148565; box-shadow:0 0 0 3px #14856524; }

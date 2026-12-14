@@ -179,11 +179,16 @@ def status(include_targets=False):
                 job["state"] = "paused" if job["metrics"].get("work") == "paused" else "pausing"
             job["notebook"] = f"https://www.kaggle.com/code/{kaggle.owner()}/{kaggle.slug(job['role'])}"
             data["job"] = job
-        if include_targets and data["enabled"]:
+        if include_targets:
             from db.models import Dataset
             data["targets"] = {}
             data["local_targets"] = [] if reachable(engine.url) else (
                 ["live", "precompute"] if use_relay() else ["live", "precompute", "v2c"])
+            if data["v2c"]:
+                from live_pipline_v2.datasets import catalog
+                from live_pipline_v2.ingestion import cursor
+                with cursor(engine) as cur:
+                    data["targets"]["v2c"] = catalog(cur)
             for role, store in (("live", "live"), ("precompute", "cached")):
                 try:
                     with stores.use_store(store), stores.SessionLocal() as db:
@@ -257,6 +262,13 @@ def submit(role, dataset, batch, minutes, generation, upload):
             with stores.SessionLocal() as db:
                 (_precompute_strategy if role == "precompute" else _require_live_dataset)(db, dataset)
                 _require_idle(db, dataset)
+    if role == "v2c":
+        from live_pipline_v2.datasets import catalog
+        from live_pipline_v2.ingestion import cursor
+        if dataset != "v2c":
+            with cursor(engine) as cur:
+                if not any(entry["id"] == dataset for entry in catalog(cur)):
+                    raise HTTPException(422, "Choose an existing V2-C database.")
     check_only = upload is None
     if check_only:
         if role != "v2c":
@@ -266,7 +278,7 @@ def submit(role, dataset, batch, minutes, generation, upload):
         size, digest = validate_file(upload, role)
         stream = upload.file
     key = uuid4().hex
-    fields = dict(id=key, role=role, dataset=dataset if role != "v2c" else "v2c",
+    fields = dict(id=key, role=role, dataset=dataset,
                   target=queue.fingerprint(target), split=split, batch=batch, minutes=minutes,
                   bytes=size, digest=digest)
     options = {}
@@ -274,7 +286,7 @@ def submit(role, dataset, batch, minutes, generation, upload):
         from deploy.kaggle_job import check_v2c
         url = relay_url(direct)
         try:
-            check_v2c(engine)
+            check_v2c(engine, dataset)
         except Exception:
             raise HTTPException(409, "Check the V2-C corpus and primary database permissions in Settings.") from None
         if direct:

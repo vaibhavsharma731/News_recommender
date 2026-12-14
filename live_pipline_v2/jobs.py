@@ -31,8 +31,8 @@ def update(**values):
         _job.update(values, updated=time())
 
 
-def refresh(engine):
-    with writer(engine), cursor(engine) as cur:
+def refresh(engine, dataset):
+    with writer(engine), cursor(engine, dataset) as cur:
         cur.execute("SET LOCAL lock_timeout='5s'")
         init(cur, recipe())
         groups = rebuild(cur, "c")
@@ -40,9 +40,9 @@ def refresh(engine):
         return {"clusters": groups}
 
 
-def finish(engine, path, batch_size, start):
+def finish(engine, path, batch_size, start, dataset):
     try:
-        result = build_c(engine, path, batch_size, update) if path else refresh(engine)
+        result = build_c(engine, path, batch_size, update, dataset_id=dataset) if path else refresh(engine, dataset)
     except InterruptedError:
         update(running=False, phase="Stopped", error="Re-upload the same file with the same batch size to reuse saved inference.",
                elapsed_ms=round((monotonic() - start) * 1000))
@@ -62,7 +62,7 @@ def finish(engine, path, batch_size, start):
             path.unlink(missing_ok=True)
 
 
-async def start_job(request, engine, batch_size, refresh_only):
+async def start_job(request, engine, batch_size, refresh_only, dataset="v2c"):
     if not refresh_only and request.headers.get("content-type", "").split(";")[0] != "text/csv":
         raise HTTPException(415, "Upload a UTF-8 CSV")
     with _lock:
@@ -70,7 +70,7 @@ async def start_job(request, engine, batch_size, refresh_only):
             raise HTTPException(409, "A V2-C build is running")
         _job.clear()
         now = time()
-        _job.update(running=True, started=now, updated=now,
+        _job.update(dataset=dataset, running=True, started=now, updated=now,
                     phase="Grouping events" if refresh_only else "Uploading CSV")
     path = None
     submitted = False
@@ -88,7 +88,7 @@ async def start_job(request, engine, batch_size, refresh_only):
                     await anyio.to_thread.run_sync(stream.write, chunk)
             if not total:
                 raise HTTPException(422, "The CSV is empty")
-        _executor.submit(finish, engine, path, batch_size, monotonic())
+        _executor.submit(finish, engine, path, batch_size, monotonic(), dataset)
         submitted = True
         return current_job()
     finally:

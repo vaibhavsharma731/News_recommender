@@ -188,7 +188,7 @@ def test_cache_and_wire_format(client):
 def test_v2c_checkpoint_reuses_only_verified_inputs(client, monkeypatch):
     from live_pipline_v2 import ingestion
     cur = NS(execute=lambda *a: None, fetchall=lambda: [])
-    monkeypatch.setattr(ingestion, "cursor", lambda engine: nullcontext(cur))
+    monkeypatch.setattr(ingestion, "cursor", lambda engine, dataset: nullcontext(cur))
     monkeypatch.setattr(ingestion, "check_recipe", lambda *a: None)
     calls = []
     def infer(**inputs):

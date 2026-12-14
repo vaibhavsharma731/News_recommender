@@ -224,7 +224,7 @@ const Editor = (() => {
       });
     }
 
-    // 0. Data Sub-Nav Tabs (Datasets | Import | Publish | Embeddings)
+    // 0. Computation Sub-Nav Tabs (Datasets | Import | Publish | Embeddings)
     const dataSectionNav = document.getElementById('data-section-nav');
     const editorViewEl = document.getElementById('editor-view');
     if (dataSectionNav && editorViewEl) {
@@ -459,6 +459,7 @@ const Editor = (() => {
     document.getElementById('backend-compute').hidden = kaggle || !vc;
     window.V2C?.embed(!kaggle && vc);
     if (!kaggle && !vc && importCsv) document.querySelector('[data-data-tab="import"]').click();
+    if (!kaggle) window.GpuDesk?.select(document.getElementById('backend-role').value);
     window.GpuDesk?.backend();
     window.syncNewsroomHeader?.();
   }

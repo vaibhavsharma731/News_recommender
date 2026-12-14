@@ -1,6 +1,6 @@
 # Project file catalog
 
-350 application, operations, research, configuration and local artifact paths.
+351 application, operations, research, configuration and local artifact paths.
 Paths are relative to the project root. The catalog omits the navigator itself. The lookup can enumerate installed dependencies, model caches, bytecode and Git internals by filename with --files and --all-files.
 
 ## Repository root
@@ -274,7 +274,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/css/hero.css | Styles for hero. |
 | frontend/css/layout.css | Styles for layout. |
 | frontend/css/monitoring.css | Styles for monitoring. |
-| frontend/css/operations.css | Data processing tabs, matching backend and Kaggle job panels, datasets, request traffic, stages and reduced motion. |
+| frontend/css/operations.css | Computation tabs, matching backend and Kaggle job panels, datasets, request traffic, stages and reduced motion. |
 | frontend/css/rightpanel.css | Styles for rightpanel. |
 | frontend/css/search.css | Styles for search. |
 | frontend/css/sidebar.css | Styles for sidebar. |
@@ -295,7 +295,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | Path | Contents |
 | --- | --- |
 | frontend/favicon.svg | Application favicon. |
-| frontend/index.html | Shared navigation, Live V2-C, backend and full-job Data tabs, gpu-worker-role Settings selector, IDs, styles and scripts. |
+| frontend/index.html | Shared navigation, Live V2-C, Computation tabs, named V2-C forms and Kaggle power, IDs, styles and scripts. |
 
 ## frontend/js
 
@@ -308,7 +308,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/js/archive_navigator.js | Date, filter and pagination state within a dataset archive. |
 | frontend/js/editor.js | Data tab routing, backend pipeline and dataset selection, CSV upload, Live publication, preprocessing and job polling. |
 | frontend/js/evaluator.js | Recommendation evaluation cards and comparison interactions. |
-| frontend/js/gpu.js | Kaggle worker Start, independent Data selectors, V2-C relay and direct database checks, power, job controls, quota and header. |
+| frontend/js/gpu.js | Kaggle worker Start, independent Computation selectors, V2-C relay and direct database checks, power, job controls, quota and header. |
 | frontend/js/hero.js | Hero panel and its data rendering. |
 | frontend/js/hybrid_lab.js | Live retrieval controls, entity defaults and overrides, coverage, timings and ranking evidence. |
 | frontend/js/monitoring.js | Visible-page polling, API resources, stale readings, history, run details, Reader latency and storage. |
@@ -317,7 +317,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/js/state.js | Shared browser session state and defaults. |
 | frontend/js/tabs.js | Discovery tabs, article lists, news and search. |
 | frontend/js/ui.js | Shared rendering and article evidence drawer. |
-| frontend/js/v2c.js | V2-C article filters, vc-random, Pick & run, presets, evidence, ratings, timings, history, export and shared Data Compute form. |
+| frontend/js/v2c.js | V2-C article filters, vc-random, Pick & run, presets, evidence, ratings, timings, history, export and database selector and shared Computation form. |
 
 ## live_pipline_v2
 
@@ -329,6 +329,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | live_pipline_v2/build.py | Validate CSV, stage model outputs and publish V2-C atomically. |
 | live_pipline_v2/clustering.py | Build or remove optional chronological event and narrative postings. |
 | live_pipline_v2/controls.py | Request-scoped retrieval and scoring switches for Live V2-C. |
+| live_pipline_v2/datasets.py | V2-C database registry, validated schema names, scoped SQL and published counts. |
 | live_pipline_v2/evaluation.py | Replay partial newsroom pair labels. Unjudged results remain unknown. |
 | live_pipline_v2/events.py | Check event conflicts and recurring news bulletins in V2. |
 | live_pipline_v2/evidence.py | Build small, explainable event groups and retrieval keys once per publication. |
@@ -339,7 +340,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | live_pipline_v2/routes.py | Generic Live V2 read API and shared time and concurrency limits. |
 | live_pipline_v2/scale_fixture.py | Synthetic capacity fixture. Only usable in a new local newsrec_probe_* database. |
 | live_pipline_v2/storage.py | Publish V2 articles, check writer privileges and HNSW availability, index groups and invalidate C snapshots. |
-| live_pipline_v2/studio.py | V2-C status, protected corpus initialization, source lookup and sampling, recommendations, timing and local compute. |
+| live_pipline_v2/studio.py | V2-C status, named databases, protected initialization, source lookup and sampling, recommendations, timing and local compute. |
 
 ## models/experimental_ranker
 

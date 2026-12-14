@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import numpy as np
 from psycopg2.extras import Json, execute_values
 
+from .datasets import scoped
 from . import DIM, VERSION
 from .evidence import features, posting_keys
 
@@ -155,7 +156,7 @@ def publish(cur, rows, recipe):
     items = {item[0]: item for item in map(prepare, rows)}
     if not items:
         return 0
-    changed = execute_values(cur, """
+    changed = execute_values(cur, scoped(cur, """
         INSERT INTO live_pipline_v2.articles AS a
             (id,title,url,section,published,evidence,keys,embedding,fingerprint,input_hash)
         VALUES %s
@@ -165,7 +166,7 @@ def publish(cur, rows, recipe):
             embedding=excluded.embedding,fingerprint=excluded.fingerprint,input_hash=excluded.input_hash
         WHERE a.fingerprint IS DISTINCT FROM excluded.fingerprint
         RETURNING id
-    """, [items[i] for i in sorted(items)], fetch=True)
+    """), [items[i] for i in sorted(items)], fetch=True)
     if changed:
         cur.execute("UPDATE live_pipline_v2.state SET snapshot=NULL WHERE snapshot IS NOT NULL")
         ids = [c[0] for c in changed]

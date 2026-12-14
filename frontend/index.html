@@ -83,12 +83,12 @@
             <span class="status-dot"></span><span id="supabase-status-text">Supabase · Checking</span>
           </span>
 
-          <span id="worker-live-indicator" class="status-pill" aria-live="polite">GPU · Checking</span>
+          <button type="button" id="worker-live-indicator" class="status-pill status-pill-button" aria-live="polite">GPU · Checking</button>
           <span id="alternate-backend" class="status-pill"></span>
 
           <button id="model-power" class="header-worker-btn" type="button" title="Toggle neural worker status">
             <span class="worker-dot"></span>
-            <span id="model-power-status">Worker off</span>
+            <span id="model-power-status">Search model off</span>
             <span id="model-power-label" class="sr-only">Start worker</span>
           </button>
 
@@ -110,7 +110,7 @@
           <button type="button" class="wb-nav-tab" id="role-btn-reader" data-wb-section="reader"><svg class="desk-icon" aria-hidden="true"><use href="#desk-book"/></svg>Recommend</button>
           <button type="button" class="wb-nav-tab" id="role-btn-v2c" data-wb-section="v2c"><svg class="desk-icon" aria-hidden="true"><use href="#desk-network"/></svg>Live V2-C</button>
           <button type="button" class="wb-nav-tab" id="nav-btn-search" data-wb-section="search"><svg class="desk-icon" aria-hidden="true"><use href="#desk-search"/></svg>Search</button>
-          <button type="button" class="wb-nav-tab" id="role-btn-editor" data-wb-section="editor"><svg class="desk-icon" aria-hidden="true"><use href="#desk-data"/></svg>Data</button>
+          <button type="button" class="wb-nav-tab" id="role-btn-editor" data-wb-section="editor"><svg class="desk-icon" aria-hidden="true"><use href="#desk-data"/></svg>Computation</button>
           <button type="button" class="wb-nav-tab" id="role-btn-monitor" data-wb-section="monitor"><svg class="desk-icon" aria-hidden="true"><use href="#desk-activity"/></svg>Monitoring<span id="mon-job-count" hidden></span></button>
         </div>
 
@@ -356,8 +356,8 @@
               <!-- Empty State Banner -->
               <div id="reader-empty-banner" class="reader-empty-banner hidden">
                 <h2>No saved dataset available</h2>
-                <p>Import a batch of stories in Data to compute offline recommendation shelves.</p>
-                <button id="btn-empty-goto-editor" class="btn btn-primary" type="button">Go to Data</button>
+                <p>Import a batch of stories in Computation to compute offline recommendation shelves.</p>
+                <button id="btn-empty-goto-editor" class="btn btn-primary" type="button">Go to Computation</button>
               </div>
 
               <!-- Optional Compact Featured Wire -->
@@ -633,6 +633,7 @@
           </svg>
           <div><div class="vc-kicker">Live V2-C &nbsp; / &nbsp; Story recommendations</div>
             <h1>Evaluation desk</h1>
+            <label class="vc-destination">Database<select id="vc-dataset" disabled><option value="">Checking databases…</option></select></label>
             <div class="vc-status"><span id="vc-ready" role="status">Checking index…</span>
               <button type="button" id="vc-refresh">Refresh</button></div>
           </div>
@@ -747,11 +748,11 @@
       </section>
 
       <!-- ═══ 3. DATA STUDIO WORKSPACE ═══════════════════════════════════════ -->
-      <section id="editor-view" class="role-view hidden" data-data-section="datasets" aria-label="Data Management">
+      <section id="editor-view" class="role-view hidden" data-data-section="datasets" aria-label="Computation">
         <div class="editor-container">
           <div class="editor-hero-header">
             <div class="editor-hero-title">
-              <span class="desk-eyebrow">Data workspace</span>
+              <span class="desk-eyebrow">Computation workspace</span>
               <h1>Choose where to process</h1>
             </div>
             <button type="button" class="btn btn-sm" id="data-monitor">View Monitoring ↗</button>
@@ -776,7 +777,7 @@
             </div>
             <div class="kg-inputs">
               <label>Pipeline<select id="gpu-role"><option value="precompute">Precompute</option><option value="live">Live</option><option value="v2c">Live V2-C</option></select></label>
-              <label id="gpu-target-label">Destination
+              <label id="gpu-target-label">Destination database
                 <select id="gpu-target" disabled><option>Choose a dataset</option></select>
               </label>
               <label>Batch size
@@ -813,15 +814,77 @@
               <div><small id="backend-host">CONNECTED BACKEND</small><h2>Backend processing <span id="backend-state" role="status"></span></h2></div>
               <div class="gpu-actions">
                 <button class="btn btn-sm" type="button" id="backend-create" hidden>Create dataset ↗</button>
-                <button class="btn btn-sm" type="button" id="backend-settings">Worker settings ↗</button>
+                <button class="btn btn-sm" type="button" id="backend-settings">Model controls</button>
               </div>
             </div>
             <div class="kg-inputs">
               <label>Pipeline<select id="backend-role"><option value="precompute">Precompute</option><option value="live">Live</option><option value="v2c">Live V2-C</option></select></label>
-              <label id="backend-cached-target">Destination<select id="editor-active-dataset-select" class="select-input"></select></label>
-              <label id="backend-live-target" hidden>Destination<select id="live-active-dataset-select" class="select-input"></select></label>
-              <label id="backend-v2c-target" hidden>Destination<select disabled><option>V2-C corpus · Primary</option></select></label>
+              <label id="backend-cached-target">Destination database<select id="editor-active-dataset-select" class="select-input"></select></label>
+              <label id="backend-live-target" hidden>Destination database<select id="live-active-dataset-select" class="select-input"></select></label>
+              <label id="backend-v2c-target" hidden>Destination database<select id="backend-v2c-dataset" disabled><option value="">Checking databases…</option></select></label>
             </div>
+            <details id="gpu-model-controls">
+              <summary>Optional model worker · Kaggle or Colab</summary>
+              <p>Use this for model inference when the backend handles the CSV. For a full run on Kaggle, use the Full Kaggle job tab.</p>
+                  <div class="worker-launch">
+                    <label>Time limit<select id="gpu-limit"><option value="30">30 min</option><option value="60" selected>1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select></label>
+                    <button type="button" class="btn btn-sm btn-primary" data-gpu="start" id="gpu-model-start" disabled>Start model worker</button>
+                    <button class="btn btn-sm" type="button" data-gpu="stop">Stop worker</button>
+                  </div>
+                  <div class="gpu-heading worker-status">
+                      <h3 id="gpu-state" aria-live="polite">Checking workers</h3>
+                      <label><input id="gpu-auto" type="checkbox" checked> Stop worker after job</label>
+                    </div>
+                  <p id="gpu-start-hint"></p>
+                  <strong id="gpu-notice" role="status"></strong>
+                  <div class="gpu-run" id="gpu-model-run" hidden>
+                    <div class="gpu-facts">
+                      <div><small>GPU / MEMORY</small><b id="gpu-device">&mdash;</b></div>
+                      <div><small>WORKER UPTIME</small><b id="gpu-uptime">&mdash;</b></div>
+                      <div><small>COMPUTE</small><b id="gpu-compute">&mdash;</b></div>
+                      <div><small>BATCHES</small><b id="gpu-batches">&mdash;</b></div>
+                    </div>
+                    <p id="gpu-log"></p>
+                    <div class="gpu-actions">
+                      <button class="btn btn-sm" type="button" data-gpu="pause">Pause</button>
+                      <button class="btn btn-sm" type="button" data-gpu="resume">Resume</button>
+                      <button class="btn btn-sm" type="button" data-gpu="save-stop">Save &amp; stop</button>
+                    </div>
+                    <p>Pause takes effect at the next batch and still uses GPU time. After two minutes the job stops. To reuse completed work, run the same file and batch size again.</p>
+                  </div>
+                  <div class="gpu-route">
+                    <span id="gpu-route"></span>
+                    <a id="gpu-local" href="http://127.0.0.1:5000/" target="_blank" rel="noopener noreferrer" hidden>Open on laptop &#8599;</a>
+                  </div>
+                  <details class="worker-setup">
+                    <summary>Notebook setup and Colab</summary>
+                  <div class="gpu-providers">
+                    <article class="gpu-provider gpu-kaggle">
+                      <div class="gpu-heading">
+                        <h3><i aria-hidden="true">k</i>Kaggle</h3>
+                        <a id="gpu-private" target="_blank" rel="noopener noreferrer" hidden>Private notebook &#8599;</a>
+                      </div>
+                      <p id="gpu-k-help"></p>
+                      <div class="gpu-actions">
+                        <button type="button" class="btn btn-sm" data-gpu="prepare">Save setup copy</button>
+                      </div>
+                    </article>
+                    <article class="gpu-provider gpu-colab">
+                      <div class="gpu-heading">
+                        <h3><i aria-hidden="true">co</i>Colab</h3>
+                        <a href="https://colab.research.google.com/" target="_blank" rel="noopener noreferrer">Open Colab &#8599;</a>
+                      </div>
+                      <p id="gpu-c-help"></p>
+                      <p>Use a runtime you control. Open the downloaded notebook in Colab and run all cells. Disconnect the runtime there when finished.</p>
+                      <p>GPU allowance and reset time are unavailable through the consumer Colab API. Check Resources in Colab.</p>
+                      <div class="gpu-actions">
+                        <button type="button" class="btn btn-sm" data-gpu="download">Download notebook</button>
+                        <button type="button" class="btn btn-sm btn-primary" data-gpu="colab">Pair &amp; download</button>
+                      </div>
+                    </article>
+                  </div>
+                  </details>
+            </details>
             <div id="backend-progress" hidden>
               <div class="gpu-heading"><strong id="backend-phase" role="status"></strong><span id="backend-count"></span></div>
               <progress id="backend-bar" aria-label="Backend pipeline progress"></progress>
@@ -832,7 +895,7 @@
             </div>
             <p role="alert" id="backend-error"></p>
             <div id="backend-compute" hidden></div>
-          <div class="data-subnav-bar" id="data-section-nav" role="group" aria-label="Data workspace sections">
+          <div class="data-subnav-bar" id="data-section-nav" role="group" aria-label="Computation workspace sections">
             <div class="data-section-tabs">
               <button type="button" class="data-section-tab active" aria-pressed="true" data-data-tab="datasets">Datasets</button>
               <button type="button" class="data-section-tab" aria-pressed="false" data-data-tab="import">Import</button>
@@ -1457,7 +1520,7 @@
           <div class="desk-section-title" id="mon-activity"><h2>Pipeline activity</h2><span class="desk-rule"></span><span class="desk-sample" id="mon-feed" role="status">Connecting…</span></div>
           <div id="mon-pipelines" class="mon-pipelines"></div>
           <div class="mon-notes"><p>Job progress comes from this API process and the shared Kaggle queue. Request metrics cover the last 150 calls per pipeline on this process. P95 excludes errors.</p>
-            <div><button type="button" class="btn btn-sm" data-wb-section="editor">Open Data</button><button type="button" class="btn btn-sm" data-wb-section="admin">Worker controls</button></div>
+            <div><button type="button" class="btn btn-sm" data-wb-section="editor">Open Computation</button><button type="button" class="btn btn-sm" data-wb-section="admin">Kaggle power</button></div>
           </div>
           <div class="desk-section-title" id="mon-resources"><h2>API host resources</h2><span class="desk-rule"></span><span class="desk-sample" id="mon-sampled">Awaiting sample</span><span class="sr-only" id="mon-resource-announcement" role="status"></span></div>
           <!-- 1. System Resources -->
@@ -1727,7 +1790,7 @@
                 </div>
               </div>
 
-              <nav class="desk-section-nav" aria-label="Settings sections"><a href="#admin-routing">Database routing</a><a href="#admin-datasets-heading">Datasets</a><a href="#admin-infra">Infrastructure</a><a href="#gpu-desk">Notebook control</a><a href="#admin-maintenance">Maintenance</a></nav>
+              <nav class="desk-section-nav" aria-label="Settings sections"><a href="#admin-routing">Database routing</a><a href="#admin-datasets-heading">Datasets</a><a href="#admin-infra">Infrastructure</a><a href="#gpu-desk">Kaggle power</a><a href="#admin-maintenance">Maintenance</a></nav>
               <div class="admin-control-grid">
                 <section class="admin-panel">
                   <h2 id="admin-routing">Database routing</h2>
@@ -1771,12 +1834,23 @@
                     </form>
                   </div>
                   <div id="create-v2c-form-card" class="wb-dialog-card hidden">
-                    <h3>Live V2-C corpus</h3>
-                    <p>Prepare the <code>live_pipline_v2</code> schema on the primary database. Existing articles and other datasets stay intact. Import a CSV to publish recommendations.</p>
+                    <h3>Create a Live V2-C database</h3>
+                    <p>Each database gets a separate schema, articles and recommendation index on the primary PostgreSQL server.</p>
+                    <form id="create-v2c-dataset-form" class="manual-form">
+                      <div class="form-row">
+                        <div class="form-group"><label for="new-v2c-id">Database ID</label><input id="new-v2c-id" class="select-input" required pattern="[a-z][a-z0-9_]{0,39}" maxlength="40" placeholder="edition_march" title="Start with a lowercase letter. Use lowercase letters, digits and underscores." /></div>
+                        <div class="form-group"><label for="new-v2c-name">Display name</label><input id="new-v2c-name" class="select-input" required maxlength="100" placeholder="March edition" /></div>
+                      </div>
+                      <div class="form-group"><label for="new-v2c-desc">Description</label><input id="new-v2c-desc" class="select-input" maxlength="500" placeholder="Optional notes" /></div>
+                      <div class="admin-actions"><button id="admin-create-v2c-submit" type="submit" class="btn btn-primary btn-sm" disabled>Create database</button></div>
+                      <span id="admin-v2c-result" role="status"></span>
+                    </form>
+                    <div class="form-group"><label for="admin-v2c-dataset">Existing databases</label><select class="select-input" id="admin-v2c-dataset" disabled></select></div>
+                    <code id="admin-v2c-schema"></code>
                     <p id="admin-v2c-note" class="admin-note" role="status">Checking the corpus…</p>
                     <div class="admin-actions">
-                      <button type="button" class="btn btn-primary btn-sm" id="admin-init-v2c" disabled>Create V2-C corpus</button>
-                      <button type="button" class="btn btn-sm" id="admin-v2c-next" hidden>Open Compute</button>
+                      <button type="button" class="btn btn-primary btn-sm" id="admin-init-v2c" disabled>Prepare default database</button>
+                      <button type="button" class="btn btn-sm" id="admin-v2c-next" hidden>Open Computation</button>
                       <button type="button" class="btn btn-sm" id="admin-v2c-close">Close</button>
                     </div>
                   </div>
@@ -1844,40 +1918,8 @@
 
                 <section id="gpu-desk" class="admin-panel admin-panel-wide" aria-labelledby="gpu-title">
                   <div class="gpu-heading">
-                    <div><small>NOTEBOOK CONTROL</small><h2 id="gpu-title">Kaggle worker</h2></div>
-                    <button class="btn btn-sm" type="button" id="gpu-pick">Full CSV job in Data ↗</button>
-                  </div>
-                  <div class="worker-launch">
-                    <label>Pipeline<select id="gpu-worker-role"><option value="precompute">Precompute</option><option value="live">Live</option><option value="v2c">Live V2-C</option></select></label>
-                    <label>Time limit<select id="gpu-limit"><option value="30">30 min</option><option value="60" selected>1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select></label>
-                    <button type="button" class="btn btn-sm btn-primary" data-gpu="start" id="gpu-model-start" disabled>Start</button>
-                    <button class="btn btn-sm" type="button" data-gpu="stop">Stop worker</button>
-                    <button class="btn btn-sm" type="button" id="gpu-open">Open backend import ↗</button>
-                  </div>
-                  <div class="gpu-heading worker-status">
-                      <h3 id="gpu-state" aria-live="polite">Checking workers</h3>
-                      <label><input id="gpu-auto" type="checkbox" checked> Stop worker after job</label>
-                    </div>
-                  <p id="gpu-start-hint"></p>
-                  <strong id="gpu-notice" role="status"></strong>
-                  <div class="gpu-run" id="gpu-model-run" hidden>
-                    <div class="gpu-facts">
-                      <div><small>GPU / MEMORY</small><b id="gpu-device">&mdash;</b></div>
-                      <div><small>WORKER UPTIME</small><b id="gpu-uptime">&mdash;</b></div>
-                      <div><small>COMPUTE</small><b id="gpu-compute">&mdash;</b></div>
-                      <div><small>BATCHES</small><b id="gpu-batches">&mdash;</b></div>
-                    </div>
-                    <p id="gpu-log"></p>
-                    <div class="gpu-actions">
-                      <button class="btn btn-sm" type="button" data-gpu="pause">Pause</button>
-                      <button class="btn btn-sm" type="button" data-gpu="resume">Resume</button>
-                      <button class="btn btn-sm" type="button" data-gpu="save-stop">Save &amp; stop</button>
-                    </div>
-                    <p>Pause takes effect at the next batch and still uses GPU time. After two minutes the job stops. To reuse completed work, run the same file and batch size again.</p>
-                  </div>
-                  <div class="gpu-route">
-                    <span id="gpu-route"></span>
-                    <a id="gpu-local" href="http://127.0.0.1:5000/" target="_blank" rel="noopener noreferrer" hidden>Open on laptop &#8599;</a>
+                    <div><small>COMPUTATION</small><h2 id="gpu-title">Kaggle power &amp; usage</h2></div>
+                    <button class="btn btn-sm" type="button" id="gpu-pick">Full CSV job in Computation ↗</button>
                   </div>
                   <div class="kg-power" id="gpu-power-panel">
                     <div class="gpu-heading">
@@ -1899,40 +1941,14 @@
                     </div>
                     <p id="gpu-error" role="alert"></p>
                   </div>
-                  <details class="worker-setup">
-                    <summary>Notebook setup, GPU allowance and Colab</summary>
-                  <div class="gpu-providers">
-                    <article class="gpu-provider gpu-kaggle">
-                      <div class="gpu-heading">
-                        <h3><i aria-hidden="true">k</i>Kaggle</h3>
-                        <a id="gpu-private" target="_blank" rel="noopener noreferrer" hidden>Private notebook &#8599;</a>
-                      </div>
-                      <p id="gpu-k-help"></p>
+                  <div class="gpu-provider gpu-allowance">
                       <div class="gpu-heading">
                         <strong id="gpu-balance">GPU allowance</strong>
                         <button type="button" class="gpu-link" id="gpu-refresh">Refresh</button>
                       </div>
                       <div class="gpu-track"><span id="gpu-used"></span><span id="gpu-held"></span></div>
                       <p id="gpu-quota">Account usage is unavailable until you connect Kaggle.</p>
-                      <div class="gpu-actions">
-                        <button type="button" class="btn btn-sm" data-gpu="prepare">Save setup copy</button>
-                      </div>
-                    </article>
-                    <article class="gpu-provider gpu-colab">
-                      <div class="gpu-heading">
-                        <h3><i aria-hidden="true">co</i>Colab</h3>
-                        <a href="https://colab.research.google.com/" target="_blank" rel="noopener noreferrer">Open Colab &#8599;</a>
-                      </div>
-                      <p id="gpu-c-help"></p>
-                      <p>Use a runtime you control. Open the downloaded notebook in Colab and run all cells. Disconnect the runtime there when finished.</p>
-                      <p>GPU allowance and reset time are unavailable through the consumer Colab API. Check Resources in Colab.</p>
-                      <div class="gpu-actions">
-                        <button type="button" class="btn btn-sm" data-gpu="download">Download notebook</button>
-                        <button type="button" class="btn btn-sm btn-primary" data-gpu="colab">Pair &amp; download</button>
-                      </div>
-                    </article>
                   </div>
-                  </details>
                 </section>
                 <details class="admin-panel">
                   <summary>Manual worker connection</summary>

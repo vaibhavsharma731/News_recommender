@@ -28,7 +28,7 @@ def test_hosted_catalog_deadlines_do_not_extend_live_ranking(monkeypatch):
 
     budgets = {}
 
-    def record(op, args, start, deadline):
+    def record(op, args, start, dataset, deadline):
         budgets[op] = deadline - start
         return {"results": [], "timing_ms": {}}
 
@@ -211,6 +211,11 @@ def test_managed_direct_writer(local, monkeypatch, tmp_path):
     with cursor(engine) as cur:
         setup = Path(direct.__file__).resolve().parents[1] / "deploy/rds/setup_v2c_writer.sql"
         cur.execute(setup.read_text(encoding="utf-8"))
+    from live_pipline_v2.datasets import register
+    with cursor(engine, "direct_test") as cur:
+        assert register(cur, "direct_test", "Direct test", "")
+        init(cur, build.recipe())
+        cur.execute(INDEX)
     for flag in ("NEWSREC_KAGGLE_JOBS", "NEWSREC_KAGGLE_V2C", "NEWSREC_V2C_ENABLED",
                  "NEWSREC_KAGGLE_V2C_DIRECT"):
         monkeypatch.setenv(flag, "1")
@@ -235,7 +240,8 @@ def test_managed_direct_writer(local, monkeypatch, tmp_path):
     try:
         for mode in ("check", "publish", "off"):
             csv = UploadFile(io.BytesIO(CSV.encode()), filename="demo.csv") if mode == "publish" else None
-            run = jobs.submit("v2c", "v2c", 1, 15, generation, csv)["id"]
+            dataset = "direct_test" if mode == "publish" else "v2c"
+            run = jobs.submit("v2c", dataset, 1, 15, generation, csv)["id"]
             url, token = options["relay"]
             headers = {"X-NewsRec-Run": run, "X-NewsRec-Key": token, "X-NewsRec-Address": "8.8.8.8"}
             assert url.endswith("v2c-direct")
@@ -249,6 +255,9 @@ def test_managed_direct_writer(local, monkeypatch, tmp_path):
             try:
                 assert other.url.username == name and other.url.password not in str(jobs.status())
                 with cursor(other) as cur:
+                    cur.execute("""SELECT has_schema_privilege('live_pipline_v2', 'USAGE'),
+                                    has_schema_privilege('live_pipline_v2_direct_test','USAGE')""")
+                    assert cur.fetchone() == (dataset == "v2c", dataset == "direct_test")
                     cur.execute("SELECT has_table_privilege('public.newsrec_v2c_access','SELECT')")
                     assert cur.fetchone() == (False,)
                     cur.execute("SELECT has_schema_privilege('newsrec_v2c_admin','USAGE')")
@@ -466,3 +475,48 @@ def test_invalid_input_and_legacy_read(local, tmp_path, monkeypatch):
     monkeypatch.setattr(data_loader, "get_embedder_tokenizer", lambda: None)
     with pytest.raises(ValueError, match="tokenizer"):
         list(build.read_csv(path, 128))
+
+
+def test_named_destinations_are_isolated(local, tmp_path, monkeypatch):
+    engine, client, worker = local
+    monkeypatch.setenv("NEWSREC_ADMIN_TOKEN", "test-admin")
+    headers = {"X-Admin-Token": "test-admin"}
+    url = "/api/v2c/datasets"
+    body = dict(id="city_1", name="City Desk")
+    assert client.post(url, json=body).status_code == 401
+    assert client.post(url, json=body, headers=headers).status_code == 201
+    assert client.post(url, json=body, headers=headers).status_code == 409
+    assert client.post(url, json=dict(body, id="v2c"), headers=headers).status_code == 409
+    assert client.post(url, json=dict(body, id="x;DROP"), headers=headers).status_code == 422
+    assert client.get("/api/v2c/status?dataset=missing").status_code == 404
+    assert client.get("/api/v2c/status?dataset=../test").status_code == 422
+    assert client.post("/api/v2c/initialize", headers=headers).status_code == 200
+    assert {"v2c", "city_1"} <= {item["id"] for item in client.get(url).json()["datasets"]}
+    path = tmp_path / "city.csv"
+    path.write_text(CSV.replace("Chennai", "Mumbai").replace("District work", "live_pipline_v2.state"))
+    assert build.build_c(engine, path, 1, dataset_id="city_1")["changed"] == 2
+    assert build.build_c(engine, path, 1, dataset_id="city_1")["reused"] == 2
+    assert not client.get("/api/v2c/status").json()["ready"]
+    path.write_text(CSV)
+    assert build.build_c(engine, path, 1)["changed"] == 2
+    counts = client.get(url, params={"counts": True}).json()["datasets"]
+    assert {d["id"]: d["article_count"] for d in counts}["city_1"] == 2
+    assert client.post("/api/v2c/compute?dataset=city_1",
+                       headers={"X-NewsRec-Compute": "v2c", "Content-Type": "text/csv"},
+                       content=CSV.replace("Chennai", "Pune")).status_code == 202
+    for _ in range(200):
+        job = client.get("/api/v2c/status?dataset=city_1").json()["job"]
+        if not job["running"]:
+            break
+        time.sleep(.05)
+    assert job["phase"] == "Complete" and job["dataset"] == "city_1"
+    assert client.get("/api/v2c/status").json()["job"] is None
+    for key, city in [("city_1", "Pune"), ("v2c", "Chennai")]:
+        params = {"dataset": key}
+        status = client.get("/api/v2c/status", params=params).json()
+        assert status["ready"] and status["articles"] == 2
+        assert client.get("/api/v2c/filters", params=params).json()["sections"][0]["count"] == 2
+        articles = client.get("/api/v2c/articles", params=params).json()["articles"]
+        assert all(city in a["title"] for a in articles)
+        recs = client.get("/api/v2c/recommend", params=dict(params, article_id="001")).json()
+        assert city in recs["results"][0]["title"]
