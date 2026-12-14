@@ -243,9 +243,14 @@ window.GpuDesk = (() => {
     if (el('progress').hidden) return;
     const name = (j.check_only ? 'V2-C database check' : roles[j.role]) + ' / ' + j.dataset;
     text('phase', name + ' · ' + (j.result || j.state) + (m.phase ? ' · ' + m.phase : ''));
-    text('count', j.check_only ? 'CPU only' : (m.processed ?? m.input ?? 0) + (m.total ? ' / ' + m.total : '') + ' articles · ' + (m.batches ?? 0) + ' batches');
-    el('diagnosis').hidden = !m.hint;
-    text('diagnosis', m.hint || '');
+    const processed = (m.processed ?? m.input ?? 0) + (m.total ? ' / ' + m.total : '');
+    const v2cBuild = j.role === 'v2c' && !j.check_only;
+    const unit = v2cBuild ? ' processed' + (m.staged != null ? ' · ' + m.staged + ' staged' : '') : ' articles';
+    text('count', j.check_only ? 'CPU only' : processed + unit + ' · ' + (m.batches ?? 0) + ' batches');
+    const stopped = v2cBuild && ['stopped', 'failed'].includes(j.result);
+    const hint = m.hint || (stopped ? 'Staged rows are temporary. Check saved article counts in System settings before retrying.' : '');
+    el('diagnosis').hidden = !hint;
+    text('diagnosis', hint);
     const bar = el('bar');
     bar.hidden = !active && j.result !== 'completed';
     bar.max = m.total || 1;

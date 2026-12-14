@@ -631,11 +631,15 @@
               <circle cx="220" cy="84" r="9" fill="#ff9c79"/><circle cx="220" cy="84" r="18" fill="none" stroke="#ff9c79"/>
             </g>
           </svg>
-          <div><div class="vc-kicker">Live V2-C &nbsp; / &nbsp; Story recommendations</div>
-            <h1>Evaluation desk</h1>
-            <label class="vc-destination">Database<select id="vc-dataset" disabled><option value="">Checking databases…</option></select></label>
+          <div class="vc-brand">
+            <div class="vc-kicker">Live V2-C</div>
+            <h1>Story recommendations</h1>
             <div class="vc-status"><span id="vc-ready" role="status">Checking index…</span>
               <button type="button" id="vc-refresh">Refresh</button></div>
+          </div>
+          <div class="vc-database">
+            <label class="vc-destination">Database<select id="vc-dataset" disabled><option value="">Checking databases…</option></select></label>
+            <span id="vc-updated"></span>
           </div>
           <div class="vc-stats">
             <div><strong id="vc-total">—</strong>Articles</div>
@@ -643,21 +647,13 @@
             <div><strong id="vc-grouped-count">—</strong>Grouped</div>
           </div>
         </header>
-        <div class="vc-tabs" role="group" aria-label="V2-C tools">
-          <button type="button" id="vc-lab-tab" aria-pressed="true">Run live</button>
-          <button type="button" id="vc-history-tab" aria-pressed="false">Run history <span id="vc-count">0</span></button>
-          <button type="button" id="vc-compute-tab" aria-pressed="false">Compute</button>
-          <span id="vc-updated"></span>
-        </div>
         <div id="vc-lab" class="vc-grid">
-          <div>
-            <section class="vc-box vc-picker">
+          <aside class="vc-box vc-picker" aria-labelledby="vc-picker-title">
               <div class="vc-row vc-picker-head">
-                <h2>Source article</h2>
+                <h2 id="vc-picker-title">Articles</h2>
                 <div class="vc-tools">
                   <button type="button" id="vc-browse" disabled>Latest</button>
                   <button type="button" id="vc-random" disabled><svg class="desk-icon" aria-hidden="true"><use href="#desk-shuffle"/></svg>Random</button>
-                  <button type="button" id="vc-random-run" disabled>Pick &amp; run <span aria-hidden="true">↗</span></button>
                 </div>
               </div>
               <form id="vc-search-form" role="search" class="vc-search">
@@ -665,7 +661,9 @@
                 <input type="search" id="vc-q" autocomplete="off" maxlength="160" aria-label="Search V2-C by headline or ID" placeholder="Headline or article ID"/>
                 <button type="submit">Search</button>
               </form>
-              <div class="vc-filters">
+              <details class="vc-filter-panel">
+                <summary>Filters <span id="vc-filter-count"></span></summary>
+                <div class="vc-filters">
                 <label>Section<select id="vc-section"><option value="">All sections</option></select></label>
                 <label>From · IST<input type="date" id="vc-from_day"></label>
                 <label>Through · IST<input type="date" id="vc-to_day"></label>
@@ -673,13 +671,20 @@
                   <option value="">Any article</option><option value="true">Grouped</option><option value="false">Ungrouped</option>
                 </select></label>
               </div>
-              <div class="vc-row vc-filter-note"><span id="vc-scope">Random picks use all matching articles.</span><button type="button" class="vc-link" id="vc-clear">Clear filters</button></div>
-              <div id="vc-options" hidden>
-                <div id="vc-list" aria-label="Article matches" aria-live="polite"></div>
-                <div class="vc-row"><button id="vc-more" class="vc-link" type="button">Show more</button>
-                  <button id="vc-close" class="vc-link" type="button">Close list</button></div>
+                <div class="vc-row vc-filter-note"><span>Anchor articles only</span><button type="button" class="vc-link" id="vc-clear">Clear filters</button></div>
+              </details>
+              <div id="vc-options">
+                <div id="vc-list" aria-label="Article matches" aria-live="polite">Checking articles…</div>
+                <button id="vc-more" class="vc-link" type="button" hidden>Show more articles ↓</button>
               </div>
-              <div id="vc-source"></div>
+          </aside>
+          <div class="vc-stage">
+            <section class="vc-box vc-anchor" aria-labelledby="vc-anchor-label">
+              <div class="vc-row">
+                <h2 id="vc-anchor-label" class="vc-kicker">Anchor article</h2>
+                <button type="button" id="vc-change" class="vc-link">Choose article ↑</button>
+              </div>
+              <div id="vc-source" aria-live="polite"></div>
               <div class="vc-actions">
                 <label for="vc-limit">Results</label>
                 <select id="vc-limit"><option>3</option><option selected>5</option><option>10</option><option>20</option></select>
@@ -688,9 +693,16 @@
               </div>
             </section>
             <p id="vc-message" role="status"></p>
-            <div id="vc-results"></div>
+            <div id="vc-results" aria-label="Recommendations"></div>
+            <details id="vc-history" class="vc-box" hidden>
+              <summary>Run history <span id="vc-count">0</span></summary>
+              <div class="vc-tools"><button type="button" id="vc-export" disabled>Export JSON ↓</button></div>
+              <p>Last 20 runs for this database and index in this tab. Export before switching databases or reloading.</p>
+              <div id="vc-summary"></div>
+              <div id="vc-records"></div>
+            </details>
           </div>
-          <aside>
+          <aside class="vc-dashboard" aria-label="Ranking controls">
             <details id="vc-time" class="vc-box">
               <summary><span>Request time</span><strong id="vc-ms">— ms</strong>
                 <span class="vc-meter"><span id="vc-bar"></span></span>
@@ -702,47 +714,10 @@
               <div class="vc-row"><h2>Signals <span id="vc-enabled"></span></h2><button type="button" class="vc-link" id="vc-default">Reset defaults</button></div>
               <div id="vc-presets" class="vc-tools" role="group" aria-label="Signal presets"></div>
               <div id="vc-switches"></div>
+              <p id="vc-scope"></p>
               <p>Presets change candidate sources and optional scores. Headline and vector checks, dates, conflicts and duplicate filters always apply.</p>
-              <button type="button" class="vc-link" id="vc-back-source">Back to source ↑</button>
+              <button type="button" class="vc-link" id="vc-back-source">Back to anchor ↑</button>
             </section>
-          </aside>
-        </div>
-        <section id="vc-history" class="vc-box" hidden>
-          <div class="vc-row"><h2>Run history</h2><div class="vc-tools">
-            <button type="button" id="vc-export" disabled>Export JSON ↓</button>
-          </div></div>
-          <p>Last 20 runs in this tab. Export before reloading, switching backends or updating the index to keep your ratings.</p>
-          <div id="vc-summary"></div>
-          <div id="vc-records"></div>
-        </section>
-        <div id="vc-compute" class="vc-grid" hidden>
-          <section class="vc-box">
-            <div class="vc-kicker">V2-C only</div><h2>Build the local index</h2>
-            <p>New article IDs are added. Matching IDs are updated and unchanged text can reuse existing vectors. Articles missing from this file stay in the index.</p>
-            <p id="vc-worker"></p>
-            <button type="button" id="vc-settings" class="vc-link" hidden>Open worker settings ↗</button>
-            <form id="vc-build" hidden>
-              <label for="vc-file">Article CSV · UTF-8 · up to 512 MiB</label>
-              <input id="vc-file" type="file" accept=".csv,text/csv" required/>
-              <div class="vc-actions"><label for="vc-batch">Batch size</label>
-                <select id="vc-batch"><option>32</option><option>64</option><option selected>128</option><option>256</option><option>512</option></select>
-                <button type="submit" id="vc-submit" class="vc-primary" disabled>Build V2-C</button>
-              </div>
-            </form>
-            <button type="button" id="vc-full-job" class="vc-link" hidden>Open full Kaggle job →</button>
-            <p id="vc-local-note" hidden>Article IDs and text go to the configured GPU worker. The database stays on this computer.</p>
-            <button type="button" id="vc-rebuild" class="vc-link" hidden disabled>Refresh event groups without GPU</button>
-            <div id="vc-job" role="status"></div>
-          </section>
-          <aside class="vc-box">
-            <h2>Compute stages</h2>
-            <ol class="vc-steps">
-              <li><b>Prepare articles</b><p>Use unique IDs, headlines and publication dates. Include image URLs for photos.</p></li>
-              <li><b>Run GPU inference</b><p>BGE creates 384-dimensional vectors. GLiNER extracts typed entities.</p></li>
-              <li><b>Group events</b><p>V2-C links articles about the same event using text, entities and time.</p></li>
-              <li><b>Publish locally</b><p>After index checks pass, run recommendations without a GPU.</p></li>
-            </ol>
-            <button type="button" id="vc-back" class="vc-link">Go to live recommendations →</button>
           </aside>
         </div>
       </section>
@@ -894,7 +869,38 @@
               </div></div>
             </div>
             <p role="alert" id="backend-error"></p>
-            <div id="backend-compute" hidden></div>
+            <div id="backend-compute" hidden>
+              <div id="vc-compute" class="vc-grid" hidden>
+                <section class="vc-box">
+                  <div class="vc-kicker">V2-C only</div><h2>Build the local index</h2>
+                  <p>New article IDs are added. Matching IDs are updated and unchanged text can reuse existing vectors. Articles missing from this file stay in the index.</p>
+                  <p id="vc-worker"></p>
+                  <button type="button" id="vc-settings" class="vc-link" hidden>Open worker settings ↗</button>
+                  <form id="vc-build" hidden>
+                    <label for="vc-file">Article CSV · UTF-8 · up to 512 MiB</label>
+                    <input id="vc-file" type="file" accept=".csv,text/csv" required/>
+                    <div class="vc-actions"><label for="vc-batch">Batch size</label>
+                      <select id="vc-batch"><option>32</option><option>64</option><option selected>128</option><option>256</option><option>512</option></select>
+                      <button type="submit" id="vc-submit" class="vc-primary" disabled>Build V2-C</button>
+                    </div>
+                  </form>
+                  <button type="button" id="vc-full-job" class="vc-link" hidden>Open full Kaggle job →</button>
+                  <p id="vc-local-note" hidden>Article IDs and text go to the configured GPU worker. The database stays on this computer.</p>
+                  <button type="button" id="vc-rebuild" class="vc-link" hidden disabled>Refresh event groups without GPU</button>
+                  <div id="vc-job" role="status"></div>
+                </section>
+                <aside class="vc-box">
+                  <h2>Compute stages</h2>
+                  <ol class="vc-steps">
+                    <li><b>Prepare articles</b><p>Use unique IDs, headlines and publication dates. Include image URLs for photos.</p></li>
+                    <li><b>Run GPU inference</b><p>BGE creates 384-dimensional vectors. GLiNER extracts typed entities.</p></li>
+                    <li><b>Group events</b><p>V2-C links articles about the same event using text, entities and time.</p></li>
+                    <li><b>Publish locally</b><p>After index checks pass, run recommendations without a GPU.</p></li>
+                  </ol>
+                  <button type="button" id="vc-back" class="vc-link">Go to live recommendations →</button>
+                </aside>
+              </div>
+            </div>
           <div class="data-subnav-bar" id="data-section-nav" role="group" aria-label="Computation workspace sections">
             <div class="data-section-tabs">
               <button type="button" class="data-section-tab active" aria-pressed="true" data-data-tab="datasets">Datasets</button>
@@ -1970,7 +1976,7 @@
                   </details>
                   <hr />
                   <h3>Live embedding worker</h3>
-                  <button class="btn btn-sm" type="button" data-open-v2c>Open V2-C Compute</button>
+                  <button class="btn btn-sm" type="button" data-open-v2c>Open V2-C in Computation</button>
                   <p id="admin-live-worker-detail" class="admin-note">—</p>
                   <label class="admin-label" for="admin-live-worker-url">Live worker URL</label>
                   <div class="admin-inline">

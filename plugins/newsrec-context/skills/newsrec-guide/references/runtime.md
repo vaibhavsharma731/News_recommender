@@ -1,5 +1,11 @@
 # Runtime observations and evidence
 
+## Live V2-C anchor selection and saved counts, 14 December 2026
+
+Before deployment, Render showed one V2-C database with an unpublished index and a missing count. The last direct Kaggle job reported 50,000 processed and staged rows across 391 batches, then stopped during article publication. It finished about 59 minutes and 39 seconds after the worker claim with a 60-minute limit. This timing is consistent with the worker stopping 30 seconds before its deadline. No new Kaggle work was started.
+
+The staged checkout passed two Node dashboard tests and 110 Python checks, including tests with disposable PostgreSQL databases. The dashboard test exercises an empty index, a published fixture, selection, random sampling, Run live, changing anchors, clearing results and a stopped job. Database tests covered both zero saved articles and two committed articles with no published snapshot. HTML checks found no duplicate IDs or unbalanced tags. The browser connection was unavailable for visual checks.
+
 ## Named V2-C databases and Computation, 14 December 2026
 
 A staged checkout passed the local PostgreSQL tests with disposable databases. The default and a named V2-C schema held the same article IDs with different content. Rebuilding the named database through the CSV endpoint left the default intact. Checks covered duplicate and invalid IDs, access control, article counts, filters, recommendations and job visibility. Local checks used a test worker. Dashboard tests covered status changes and matching the Kaggle database check to the CSV destination.

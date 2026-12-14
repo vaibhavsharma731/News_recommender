@@ -550,8 +550,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('ov-btn-v2c').onclick = () => setAppRole('v2c');
     document.querySelectorAll('[data-open-v2c]').forEach(button => {
       button.addEventListener('click', () => {
-        setAppRole('v2c');
-        V2C.panel('compute');
+        window.GpuDesk.openData('backend', 'v2c');
       });
     });
     window.openReaderRecommendations = id => {

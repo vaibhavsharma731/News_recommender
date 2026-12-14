@@ -23,8 +23,8 @@ Use **Open Computation** or choose **Live V2-C** in **Computation → Backend pr
 .\venv\Scripts\python.exe -m uvicorn api.server:app --host 127.0.0.1 --port 5000
 ~~~
 
-5. Open **Computation → Backend processing → Live V2-C** or **Live V2-C → Compute** and select a UTF-8 CSV. Start with batch size 128. Reduce it for GPU memory or tunnel timeouts. **Build V2-C** checks the worker, prepares the rows, runs inference, groups events and validates the index. The progress card shows staged changes and final counters. Keep the API and notebook running until completion.
-6. When **Index ready** appears, the notebook may stop. Browse the latest stories or search by whole headline words or exact article ID. Choose a story, set the result limit and click **Run live**, or use **Pick & run** for a random source. Expand **Ranking evidence**, the candidate count or **Request time**. A result's **Use as source** starts another lookup. Image URLs come from the CSV. A missing or failed image shows section initials.
+5. Open **Computation → Backend processing → Live V2-C** and select a UTF-8 CSV. Start with batch size 128. Reduce it for GPU memory or tunnel timeouts. **Build V2-C** checks the worker, prepares the rows, runs inference, groups events and validates the index. The progress card shows staged changes and final counters. Keep the API and notebook running until completion.
+6. Open **Live V2-C** and select the database. Once the index is ready, the notebook can stop. Browse the latest stories or search by whole headline words or exact article ID. Choose an anchor from the list or click **Random**. Check the preview, set the result limit and click **Run live**. Expand **Ranking evidence**, the candidate count or **Request time**. **Use as anchor** previews a result before your next run. Image URLs come from the CSV. A missing or failed image shows section initials.
 7. For event grouping alone use **Refresh event groups without GPU** on an existing compatible V2 corpus. This also updates the schema on an older index. Check counts and a sample of known articles before relying on the results.
 
 ### Input and repeat runs
@@ -52,11 +52,15 @@ The generic CLI's `ready` field checks the underlying V2 index. GET `/api/v2c/st
 
 ## Evaluate recommendations
 
+**Live V2-C** reads a published database. Choose an article on the left, preview it in the center and adjust the signals on the right. Click **Run live** to show ranked stories below the anchor. Changing the anchor, result limit or signals clears the old ranking. On narrow screens the panels stack and **Signals** jumps to the controls.
+
+System settings shows saved articles per database, including zero before the first import. `GET /api/v2c/datasets?counts=true` uses the published count when available and counts committed article rows when the snapshot is absent. A count alone does not establish that the V2-C index is ready. During a full Kaggle build, processed and staged rows are progress counters. Publication, grouping and checks must finish before new rows become visible. Allow time for these stages when choosing a job limit.
+
 1. Choose a section, inclusive publication dates in IST or event group membership. Combine them with headline words or an ID. **Latest** clears the query while retaining the filters. The section counts cover all published articles in each listed section. These criteria select the source only.
 2. **Random** selects a published source across all matches, including stories beyond the first page. It skips the current story when possible. **Pick & run** also requests recommendations with the current switches and limit.
 3. Try **All signals** and **No groups** on the same article to check how event groups affect the results. **Vector retrieval** and **Headline retrieval** each enable just one retrieval switch. The core score and safety checks still apply. Enable at least one retrieval switch before running.
 4. Expand **Ranking evidence** for one card or use **Show evidence** for the whole list. Rate matches **Relevant**, **Partial** or **Off topic**. Click a rating again to clear it. The review bar keeps the source, rated count, request time and next random run available while scrolling. The 500 ms target covers the recommendation request through JSON parsing. Source selection and image loads are separate.
-5. **Run history** shows totals for ratings and completed requests within budget. **Review** opens a saved response. **Run again** repeats its source, switches and limit with a fresh timer. Use **Export JSON** to keep the source, results, evidence, settings, ratings by rank, timings and index timestamp. The tab keeps only the last 20 completed runs in memory. Reloading, switching backends or activating a new index clears the history.
+5. Expand **Run history** below the results to see totals for ratings and completed requests within budget. **Review** opens a saved response. **Run again** repeats its source, switches and limit with a fresh timer. Use **Export JSON** to keep the source, results, evidence, settings, ratings by rank, timings and index timestamp. The tab keeps only the last 20 completed runs in memory. Reloading, switching backends or activating a new index clears the history.
 
 ## What the controls change
 

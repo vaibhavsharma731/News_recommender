@@ -280,7 +280,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/css/sidebar.css | Styles for sidebar. |
 | frontend/css/tabs.css | Styles for tabs. |
 | frontend/css/toast.css | Styles for toast. |
-| frontend/css/v2c.css | Live V2-C dashboard, source picker, sticky review bar, run history, embedded Compute form and motion. |
+| frontend/css/v2c.css | Live V2-C three-column dashboard, anchor list, sticky review bar, inline history, mobile layout and Computation form. |
 | frontend/css/variables.css | Styles for variables. |
 | frontend/css/workspace.css | Shared palette and navigation across seven views, Overview, Monitoring, Settings and reduced motion. |
 
@@ -302,13 +302,13 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | Path | Contents |
 | --- | --- |
 | frontend/js/activity.js | Pipeline activity, job stages, heartbeat age, worker metrics, corpus status, navigation badge and recommendation traffic. |
-| frontend/js/admin.js | Operator settings for connections, storage, named datasets, shared V2-C setup and build routing, workers and AWS actions. |
+| frontend/js/admin.js | Operator settings for connections, storage, named datasets, V2-C article counts, setup and build routing, workers and AWS actions. |
 | frontend/js/api.js | ConnectionManager, selected API origin, admin session, header and activity polling, V2-C setup and request helpers. |
 | frontend/js/app.js | Role routing, laptop compute deep links, masthead, Overview shortcuts, connection labels and dataset selection. |
 | frontend/js/archive_navigator.js | Date, filter and pagination state within a dataset archive. |
 | frontend/js/editor.js | Data tab routing, backend pipeline and dataset selection, CSV upload, Live publication, preprocessing and job polling. |
 | frontend/js/evaluator.js | Recommendation evaluation cards and comparison interactions. |
-| frontend/js/gpu.js | Kaggle worker Start, independent Computation selectors, V2-C relay and direct database checks, power, job controls, quota and header. |
+| frontend/js/gpu.js | Kaggle worker Start, staging progress, independent Computation selectors, V2-C relay and direct database checks, power, job controls, quota and header. |
 | frontend/js/hero.js | Hero panel and its data rendering. |
 | frontend/js/hybrid_lab.js | Live retrieval controls, entity defaults and overrides, coverage, timings and ranking evidence. |
 | frontend/js/monitoring.js | Visible-page polling, API resources, stale readings, history, run details, Reader latency and storage. |
@@ -317,7 +317,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/js/state.js | Shared browser session state and defaults. |
 | frontend/js/tabs.js | Discovery tabs, article lists, news and search. |
 | frontend/js/ui.js | Shared rendering and article evidence drawer. |
-| frontend/js/v2c.js | V2-C article filters, vc-random, Pick & run, presets, evidence, ratings, timings, history, export and database selector and shared Computation form. |
+| frontend/js/v2c.js | V2-C database selector, persistent article list, anchor preview, Run live, presets, evidence, ratings, timing, export and Computation-only builds. |
 
 ## live_pipline_v2
 
@@ -329,7 +329,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | live_pipline_v2/build.py | Validate CSV, stage model outputs and publish V2-C atomically. |
 | live_pipline_v2/clustering.py | Build or remove optional chronological event and narrative postings. |
 | live_pipline_v2/controls.py | Request-scoped retrieval and scoring switches for Live V2-C. |
-| live_pipline_v2/datasets.py | V2-C database registry, validated schema names, scoped SQL and published counts. |
+| live_pipline_v2/datasets.py | V2-C database registry, validated schema names, scoped SQL and saved article counts with a fallback for missing snapshots. |
 | live_pipline_v2/evaluation.py | Replay partial newsroom pair labels. Unjudged results remain unknown. |
 | live_pipline_v2/events.py | Check event conflicts and recurring news bulletins in V2. |
 | live_pipline_v2/evidence.py | Build small, explainable event groups and retrieval keys once per publication. |
@@ -472,7 +472,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | Path | Contents |
 | --- | --- |
 | tests/conftest.py | Entry points include models_on. |
-| tests/gpu_dashboard.test.js | Node checks for V2-C setup navigation, worker Start, independent pipeline selection, job controls, header states and connectivity. |
+| tests/gpu_dashboard.test.js | Node checks for V2-C anchor selection, recommendation requests, stopped builds, worker Start, independent pipeline selection, job controls, header states and connectivity. |
 | tests/test_admin_control.py | Regression coverage includes test_admin_status_is_public, test_worker_status_available_without_aws_control. |
 | tests/test_all_sections_e2e.py | Regression coverage includes test_mmr_vectorised_equivalent, test_bm25_postings_by_pos_built. |
 | tests/test_cached_cancel_integration.py | Regression coverage includes test_device_during_remote_call_and_fallback, test_forward_and_reverse_rollback. |
@@ -507,4 +507,4 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | tests/test_strategy_e.py | Regression coverage includes test_same_umbrella_same_subsection, test_same_umbrella_diff_subsection. |
 | tests/test_two_pipeline_separation.py | Regression coverage includes test_two_pipeline_table_separation, test_live_manual_ingestion_endpoint. |
 | tests/test_v2c_scale.py | Opt-in 100,000-row V2-C synthetic HTTP and nearest-neighbor checks. |
-| tests/test_v2c_studio.py | Test V2-C setup, HTTPS relay, restricted writer publication, rollback, sampling, controls, dashboard deadlines and worker contract. |
+| tests/test_v2c_studio.py | Test V2-C setup, published and unpublished counts, HTTPS relay, restricted writer publication, rollback, sampling, controls, dashboard deadlines and worker contract. |

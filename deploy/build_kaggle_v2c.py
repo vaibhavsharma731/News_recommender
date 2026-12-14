@@ -10,7 +10,7 @@ Attach a Kaggle secret named `WORKER_TOKEN` matching the laptop's `REMOTE_MODEL_
 Keep this cell running and configure its printed HTTPS URL as `NEWSREC_V2C_WORKER_URL` locally,
 or connect the URL in System settings under Live worker.
 
-Open **Live V2-C → Compute** on the laptop and choose the CSV. The laptop sends batched article
+Open **Computation → Backend processing → Live V2-C** on the laptop and choose the CSV. The laptop sends batched article
 IDs and text to this worker. BGE and GLiNER run here. PostgreSQL, event groups, ranking and
 evidence stay on the laptop. Never paste database credentials or the token into this notebook.
 """

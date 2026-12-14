@@ -68,7 +68,10 @@ const AdminControl = (() => {
   let creating = false;
   let localBuild = false;
 
-  async function refreshCorpus(created = false, preferred) {
+  function articleCount(value) {
+    return Number.isInteger(value) ? value.toLocaleString('en-IN') : 'Unavailable';
+  }
+  async function refreshCorpus(created = false, preferred, catalog) {
     if (creating) return;
     const version = ++setupVersion;
     const start = el('admin-init-v2c'), next = el('admin-v2c-next');
@@ -78,7 +81,9 @@ const AdminControl = (() => {
     next.hidden = true;
     try {
       const config = await Api.databaseConfig();
-      const choices = config.v2c ? (await Api.v2cDatasets()).datasets : [];
+      const databases = config.v2c && await (catalog || Api.v2cDatasets(true));
+      if (config.v2c && !databases) throw new Error('Database list unavailable. Refresh to retry.');
+      const choices = databases?.datasets || [];
       if (version !== setupVersion) return;
       const wanted = preferred || picker.value || window.V2C?.dataset();
       picker.replaceChildren(...choices.map(d => new Option(d.name + ' · ' + d.id, d.id)));
@@ -88,7 +93,9 @@ const AdminControl = (() => {
       const info = config.v2c ? await Api.v2cStatus(picker.value || 'v2c') : null;
       if (version !== setupVersion) return;
       el('admin-create-v2c-submit').disabled = !info?.can_initialize;
-      el('admin-v2c-schema').textContent = info?.initialized ? info.schema : '';
+      const count = choices.find(d => d.id === picker.value)?.article_count;
+      const stored = count == null ? 'Count unavailable' : articleCount(count) + (count === 1 ? ' article' : ' articles');
+      el('admin-v2c-schema').textContent = info?.initialized ? info.schema + ' · ' + stored : '';
       localBuild = Boolean(info?.can_build);
       const prepared = info?.initialized && !info.needs_index;
       start.textContent = info?.needs_index ? 'Prepare V2-C index' : 'Prepare default database';
@@ -101,18 +108,18 @@ const AdminControl = (() => {
         storage.textContent = 'Disabled';
         note.textContent = 'Enable NEWSREC_V2C_ENABLED=1 on this backend to use V2-C.';
       } else if (info.compatible === false) {
-        storage.textContent = 'Incompatible';
+        storage.textContent = stored + ' · incompatible';
         note.textContent = info.reason;
       } else if (info.ready) {
-        storage.textContent = picker.value + ' · ' + info.articles.toLocaleString() + ' articles';
+        storage.textContent = picker.value + ' · ' + stored;
         note.textContent = 'The index is published. You can run recommendations now.';
       } else {
-        storage.textContent = info.initialized ? picker.value + ' · unpublished' : 'Not created';
+        storage.textContent = info.initialized ? picker.value + ' · ' + stored + ' · unpublished' : 'Not created';
         const state = created ? 'Corpus created. ' : info.initialized ? 'Corpus exists. ' : '';
         note.textContent = state + (!info.can_initialize
           ? 'Read-only backend. Use a writable local backend or enable full Kaggle jobs and V2-C writes on this server.'
           : !prepared ? 'Prepare the empty corpus and its search index before importing articles.'
-          : localBuild ? 'Use Compute to import a CSV or refresh event groups.'
+          : localBuild ? 'Use Computation → Backend processing to import a CSV or refresh event groups.'
             : 'In Computation → Full Kaggle job, check database access before running the V2-C CSV.');
       }
     } catch (err) {
@@ -138,7 +145,7 @@ const AdminControl = (() => {
     } finally {
       creating = false;
     }
-    await Promise.all([refreshCorpus(true), refreshStorage()]);
+    await Promise.all([refreshCorpus(true), refreshStorage(), refreshDatasets()]);
   }
 
   function bindCreation() {
@@ -188,13 +195,13 @@ const AdminControl = (() => {
     });
   }
 
-  async function refreshDatasets() {
+  async function refreshDatasets(catalog) {
     const body = el('admin-datasets-body');
     if (!body) return;
     try {
       const response = await Api.listDatasets();
       body.replaceChildren();
-      const v2c = await Api.v2cDatasets(true).catch(() => null);
+      const v2c = await (catalog || Api.v2cDatasets(true)).catch(() => null);
       const datasets = [...(response.datasets || []), ...(v2c?.datasets || []).map(d => ({...d, pipeline_type:'v2c'}))];
       if (!datasets.length) {
         const row = body.insertRow();
@@ -213,7 +220,7 @@ const AdminControl = (() => {
         name.append(title, id);
         if (dataset.pipeline_type === 'v2c') {
           row.insertCell().textContent = 'Primary · Live V2-C';
-          row.insertCell().textContent = dataset.article_count?.toLocaleString() ?? 'Unpublished';
+          row.insertCell().textContent = articleCount(dataset.article_count);
           const use = document.createElement('button');
           use.className = 'btn btn-sm';
           use.textContent = 'Open';
@@ -269,7 +276,9 @@ const AdminControl = (() => {
     const refreshButton = el('admin-refresh');
     refreshButton.setAttribute('aria-busy', 'true');
     try {
-      const [control] = await Promise.allSettled([Api.adminStatus(token(), refreshBilling), refreshStorage(), refreshDatasets(), refreshCorpus()]);
+      const catalog = Api.v2cDatasets(true).catch(() => null);
+      const [control] = await Promise.allSettled([Api.adminStatus(token(), refreshBilling),
+        refreshStorage(), refreshDatasets(catalog), refreshCorpus(false, undefined, catalog)]);
       if (control.status === 'rejected') throw control.reason;
       const data = control.value;
       el('admin-dashboard').removeAttribute('data-stale');

@@ -116,7 +116,7 @@ const PipelineActivity = (() => {
       const status = !info ? 'Index check unavailable' : info.disabled ? 'Index disabled on this backend'
         : info.ready ? 'Index ready · ' + num(info.articles) + ' articles'
         : info.compatible === false ? 'Incompatible index · Check Settings'
-        : info.initialized ? 'Unpublished · ' + (info.can_build ? 'Open Compute' : info.can_initialize ? 'Open Computation' : 'Read-only')
+        : info.initialized ? 'Unpublished · ' + (info.can_build || info.can_initialize ? 'Open Computation' : 'Read-only')
           : info.can_initialize ? 'No corpus · Create in Settings' : 'No corpus · Read-only backend';
       node(panel, 'p', (info?.dataset ? info.dataset + ' · ' : '') + status, !info || info.compatible === false ? 'mon-alert' : '');
       if (info?.job && !info.job.running) {

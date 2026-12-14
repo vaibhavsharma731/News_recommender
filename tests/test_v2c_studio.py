@@ -465,6 +465,9 @@ def test_invalid_input_and_legacy_read(local, tmp_path, monkeypatch):
         cur.execute("ALTER TABLE live_pipline_v2.state DROP COLUMN snapshot")
         assert recommend(cur, "001")["article_id"] == "001"
     assert not client.get("/api/v2c/status").json()["ready"]
+    # A missing publication snapshot does not mean an empty article table.
+    counts = client.get("/api/v2c/datasets?counts=true").json()["datasets"]
+    assert next(d["article_count"] for d in counts if d["id"] == "v2c") == 2
     assert client.get("/api/v2c/articles").status_code == 503
     assert client.get("/api/v2c/recommend?article_id=001").status_code == 503
     for invalid in (CSV.replace(",City", ",City,extra"), CSV.replace("2025-", "2099-"),
@@ -492,6 +495,9 @@ def test_named_destinations_are_isolated(local, tmp_path, monkeypatch):
     assert client.get("/api/v2c/status?dataset=../test").status_code == 422
     assert client.post("/api/v2c/initialize", headers=headers).status_code == 200
     assert {"v2c", "city_1"} <= {item["id"] for item in client.get(url).json()["datasets"]}
+    empty = client.get(url, params={"counts": True}).json()["datasets"]
+    assert {d["id"]: d["article_count"] for d in empty if d["id"] in {"v2c", "city_1"}} == {"v2c": 0, "city_1": 0}
+    assert all("article_count" not in d for d in client.get(url).json()["datasets"])
     path = tmp_path / "city.csv"
     path.write_text(CSV.replace("Chennai", "Mumbai").replace("District work", "live_pipline_v2.state"))
     assert build.build_c(engine, path, 1, dataset_id="city_1")["changed"] == 2

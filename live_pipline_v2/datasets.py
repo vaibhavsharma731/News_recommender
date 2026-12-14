@@ -47,15 +47,18 @@ def catalog(cur, *, counts=False):
     items = [dict(id=key, name=name, description=description, schema=schema_for(key))
              for key, name, description in rows]
     if counts and items:
-        # Read one published snapshot per database. Never scan the article tables.
-        summary = sql.SQL("""SELECT %s, (to_jsonb(s)->'snapshot'->>'articles')::bigint
-                             FROM {}.state s WHERE singleton""")
+        # A stopped or legacy build can have no snapshot. Count only committed
+        # article rows in that case. The common published path stays constant-time.
+        summary = sql.SQL("""SELECT %s, COALESCE(
+                (SELECT (to_jsonb(s)->'snapshot'->>'articles')::bigint
+                 FROM {schema}.state s WHERE singleton),
+                (SELECT count(*) FROM {schema}.articles))""")
         cur.execute(sql.SQL(" UNION ALL ").join(
-            summary.format(sql.Identifier(item["schema"])) for item in items
+            summary.format(schema=sql.Identifier(item["schema"])) for item in items
         ), [item["id"] for item in items])
-        published = dict(cur.fetchall())
+        counts_by_id = dict(cur.fetchall())
         for item in items:
-            item["article_count"] = published.get(item["id"])
+            item["article_count"] = counts_by_id[item["id"]]
     return items
 
 

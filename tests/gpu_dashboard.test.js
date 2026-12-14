@@ -6,44 +6,92 @@ const vm = require('node:vm');
 const path = require('node:path');
 const file = name => fs.readFileSync(path.join(__dirname, '../frontend', name), 'utf8');
 
-test('unpublished V2-C opens the appropriate setup or import screen', async () => {
-  const nodes = {}, visits = [];
+test('V2-C previews an anchor before Run live and keeps builds in Computation', async () => {
+  const html = file('index.html');
+  const live = html.slice(html.indexOf('id="v2c-view"'), html.indexOf('id="editor-view"'));
+  assert.match(live, /vc-picker[\s\S]*vc-source[\s\S]*vc-results[\s\S]*vc-dashboard/);
+  assert.doesNotMatch(live, /vc-compute|vc-build|vc-file/);
+  assert.match(html, /id="backend-compute"[\s\S]*id="vc-compute"/);
+  const nodes = {}, requests = [];
   const element = () => ({
-    children: [], dataset: {}, style: {setProperty() {}}, classList: {remove() {}, toggle() {}},
+    children: [], value:'', dataset: {}, style: {setProperty() {}}, classList: {remove() {}, toggle() {}},
     set id(key) { nodes[key] = this; },
+    set textContent(value) { this.text = value; this.children = []; },
+    get textContent() { return this.text; },
     append(...items) { this.children.push(...items); },
+    prepend(...items) { this.children.unshift(...items); },
     replaceChildren(...items) { this.children = items; },
-    querySelector() { return {}; }, contains() { return true; }, setAttribute() {},
+    querySelector(key) { return key === 'button' ? {} : null; },
+    getBoundingClientRect() { return {top:100, bottom:200}; },
+    querySelectorAll() { return []; }, scrollIntoView() {}, add(item) { this.append(item); },
+    setAttribute(key, val) { this[key] = val; }, removeAttribute(key) { delete this[key]; },
   });
-  for (const [, id] of file('index.html').matchAll(/ id="([^"]+)"/g)) nodes[id] = element();
-  const status = {ready:false, can_initialize:true, initialized:false, can_build:false};
+  for (const [, id] of html.matchAll(/ id="([^"]+)"/g)) nodes[id] = element();
+  const vc = id => nodes['vc-' + id];
+  vc('limit').value = '5';
+  const status = {ready:false, initialized:true, can_build:false, reason:'Awaiting publication'};
+  const articles = ['North','South'].map((title,i) =>
+    ({id:String(i + 1), title, published:'2026-12-01', entities:[], event_keys:[]}));
   const sandbox = {
-    window: {GpuDesk: {
-      settings: (...args) => visits.push(args),
-      openData: (...args) => visits.push(args),
-    }},
+    window: {}, URL, URLSearchParams, AbortController, performance,
     document: {getElementById: id => nodes[id], createElement: element, querySelector: element},
-    Api:{v2cDatasets:async () => ({datasets:status.initialized ? [{id:'v2c',name:'Default'}] : []})},
+    Api:{v2cDatasets:async () => ({datasets:[{id:'city',name:'City', article_count:status.ready ? 2 : 0}]})},
     Option: class {}, ResizeObserver: class { observe() {} }, getComputedStyle: () => ({}), clearTimeout,
     ConnectionManager: {apiBase: () => '/api'}, RequestActivity: {track: fn => fn()},
-    fetch: async () => ({ok:true, json:async () => ({...status})}),
+    fetch: async path => {
+      const url = new URL(path, 'https://test.invalid');
+      requests.push(url);
+      const answers = {
+        status:{...status}, filters:{sections:[]}, articles:{articles},
+        recommend:{source:articles[0], controls:{}, considered:1, rejected:{},
+          timing_ms:{dispatch_and_checkout:1,retrieve:2,rank:1,server:4},
+          results:[{...articles[1],score:0.7,reasons:{cosine:0.7, days_apart:1, weights:{},
+            common_terms:[],support_terms:[],entities:[],event_keys:[]}}]},
+      };
+      return {ok:true, json:async () => answers[url.pathname.split('/').at(-1)]};
+    },
   };
   vm.runInNewContext(file('js/v2c.js'), sandbox);
-  async function actions() {
-    sandbox.window.V2C.activate();
-    await new Promise(setImmediate);
-    return nodes['vc-source'].children[0].children.at(-1).children;
-  }
-  (await actions())[0].onclick();
-  assert.deepEqual(visits.pop(), ['v2c', 'create']);
-  status.initialized = true;
-  (await actions())[0].onclick();
-  assert.deepEqual(visits.pop(), ['kaggle', 'v2c', 'v2c']);
-  status.can_initialize = false;
-  assert.deepEqual((await actions()).map(b => b.textContent), ['Check again']);
-  status.can_build = status.can_initialize = true;
-  (await actions())[0].onclick();
-  assert.equal(nodes['vc-compute'].hidden, false);
+  const page = sandbox.window.V2C;
+  const settle = () => new Promise(setImmediate);
+  page.activate();
+  await settle();
+  assert.equal(vc('total').textContent, '0');
+  assert.equal(vc('run').disabled, true);
+  assert.equal(vc('random').disabled, true);
+  assert.equal(vc('compute').hidden, true);
+  assert.match(vc('source').children[0].children[1].textContent, /no saved articles/);
+  page.deactivate();
+  page.embed(true);
+  await settle();
+  assert.equal(vc('compute').hidden, false);
+  Object.assign(status, {ready:true, built_at:'2026-12-13', articles:2});
+  page.activate();
+  await settle();
+  assert.equal(vc('compute').hidden, true);
+  assert.equal(vc('list').children.length, 2);
+  vc('list').children[0].onclick();
+  assert.equal(vc('source').children[1].children[1].textContent, 'North');
+  assert.equal(vc('list').children[0]['aria-pressed'], 'true');
+  assert.equal(vc('run').disabled, false);
+  assert.equal(requests.some(r => r.pathname.endsWith('/recommend')), false);
+  await vc('run').onclick();
+  const request = requests.at(-1);
+  assert.equal(request.pathname, '/api/v2c/recommend');
+  assert.equal(request.searchParams.get('dataset'), 'city');
+  assert.equal(request.searchParams.get('article_id'), '1');
+  assert.equal(request.searchParams.get('top_k'), '5');
+  assert.equal(vc('message').textContent, '');
+  assert.equal(vc('results').children.at(-1).className, 'vc-box vc-card');
+  assert.equal(vc('history').hidden, false);
+  vc('list').children[1].onclick();
+  assert.equal(vc('results').children.length, 0);
+  assert.equal(vc('list').children[0]['aria-pressed'], 'false');
+  assert.equal(vc('source').children[1].children[1].textContent, 'South');
+  await vc('random').onclick();
+  assert.equal(requests.at(-1).searchParams.get('avoid'), '2');
+  assert.equal(vc('list').children.length, 2);
+  assert.equal(vc('results').children.length, 0);
 });
 
 test('pipeline selection, provider state, job controls and connection loss', async () => {
@@ -210,4 +258,9 @@ test('pipeline selection, provider state, job controls and connection loss', asy
   assert.equal(nodes['gpu-pause-job'].hidden, true);
   assert.equal(nodes['gpu-check'].disabled, true);
   assert.notEqual(nodes['gpu-batch'].value, '1');
+  Object.assign(report.power.job, {dataset:'edition', check_only:false, state:'ended', result:'stopped',
+    confirmed:new Date().toISOString(), metrics:{processed:50000, staged:50000, batches:391}});
+  await refresh();
+  assert.match(nodes['gpu-count'].textContent, /50000 processed · 50000 staged · 391 batches/);
+  assert.match(nodes['gpu-diagnosis'].textContent, /Staged rows are temporary/);
 });
