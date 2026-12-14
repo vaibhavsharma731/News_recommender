@@ -2,7 +2,9 @@
 
 ## Parallel V2-C jobs, 14 December 2026
 
-The laptop passed disposable PostgreSQL tests for separate A/B claims, controls, overlapping CSV rejection, forged relay row rejection, concurrent same-corpus publications and shutdown. Kaggle submission and GPU inference were simulated. The browser control tests used Node. Before rollout, Render had managed direct and checkpoints enabled, Kaggle power off and an earlier unclaimed job with a stop request. No new Kaggle runs were submitted. Actual paired GPU scheduling, throughput and concurrent production writes remain unverified.
+Render reported commit d703cdf live. The served HTML, Kaggle and activity scripts and both changed stylesheets matched the checkout. The operator API reported both power switches off, managed direct and checkpoint support on for A, B available with no job, and one V2-C destination. The header reported Kaggle off. An earlier unclaimed A session had a stop request and still awaited provider release.
+
+Disposable PostgreSQL tests covered separate A/B claims, controls, overlapping CSV rejection, unexpected relay row rejection, concurrent same-corpus publications and shutdown. A separate direct checkpoint and relay test retained all three article IDs after simultaneous publication attempts. The tests used simulated models and provider calls. Dashboard tests ran in Node. No new Kaggle runs were submitted. Actual paired GPU scheduling, throughput and concurrent production writes remain unverified.
 
 ## Managed direct V2-C recovery, 14 December 2026
 
