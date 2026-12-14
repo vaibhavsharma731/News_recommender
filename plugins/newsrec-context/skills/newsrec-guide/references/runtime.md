@@ -1,5 +1,11 @@
 # Runtime observations and evidence
 
+## Hosted index and notebook check, 14 December 2026
+
+The subsequent catalog and navigation changes passed 107 Python tests across two isolated loopback databases, both Node dashboard tests and the serving import check. The original V2 lifecycle test needs a fresh database without pre-existing public tables.
+
+Render served `62a5a04`. Verified the Settings flag, prepared the empty V2-C HNSW index and checked that the new endpoint rejected unauthenticated requests. A CPU-only job submitted from Render reached the private notebook and failed at the missing or disabled `NEWSREC_KAGGLE_DATABASE_URL` secret. The dashboard reported the action needed. Power was turned off, the private setup copy restored and GPU usage and reservations were both zero. A hosted CSV build is still unverified. Repeated status reads also exposed intermittent timeouts with the shared 450 ms deadline, prompting a separate catalog deadline.
+
 ## Hosted V2-C initialization and Kaggle access, 14 December 2026
 
 Render had `c502490` live. The route was disabled and full jobs were unavailable. Enabled the V2-C route, full Kaggle jobs and remote V2-C writes, configured the Kaggle API connection and verified the redeploy. The protected initialization endpoint created the primary corpus and status showed initialized and unpublished. Confirmed quota access, master power and rejection of a CSV without IDs. Returned power to off. An initial private CPU probe exposed missing Python kernel metadata. A second CPU probe ran and could not read `NEWSREC_KAGGLE_DATABASE_URL`. Restored the private V2-C setup copy. Recheck the notebook grant before relying on GPU builds.

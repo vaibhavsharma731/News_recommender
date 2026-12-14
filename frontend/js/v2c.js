@@ -460,6 +460,23 @@ window.V2C = (() => {
     }
     if (job.elapsed_ms != null) pair(box, 'Job time after upload', ms(job.elapsed_ms));
   }
+  function setupPrompt(data) {
+    if (data.compatible === false) return ['Incompatible index', data.reason];
+    if (data.can_build) return ['Prepare your V2-C index',
+      'Build from a CSV or refresh the event groups in Compute. Once the index is ready, you can sample stories, adjust signals and rate results without a GPU.',
+      'Open Compute →', () => panel('compute')];
+    if (data.can_initialize) {
+      if (!data.initialized || data.needs_index) return ['Prepare the V2-C corpus',
+        'Open System Settings to prepare the primary database and search index before importing a CSV.',
+        'Open Settings →', () => window.GpuDesk.settings('v2c', 'create')];
+      return ['Ready for a V2-C import',
+        'Turn on master power in Settings. In Data, use Check database before running your CSV on Kaggle. Once the build publishes, check again to start evaluating articles.',
+        'Open full Kaggle job →', () => window.GpuDesk.openData('kaggle', 'v2c')];
+    }
+    return ['No index available', data.can_initialize === false
+      ? 'This backend is read-only. Connect to a backend with a published V2-C index.'
+      : data.reason];
+  }
   function renderStatus(data) {
     const changed = backend !== ConnectionManager.apiBase() || info?.built_at !== data.built_at || info?.ready !== data.ready;
     info = data;
@@ -499,13 +516,10 @@ window.V2C = (() => {
         filterRequest?.abort();
         filterRequest = null;
         const setup = node('div', null, 'vc-setup');
-        setup.append(node('span', 'Source articles', 'vc-kicker'),
-          node('h2', data.can_build ? 'Prepare your V2-C index' : 'No index available'),
-          node('p', data.can_build
-            ? 'Build from a CSV or refresh the event groups in Compute. Once the index is ready, you can sample stories, adjust signals and rate results without a GPU.'
-            : 'Open the laptop backend or connect an enabled backend with a published V2-C index. Refresh to check availability.'));
+        const [title, text, label, action] = setupPrompt(data);
+        setup.append(node('span', 'Source articles', 'vc-kicker'), node('h2', title), node('p', text));
         const tools = node('div', null, 'vc-tools');
-        if (data.can_build) tools.append(button('Open Compute →', () => panel('compute')));
+        if (action) tools.append(button(label, action));
         tools.append(button('Check again', () => refresh()));
         setup.append(tools);
         el('source').append(setup);

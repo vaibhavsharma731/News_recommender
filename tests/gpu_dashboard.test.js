@@ -6,6 +6,45 @@ const vm = require('node:vm');
 const path = require('node:path');
 const file = name => fs.readFileSync(path.join(__dirname, '../frontend', name), 'utf8');
 
+test('unpublished V2-C opens the appropriate setup or import screen', async () => {
+  const nodes = {}, visits = [];
+  const element = () => ({
+    children: [], dataset: {}, style: {setProperty() {}}, classList: {remove() {}, toggle() {}},
+    set id(key) { nodes[key] = this; },
+    append(...items) { this.children.push(...items); },
+    replaceChildren(...items) { this.children = items; },
+    querySelector() { return {}; }, contains() { return true; }, setAttribute() {},
+  });
+  for (const [, id] of file('index.html').matchAll(/ id="([^"]+)"/g)) nodes[id] = element();
+  const status = {ready:false, can_initialize:true, initialized:false, can_build:false};
+  const sandbox = {
+    window: {GpuDesk: {
+      settings: (...args) => visits.push(args),
+      openData: (...args) => visits.push(args),
+    }},
+    document: {getElementById: id => nodes[id], createElement: element, querySelector: element},
+    ResizeObserver: class { observe() {} }, getComputedStyle: () => ({}), clearTimeout,
+    ConnectionManager: {apiBase: () => '/api'}, RequestActivity: {track: fn => fn()},
+    fetch: async () => ({ok:true, json:async () => ({...status})}),
+  };
+  vm.runInNewContext(file('js/v2c.js'), sandbox);
+  async function actions() {
+    sandbox.window.V2C.activate();
+    await new Promise(setImmediate);
+    return nodes['vc-source'].children[0].children.at(-1).children;
+  }
+  (await actions())[0].onclick();
+  assert.deepEqual(visits.pop(), ['v2c', 'create']);
+  status.initialized = true;
+  (await actions())[0].onclick();
+  assert.deepEqual(visits.pop(), ['kaggle', 'v2c']);
+  status.can_initialize = false;
+  assert.deepEqual((await actions()).map(b => b.textContent), ['Check again']);
+  status.can_build = status.can_initialize = true;
+  (await actions())[0].onclick();
+  assert.equal(nodes['vc-compute'].hidden, false);
+});
+
 test('pipeline selection, provider state, job controls and connection loss', async () => {
   const html = file('index.html');
   const nodes = {}, buttons = {};

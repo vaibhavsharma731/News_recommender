@@ -23,6 +23,29 @@ def test_notebook_matches_live_source():
     assert '"sentencepiece"' in code and "return m.inference(" in code
 
 
+def test_hosted_catalog_deadlines_do_not_extend_live_ranking(monkeypatch):
+    from live_pipline_v2 import routes
+
+    budgets = {}
+
+    def record(op, args, start, deadline):
+        budgets[op] = deadline - start
+        return {"results": [], "timing_ms": {}}
+
+    monkeypatch.setenv("NEWSREC_V2C_ENABLED", "1")
+    monkeypatch.setattr(studio, "engine", object())
+    monkeypatch.setattr(studio, "read", record)
+    app = FastAPI()
+    app.include_router(studio.router)
+    with TestClient(app) as client:
+        for path in ("status", "articles", "filters", "recommend?article_id=1"):
+            assert client.get("/api/v2c/" + path).status_code == 200
+    for op in (studio.snapshot, studio.search, studio.sections):
+        assert budgets[op] == pytest.approx(studio.CATALOG_SECONDS, abs=.01)
+    assert budgets[studio.lookup] == pytest.approx(routes.LOOKUP_SECONDS, abs=.01)
+    assert routes.LOOKUP_SECONDS < .5 < studio.CATALOG_SECONDS
+
+
 @pytest.mark.parametrize("url", ["javascript:alert(1)", "https://x@host", "data:text/plain,foo",
                                 "https://[invalid", "//local", "http://host/a b"])
 def test_bad_images(url):

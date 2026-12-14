@@ -16,6 +16,8 @@ In model-only mode Pause affects all jobs in the selected pipeline at batch boun
 
 ## Live V2-C dashboard
 
+For an unpublished corpus, `frontend/js/v2c.js` uses the status flags to offer Open Settings when setup is missing or Open full Kaggle job when the hosted corpus is prepared. The latter selects V2-C in Data. A local build offers Open Compute. A read-only or incompatible backend offers a status refresh. A created corpus still needs a successful publication before sampling or recommendations.
+
 The Live V2-C tab ships with the frontend on both backends. If GET `/api/v2c/status` returns 404, the dashboard explains that the backend is unavailable. File selection, worker settings and refresh of event groups stay hidden until status confirms `can_build`. The published frontend alone does not indicate an online corpus.
 
 Unlock System Settings → Create a dataset or corpus → Live V2-C · Primary to initialize the single shared `live_pipline_v2` schema. Requires PostgreSQL with pgvector, operator authorization and `can_initialize` (local `can_build` or both `NEWSREC_KAGGLE_JOBS=1` and `NEWSREC_KAGGLE_V2C=1`). Remote access also requires `NEWSREC_V2C_ENABLED=1`. Setup preserves a published index and returns 409 on a competing writer or incompatible corpus. No worker starts. Build from Compute locally or use Data for full Kaggle jobs. Settings distinguishes unavailable, read-only, incompatible, unpublished and ready states.

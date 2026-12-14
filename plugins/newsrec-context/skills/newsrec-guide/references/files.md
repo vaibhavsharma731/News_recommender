@@ -467,7 +467,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | Path | Contents |
 | --- | --- |
 | tests/conftest.py | Entry points include models_on. |
-| tests/gpu_dashboard.test.js | Node checks for worker Start, independent pipeline selection, job controls, header states and connectivity. |
+| tests/gpu_dashboard.test.js | Node checks for V2-C setup navigation, worker Start, independent pipeline selection, job controls, header states and connectivity. |
 | tests/test_admin_control.py | Regression coverage includes test_admin_status_is_public, test_worker_status_available_without_aws_control. |
 | tests/test_all_sections_e2e.py | Regression coverage includes test_mmr_vectorised_equivalent, test_bm25_postings_by_pos_built. |
 | tests/test_cached_cancel_integration.py | Regression coverage includes test_device_during_remote_call_and_fallback, test_forward_and_reverse_rollback. |
@@ -502,4 +502,4 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | tests/test_strategy_e.py | Regression coverage includes test_same_umbrella_same_subsection, test_same_umbrella_diff_subsection. |
 | tests/test_two_pipeline_separation.py | Regression coverage includes test_two_pipeline_table_separation, test_live_manual_ingestion_endpoint. |
 | tests/test_v2c_scale.py | Opt-in 100,000-row V2-C synthetic HTTP and nearest-neighbor checks. |
-| tests/test_v2c_studio.py | Test V2-C setup, restricted writer publication, rollback, sampling, controls, dashboard API and worker contract. |
+| tests/test_v2c_studio.py | Test V2-C setup, restricted writer publication, rollback, sampling, controls, dashboard deadlines and worker contract. |

@@ -33,8 +33,8 @@ async def _bounded_lookup(article_id, top_k):
     return await bounded(_lookup, article_id, top_k)
 
 
-async def bounded(function, *args):
-    deadline = monotonic() + LOOKUP_SECONDS
+async def bounded(function, *args, timeout=None):
+    deadline = monotonic() + (LOOKUP_SECONDS if timeout is None else timeout)
     if not _capacity.acquire(blocking=False):
         raise Unavailable("V2 lookup capacity exhausted")
     try:

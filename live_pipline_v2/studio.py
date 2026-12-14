@@ -23,6 +23,9 @@ from .storage import INDEX, READY, init
 
 log = logging.getLogger(__name__)
 LOCAL = {"localhost", "127.0.0.1", "::1"}
+# Catalog reads make multiple round trips to hosted PostgreSQL. Keep the
+# separate, shorter live ranking deadline and the shared concurrency limit.
+CATALOG_SECONDS = 3.0
 
 
 def local(request):
@@ -57,10 +60,10 @@ def read(op, args, start, deadline):
     return result
 
 
-async def query(op, *args):
+async def query(op, *args, timeout=None):
     start = monotonic()
     try:
-        result = await bounded(read, op, args, start)
+        result = await bounded(read, op, args, start, timeout=timeout)
     except LookupError as exc:
         raise HTTPException(404, "This article is no longer published") from exc
     except (Unavailable, asyncio.TimeoutError, SQLAlchemyError, psycopg2.Error) as exc:
@@ -74,19 +77,19 @@ async def query(op, *args):
 def snapshot(cur):
     cur.execute("SET LOCAL statement_timeout='350ms'; SELECT to_regclass('live_pipline_v2.state')")
     if not cur.fetchone()[0]:
-        return dict(initialized=False, ready=False, reason="Create the V2-C corpus in Settings or build it in Compute")
-    cur.execute(f"""SELECT ok, recipe=%(recipe)s AND version=%(version)s, to_jsonb(s)->'snapshot'
+        return dict(initialized=False, ready=False, reason="Create the V2-C corpus in Settings")
+    cur.execute(f"""SELECT ok, recipe=%(recipe)s AND version=%(version)s, to_jsonb(s)->'snapshot',
+                          to_regclass('live_pipline_v2.v2_hnsw') IS NULL
+                          AND NOT EXISTS (SELECT FROM live_pipline_v2.articles)
                    FROM live_pipline_v2.state s CROSS JOIN ({READY}) availability""",
                 dict(version=VERSION, recipe=recipe()))
-    active, compatible, info = cur.fetchone() or (False, False, None)
+    active, compatible, info, needs_index = cur.fetchone() or (False, False, None, False)
     if not compatible:
         return dict(initialized=True, compatible=False, ready=False, reason="Incompatible model versions. Use a fresh V2 database")
     if not active or not info or info["mode"] != "c":
-        cur.execute("""SELECT to_regclass('live_pipline_v2.v2_hnsw') IS NULL
-                       AND NOT EXISTS (SELECT FROM live_pipline_v2.articles)""")
-        if cur.fetchone()[0]:
+        if needs_index:
             return dict(initialized=True, needs_index=True, ready=False, reason="Prepare the empty V2-C index in Settings")
-        return dict(initialized=True, ready=False, reason="Build or refresh event groups in Compute")
+        return dict(initialized=True, ready=False, reason="V2-C corpus created · awaiting publication")
     return dict(initialized=True, ready=True, **info)
 
 
@@ -129,7 +132,8 @@ def initialize(request: Request):
 async def status(request: Request):
     import config
     writable = can_build(request)
-    return {**await query(snapshot), "can_build": writable, "can_initialize": can_initialize(request),
+    return {**await query(snapshot, timeout=CATALOG_SECONDS),
+            "can_build": writable, "can_initialize": can_initialize(request),
             "worker_configured": bool(writable and worker_url() and config.REMOTE_MODEL_TOKEN),
             "job": current_job() if writable else None}
 
@@ -148,7 +152,7 @@ def sections(cur):
 
 @router.get("/filters")
 async def filters():
-    return await query(sections)
+    return await query(sections, timeout=CATALOG_SECONDS)
 
 
 def search(cur, q, before, last_id, size, section, start, end, grouped, shuffle, avoid):
@@ -190,7 +194,7 @@ async def articles(q: str = Query("", max_length=160), before: datetime | None =
     start = datetime.combine(from_day, time.min, IST) if from_day else None
     end = datetime.combine(to_day + timedelta(days=1), time.min, IST) if to_day else None
     return await query(search, q.strip(), before, last_id, size, section.strip(),
-                       start, end, grouped, shuffle, avoid)
+                       start, end, grouped, shuffle, avoid, timeout=CATALOG_SECONDS)
 
 
 def lookup(cur, article_id, top_k, controls):
