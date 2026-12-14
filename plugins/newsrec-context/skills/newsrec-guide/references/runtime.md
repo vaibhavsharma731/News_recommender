@@ -2,6 +2,8 @@
 
 ## Live V2-C anchor selection and saved counts, 14 December 2026
 
+Render served `55e5b21` and the checked HTML, scripts and styles matched the checkout. Read-only checks found RDS available and one V2-C database. `GET /api/v2c/datasets?counts=true` returned **0 committed articles** for `v2c` (schema `live_pipline_v2`). The index remained unpublished, so ranking could only be tested with local fixtures. Kaggle power remained off.
+
 Before deployment, Render showed one V2-C database with an unpublished index and a missing count. The last direct Kaggle job reported 50,000 processed and staged rows across 391 batches, then stopped during article publication. It finished about 59 minutes and 39 seconds after the worker claim with a 60-minute limit. This timing is consistent with the worker stopping 30 seconds before its deadline. No new Kaggle work was started.
 
 The staged checkout passed two Node dashboard tests and 110 Python checks, including tests with disposable PostgreSQL databases. The dashboard test exercises an empty index, a published fixture, selection, random sampling, Run live, changing anchors, clearing results and a stopped job. Database tests covered both zero saved articles and two committed articles with no published snapshot. HTML checks found no duplicate IDs or unbalanced tags. The browser connection was unavailable for visual checks.
