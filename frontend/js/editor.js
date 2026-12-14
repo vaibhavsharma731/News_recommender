@@ -8,6 +8,7 @@ const Editor = (() => {
   let selectedLiveFile = null;
   let activePrecompJobId = null;
   let activeLiveJobId = null;
+  let activeLiveDataset = null;
   let precompPollInterval = null;
   let livePollInterval = null;
   let liveTicker = null;
@@ -43,8 +44,6 @@ const Editor = (() => {
 
   function cacheDom() {
     // Top Tabs
-    dom.btnTabCached = document.getElementById('tab-btn-cached');
-    dom.btnTabLive = document.getElementById('tab-btn-live');
     dom.panelPrecomp = document.getElementById('editor-panel-precomputed');
     dom.panelLive = document.getElementById('editor-panel-live');
 
@@ -181,12 +180,16 @@ const Editor = (() => {
   }
 
   function bindEvents() {
-    // 1. Studio Sub-Tab Switcher
-    if (dom.btnTabLive) {
-      dom.btnTabLive.addEventListener('click', () => switchStudio('live'));
+    document.getElementById('data-backend-tab').onclick = () => route('backend');
+    document.getElementById('data-kaggle-tab').onclick = () => route('kaggle');
+    document.getElementById('data-monitor').onclick = () => window.setAppRole('monitor');
+    document.getElementById('backend-role').onchange = event => route('backend', event.target.value);
+    for (const key of ['precomp', 'live']) {
+      dom[key + 'DsSelect'].addEventListener('change', () => {
+        clearCsv(key);
+        window.GpuDesk?.backend();
+      });
     }
-
-    dom.btnTabCached?.addEventListener('click', () => switchStudio('cached'));
 
     // 2. Precomputed Dataset Selector Switch
     if (dom.precompDsSelect) {
@@ -391,7 +394,7 @@ const Editor = (() => {
       dom.btnCancelLiveCsv.addEventListener('click', async () => {
         if (!activeLiveJobId) return;
         try {
-          await Api.cancelJob(activeLiveJobId, dom.liveDsSelect?.value);
+          await Api.cancelJob(activeLiveJobId, activeLiveDataset);
           showToast('Job cancellation requested.', 'info');
         } catch (err) {
           showToast(`Cancel failed: ${err.message}`, 'error');
@@ -433,41 +436,47 @@ const Editor = (() => {
     }
   }
 
-  async function switchStudio(type) {
-    if (precompPollInterval && type !== currentStudio) {
-      showToast('Wait for the current precompute job before switching workspaces. Run timing comparisons sequentially.', 'warn');
-      return;
+  function clearCsv(key) {
+    if (key === 'precomp') selectedPrecompFile = null;
+    else selectedLiveFile = null;
+    dom[key + 'FileInput'].value = '';
+    dom[key + 'Preview'].classList.add('hidden');
+    dom[key + 'UploadBtn'].disabled = true;
+  }
+
+  function route(mode, id, importCsv = false) {
+    const view = document.getElementById('editor-view');
+    mode ||= view.dataset.compute || 'backend';
+    const kaggle = mode === 'kaggle';
+    view.dataset.compute = mode;
+    document.getElementById('gpu-data').hidden = !kaggle;
+    document.getElementById('backend-data').hidden = kaggle;
+    for (const name of ['backend','kaggle']) {
+      document.getElementById('data-' + name + '-tab').setAttribute('aria-pressed', String(mode === name));
     }
+    if (!kaggle && id) switchStudio(id === 'precompute' ? 'cached' : id);
+    const vc = currentStudio === 'v2c';
+    document.getElementById('backend-compute').hidden = kaggle || !vc;
+    window.V2C?.embed(!kaggle && vc);
+    if (!kaggle && !vc && importCsv) document.querySelector('[data-data-tab="import"]').click();
+    window.GpuDesk?.backend();
+    window.syncNewsroomHeader?.();
+  }
+
+  function switchStudio(type) {
+    const selector = document.getElementById('backend-role');
     currentStudio = type;
-    const isPrecomp = type !== 'live';
-    dom.btnTabCached?.classList.toggle('active', type === 'cached');
-    dom.btnTabLive?.classList.toggle('active', type === 'live');
-    dom.btnTabCached?.setAttribute('aria-pressed', String(isPrecomp));
-    dom.btnTabLive?.setAttribute('aria-pressed', String(!isPrecomp));
-    window.GpuDesk?.header();
-    dom.panelPrecomp?.classList.toggle('hidden', !isPrecomp);
-    dom.panelLive?.classList.toggle('hidden', isPrecomp);
-    if (isPrecomp) {
-      document.getElementById('precompute-workspace-note').textContent =
-        'Cached precomputation: create a run, then upload matching batches in order. Persisted shortlists keep reverse updates bounded.';
-      if (dom.precompDsSelect) dom.precompDsSelect.innerHTML = '';
-      if (dom.precompSchemaBadge) dom.precompSchemaBadge.textContent = 'No dataset selected';
-      if (dom.precompStatsInline) dom.precompStatsInline.textContent = '';
-      for (const id of ['db-total-articles', 'db-total-vectors', 'db-total-recs', 'summary-uploads', 'summary-articles', 'summary-refreshed', 'summary-failed']) {
-        const el = document.getElementById(id); if (el) el.textContent = '0';
-      }
-      if (dom.visualizer) dom.visualizer.classList.add('hidden');
-      if (dom.completion) dom.completion.classList.add('hidden');
-      if (dom.inspectorSelect) dom.inspectorSelect.innerHTML = '';
-      if (dom.inspectorCandidatesList) dom.inspectorCandidatesList.innerHTML = '';
-      if (dom.createPrecompCard) dom.createPrecompCard.style.display = 'none';
-      if (dom.cloneCorpusCard) dom.cloneCorpusCard.style.display = 'none';
-      if (dom.recentJobsBody) dom.recentJobsBody.innerHTML = '';
-      await loadPrecomputedDatasets();
+    selector.value = type === 'cached' ? 'precompute' : type;
+    document.getElementById('backend-error').textContent = '';
+    for (const key of ['cached','live','v2c']) document.getElementById('backend-' + key + '-target').hidden = type !== key;
+    document.getElementById('data-section-nav').hidden = type === 'v2c';
+    dom.panelPrecomp.classList.toggle('hidden', type !== 'cached');
+    dom.panelLive.classList.toggle('hidden', type !== 'live');
+    if (type === 'cached') {
       refreshPrecompDbHealth();
       loadRecentPrecompJobs();
       loadInspectorArticles();
-    } else {
+    } else if (type === 'live') {
       refreshLiveDbHealth();
       loadRecentLiveJobs();
     }
@@ -489,6 +498,8 @@ const Editor = (() => {
           </option>
         `).join('') || '<option value="">Create a dataset for this pipeline</option>';
       }
+      if (selectedId && selectedId !== currentVal) clearCsv('precomp');
+      window.GpuDesk?.backend();
       const hasDataset = datasets.length > 0;
       if (!hasDataset) {
         if (dom.precompSchemaBadge) dom.precompSchemaBadge.textContent = 'No dataset selected';
@@ -543,6 +554,7 @@ const Editor = (() => {
       const selectedId = dom.liveDsSelect?.value;
       const currentVal = datasets.some(d => d.id === selectedId) ? selectedId : datasets[0]?.id || '';
 
+      if (selectedId && selectedId !== currentVal) clearCsv('live');
       if (dom.liveDsSelect) {
         if (!datasets.length) {
           dom.liveDsSelect.innerHTML = '<option value="">No live datasets created yet</option>';
@@ -555,6 +567,7 @@ const Editor = (() => {
         }
       }
 
+      window.GpuDesk?.backend();
       const liveTable = document.getElementById('live-datasets-table-body');
       if (liveTable) {
         liveTable.innerHTML = datasets.length ? datasets.map(d => {
@@ -780,10 +793,9 @@ const Editor = (() => {
 
   async function handlePrecompUpload() {
     if (!selectedPrecompFile) return;
-    if (dom.precompUploadBtn) dom.precompUploadBtn.disabled = true;
-    if (dom.precompDemoBtn) dom.precompDemoBtn.disabled = true;
     const targetDs = dom.precompDsSelect?.value;
-      if (!targetDs) return;
+    if (!targetDs) return;
+    dom.precompUploadBtn.disabled = dom.precompDemoBtn.disabled = true;
     showToast(`Uploading CSV to cached run "${targetDs}" with shortlist reverse updates...`, 'info');
 
     try {
@@ -889,8 +901,8 @@ const Editor = (() => {
       dom.livePreview.classList.remove('hidden');
     }
     if (dom.liveUploadBtn) {
-      dom.liveUploadBtn.disabled = false;
-      dom.liveUploadBtn.textContent = `🚀 Ingest ${file.name.slice(0, 18)} (Fast Embed)`;
+      dom.liveUploadBtn.disabled = !dom.liveDsSelect.value;
+      dom.liveUploadBtn.textContent = 'Import ' + file.name.slice(0, 32);
     }
   }
 
@@ -1060,6 +1072,7 @@ const Editor = (() => {
 
   // ─── Pipeline Monitors ────────────────────────────────────────────────────
   function startPrecompPipelineMonitor(jobId, dataset) {
+    window.GpuDesk?.refresh();
     if (dom.visualizer) dom.visualizer.classList.remove('hidden');
     if (dom.completion) dom.completion.classList.add('hidden');
     if (dom.logWindow) dom.logWindow.innerHTML = '';
@@ -1177,6 +1190,7 @@ const Editor = (() => {
           loadRecentPrecompJobs();
         }
         if (finished) {
+          window.GpuDesk?.refresh();
           if (dom.precompUploadBtn && selectedPrecompFile) dom.precompUploadBtn.disabled = false;
           if (dom.precompDemoBtn) {
             dom.precompDemoBtn.disabled = false;
@@ -1197,6 +1211,9 @@ const Editor = (() => {
   }
 
   function startLiveJobMonitor(jobId, dataset = null, kind = 'csv', startedAt = null) {
+    activeLiveJobId = jobId;
+    activeLiveDataset = dataset;
+    window.GpuDesk?.refresh();
     if (livePollInterval) clearInterval(livePollInterval);
     if (liveTicker) clearInterval(liveTicker);
 
@@ -1298,7 +1315,8 @@ const Editor = (() => {
         livePollInterval = null;
         liveTicker = null;
         delete liveRuns[jobId];
-        activeLiveJobId = null;
+        activeLiveJobId = activeLiveDataset = null;
+        window.GpuDesk?.refresh();
 
         const finishedAt = new Date();
         if (ui.finishWrap) ui.finishWrap.classList.remove('hidden');
@@ -1468,7 +1486,7 @@ const Editor = (() => {
     livePollInterval = null;
     liveTicker = null;
     Object.keys(liveRuns).forEach(k => delete liveRuns[k]);
-    activeLiveJobId = null;
+    activeLiveJobId = activeLiveDataset = null;
     ['csv', 'prep'].forEach(k => {
       const ui = liveUi(k);
       if (ui.stuck) ui.stuck.style.display = 'none';
@@ -1791,7 +1809,7 @@ const Editor = (() => {
     inspectArticle,
     loadPrecomputedDatasets,
     loadLiveDatasets,
-    switchStudio,
+    route,
   };
 })();
 

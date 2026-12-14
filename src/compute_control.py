@@ -1,4 +1,5 @@
 """Cooperative controls at existing batch boundaries, shared by the three pipelines."""
+import re
 from functools import wraps
 from inspect import signature
 from threading import Condition
@@ -26,12 +27,15 @@ def managed(role):
             with _lock:
                 if key in _active:
                     raise RuntimeError("Another job with the same ID is running")
-                _active[key] = dict(role=role, state="working", started=monotonic(), batches=0, reused=0)
+                now = monotonic()
+                _active[key] = dict(role=role, state="working", started=now, updated=now,
+                                    batches=0, reused=0, dataset=values.get("dataset_id", "default"))
             try:
                 return fn(*args, **kwargs)
             finally:
                 with _lock:
                     item = _active.pop(key)
+                    item.pop("updated")
                     item["elapsed"] = round(monotonic() - item.pop("started"), 2)
                     item["state"] = "stopped" if item["state"] == "saving" else "ended"
                     _last[role] = item
@@ -53,7 +57,21 @@ def snapshot(role):
                 for j in _active.values() if j["role"] == role]
         for job in jobs:
             del job["started"]
+            job["age"] = round(monotonic() - job.pop("updated"), 1)
+            job.pop("since", None)
         return {"jobs": jobs, "last": _last.get(role)}
+
+
+def progress(key, processed, total, message):
+    """Mirror committed counters, never raw ingestion messages or file names."""
+    with _lock:
+        job = _active.get(key)
+        if not job:
+            return
+        job.update(processed=processed, total=total, updated=monotonic())
+        stage = re.match(r"STAGE:([A-Z_0-9]{1,48})", message or "")
+        if stage:
+            job["phase"] = stage.group(1).replace("_", " ").title()
 
 
 def command(role, action):
@@ -95,4 +113,5 @@ def batch(key, reused=False):
     with _lock:
         if key in _active:
             _active[key]["batches"] += 1
+            _active[key]["updated"] = monotonic()
             _active[key]["reused"] += int(reused)

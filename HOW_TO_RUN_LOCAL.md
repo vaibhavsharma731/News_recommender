@@ -56,9 +56,9 @@ can then be stopped.
 
 ## GPU notebooks
 
-Choose a pipeline in **Data**, then use **Settings > Notebook control** to turn Kaggle on. Power starts off. **Start model only** works with the laptop running the pipeline against local PostgreSQL. [Full CSV jobs](deploy/README.md#full-csv-jobs-on-kaggle) require a PostgreSQL host reachable by the private notebook. Do not expose laptop PostgreSQL for this. Off blocks new starts and requests shutdown. Check any unconfirmed session in Kaggle.
+Choose a pipeline in **System Settings → Kaggle worker** and click **Start**. This enables master power if needed. Once the header shows the pipeline as **Online**, use **Open backend import** to run the pipeline on the laptop against local PostgreSQL. To run a whole CSV on Kaggle, stop the worker, enable master power and pick a pipeline in **Data → Full Kaggle job**. [Full CSV jobs](deploy/README.md#full-csv-jobs-on-kaggle) require a PostgreSQL host reachable by the private notebook. Do not expose laptop PostgreSQL for this. Off blocks new starts and requests shutdown. Check any unconfirmed session in Kaggle.
 
-Use **Settings > Notebook control** for [automatic pairing and job controls](deploy/README.md#settings-and-notebook-control).
+Use **System Settings → Kaggle worker** for [automatic pairing and job controls](deploy/README.md#settings-and-notebook-control).
 For a manual connection choose the [notebook for your pipeline](deploy/README.md).
 Precomputation uses `PRECOMPUTE_MODEL_URL`, Live uses `LIVE_MODEL_URL` and
 Live V2-C uses `NEWSREC_V2C_WORKER_URL`. Match `REMOTE_MODEL_TOKEN` on the

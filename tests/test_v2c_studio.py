@@ -85,6 +85,29 @@ def local(monkeypatch):
                 cur.execute("ALTER SCHEMA v2_preserved_for_test RENAME TO live_pipline_v2")
 
 
+def test_corpus_setup_is_guarded_and_non_destructive(local, monkeypatch):
+    engine, client, worker = local
+    monkeypatch.setenv("NEWSREC_ADMIN_TOKEN", "test-admin")
+    monkeypatch.setenv("NEWSREC_KAGGLE_JOBS", "0")
+    url = "/api/v2c/initialize"
+    headers = {"X-Admin-Token": "test-admin"}
+    assert not client.get("/api/v2c/status").json()["initialized"]
+    assert client.post(url).status_code == 401
+    monkeypatch.setenv("NEWSREC_V2C_COMPUTE", "0")
+    assert client.post(url, headers=headers).status_code == 403
+    monkeypatch.setenv("NEWSREC_V2C_COMPUTE", "1")
+    with studio.writer(engine):
+        assert client.post(url, headers=headers).status_code == 409
+    first = client.post(url, headers=headers).json()
+    assert first["initialized"] and not first["ready"]
+    assert client.post(url, headers=headers).json() == first
+    assert worker.calls == 0
+    with cursor(engine) as cur:
+        cur.execute("UPDATE live_pipline_v2.state SET recipe='unrelated'")
+    assert client.post(url, headers=headers).status_code == 409
+    assert not client.get("/api/v2c/status").json()["compatible"]
+
+
 def test_atomic_build_and_studio(local, tmp_path, monkeypatch):
     engine, client, worker = local
     path = tmp_path / "stories.csv"
@@ -94,6 +117,9 @@ def test_atomic_build_and_studio(local, tmp_path, monkeypatch):
     assert first["changed"] == 2 and first["clusters"]["events"] == 1
     assert build.build_c(engine, path, 1)["reused"] == 2 and worker.calls == 2
     assert client.get("/api/v2c/status").json()["ready"]
+    monkeypatch.setenv("NEWSREC_ADMIN_TOKEN", "test-admin")
+    existing = client.post("/api/v2c/initialize", headers={"X-Admin-Token": "test-admin"}).json()
+    assert existing["ready"] and existing["articles"] == 2
     page = client.get("/api/v2c/articles?q=chennai&size=1").json()
     article = page["articles"][0]
     assert page["more"] and article["id"] == "002" and article["image"].endswith("b.jpg")
@@ -101,6 +127,20 @@ def test_atomic_build_and_studio(local, tmp_path, monkeypatch):
         before=article["published"], last_id="002", q="chennai")).json()
     assert not next_page["more"] and next_page["articles"][0]["id"] == "001"
     assert client.get("/api/v2c/articles?q=001").json()["articles"][0]["id"] == "001"
+    assert client.get("/api/v2c/filters").json()["sections"] == [{"name": "City", "count": 2}]
+    pick = dict(shuffle=True, section="City", grouped=True, avoid="002",
+                from_day="2025-03-05", to_day="2025-03-05")
+
+    def sample(**options):
+        return client.get("/api/v2c/articles", params={**pick, **options})
+
+    assert sample().json() == {"articles": next_page["articles"], "more": False}
+    assert sample(q="002").json()["articles"] == [article]
+    assert sample(grouped=False).json()["articles"] == []
+    assert sample(section="Other").json()["articles"] == []
+    assert sample(from_day="2025-03-06", to_day="2025-03-07").json()["articles"] == []
+    assert sample(to_day="2025-03-04").status_code == 422
+    assert sample(before=article["published"], last_id="002").status_code == 422
     route = "/api/v2c/recommend?article_id=001"
     result = client.get(route)
     assert "retrieve;dur=" in result.headers["server-timing"]

@@ -170,6 +170,7 @@ const ConnectionManager = (() => {
 
   queueMicrotask(bind);
   function updateWorkerIndicator(workers, modelState, backend) {
+    if (window.GpuDesk) return window.GpuDesk.header(workers);
     const indicator = document.getElementById('worker-live-indicator');
     if (!indicator) return;
     let status = 'Unknown';
@@ -193,7 +194,6 @@ const ConnectionManager = (() => {
     if (indicator.textContent !== label) indicator.textContent = label;
     indicator.title = detail;
     indicator.setAttribute('aria-label', label + '. ' + detail);
-    window.GpuDesk?.header(workers);
   }
 
   async function useLocalLive(cachedStoreId) {
@@ -220,7 +220,7 @@ const Api = (() => {
   }
 
   async function requestJson(path, opts) {
-    if (path.startsWith('/monitoring/') && document.getElementById('mon-store')?.value === 'cached') {
+    if (/^\/monitoring\/(records|database|cleanup|summary)/.test(path) && document.getElementById('mon-store')?.value === 'cached') {
       path += (path.includes('?') ? '&' : '?') + 'store=cached';
     }
     const method = String(opts.method || 'GET').toUpperCase();
@@ -504,7 +504,7 @@ const Api = (() => {
 
   /** Performance Monitoring & Execution History Endpoints */
   async function monitoringResources() {
-    return _fetch('/monitoring/resources/current');
+    return _fetch('/monitoring/resources/current', {signal: AbortSignal.timeout(8000)});
   }
 
   async function monitoringSummary() {
@@ -512,7 +512,7 @@ const Api = (() => {
   }
 
   async function monitoringLiveStats() {
-    return _fetch('/monitoring/live/stats');
+    return _fetch('/monitoring/live/stats', {signal: AbortSignal.timeout(8000)});
   }
 
   async function monitoringRecords({ jobType = '', status = '', pipelineVersion = '', startDate = '', endDate = '', page = 1, perPage = 20 } = {}) {
@@ -522,7 +522,7 @@ const Api = (() => {
     if (pipelineVersion) params.append('pipeline_version', pipelineVersion);
     if (startDate) params.append('start_date', startDate);
     if (endDate) params.append('end_date', endDate);
-    return _fetch(`/monitoring/records?${params}`);
+    return _fetch(`/monitoring/records?${params}`, {signal: AbortSignal.timeout(10000)});
   }
 
   async function monitoringRecord(recordId) {
@@ -530,7 +530,7 @@ const Api = (() => {
   }
 
   async function monitoringStorage() {
-    return _fetch('/monitoring/database/storage');
+    return _fetch('/monitoring/database/storage', {signal: AbortSignal.timeout(30000)});
   }
 
   async function monitoringCleanup(days = 90, keepTypes = ['ingestion']) {
@@ -606,7 +606,12 @@ const Api = (() => {
     adminRdsAction,
     adminAuthorize,
     adminConnectWorker,
-    databaseConfig: () => _fetch('/database-config'),
+    databaseConfig: () => _fetch('/database-config', {signal: AbortSignal.timeout(8000)}),
+    monitoringActivity: () => _fetch('/monitoring/activity', {
+      ...(adminToken() ? adminOptions(adminToken()) : {cache: 'no-store'}), signal: AbortSignal.timeout(8000),
+    }),
+    v2cStatus: () => _fetch('/v2c/status', {signal: AbortSignal.timeout(8000), cache: 'no-store'}),
+    initializeV2c: () => _fetch('/v2c/initialize', {method: 'POST'}),
     storageStatus: () => _fetch('/admin/control/storage', {cache: 'no-store'}),
   };
 })();

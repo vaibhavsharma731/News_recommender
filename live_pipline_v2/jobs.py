@@ -4,7 +4,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Lock
-from time import monotonic
+from time import monotonic, time
 
 import anyio
 from fastapi import HTTPException
@@ -28,7 +28,7 @@ def current_job():
 
 def update(**values):
     with _lock:
-        _job.update(values)
+        _job.update(values, updated=time())
 
 
 def refresh(engine):
@@ -69,7 +69,9 @@ async def start_job(request, engine, batch_size, refresh_only):
         if _job.get("running"):
             raise HTTPException(409, "A V2-C build is running")
         _job.clear()
-        _job.update(running=True, phase="Grouping events" if refresh_only else "Uploading CSV")
+        now = time()
+        _job.update(running=True, started=now, updated=now,
+                    phase="Grouping events" if refresh_only else "Uploading CSV")
     path = None
     submitted = False
     try:

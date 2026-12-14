@@ -1031,7 +1031,10 @@ class ArticleRepository:
         # PostgreSQL now() is the transaction start, which can predate a
         # long embedding or rerank pass. Timestamp the actual progress write.
         job.updated_at = func.clock_timestamp()
+        counters = job.processed_articles, job.total_articles, job.message
         db.commit()
+        from src import compute_control
+        compute_control.progress(job_id, *counters)
         try:
             db.refresh(job)
         except Exception:

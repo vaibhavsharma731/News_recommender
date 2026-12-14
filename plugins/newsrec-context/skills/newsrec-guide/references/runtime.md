@@ -1,5 +1,23 @@
 # Runtime observations and evidence
 
+## Render deployment target checked before the dashboard update, 14 December 2026
+
+Render's `News_recommender` service in My Workspace reported `f79bf98` live before the dashboard push. It follows `vaibhavsharma731/News_recommender` on `feature/newsrec-trays-worker`. Automatic deployment was off. The service used `requirements-serving.txt` and `api.production_server:app`. For subsequent releases, check the latest live deployment against the pushed commit. A GitHub push alone leaves a manually deployed service on its previous revision.
+
+## Separate worker and CSV controls, 14 December 2026
+
+On the laptop, the backend suite passed 59 tests and the GPU dashboard Node test passed. Chrome checks at 1366 and 390 pixels used the local API, a disposable PostgreSQL database and simulated Kaggle responses. They checked Live Start from power off, the header through verified readiness, backend import and pause, independent V2-C CSV selection, worker conflict routing, submission fields and job-specific pause. No private Kaggle session, hosted database write or Render deployment was tested.
+
+## Monitoring and V2-C setup, 14 December 2026
+
+Local checkout only. The targeted suite passed 57 tests against isolated local PostgreSQL, including authorization, setup, preservation of a published corpus, activity counters and operator-only worker metrics. In Chrome at 390 and 1366 px, checked Monitoring and the Settings flow from an empty database to an initialized, unpublished V2-C corpus. Simulated Kaggle activity exercised progress, a late heartbeat, pause, release and completion. A simulated activity endpoint failure verified the unavailable state. No paid resources, real notebook run, production writes or Render validation were involved in these checks.
+
+## Shared navigation and V2-C evaluation, 14 December 2026
+
+Local checkout only. Verified all seven views in Chrome at 1360 and 390 CSS pixels against a disposable PostgreSQL database with ten synthetic articles and a simulated inference worker. Checked filtered sampling, source reuse, evidence, rating and undo, run history, reruns, JSON export and navigation to Compute. Checked the setup and unavailable states separately. The laptop's configured database had no V2-C index at inspection. No real article data, GPU job or Render deployment was used for this review.
+
+With 100,000 synthetic articles, three local random source queries took 22–33 ms without filters. A term shared by all headlines combined with an ungrouped filter took 249–260 ms. These were warm database picker measurements with readiness stubbed. They exclude connection checkout, ranking, network and image loads. Check representative traffic before making latency claims.
+
 ## Full Kaggle CSV jobs, 14 December 2026
 
 Local checkout only. The new tests ran with mocked Kaggle and temporary local PostgreSQL databases. They covered power, duplicate and stale submissions, worker claims, shutdown, provider confirmation, pause, uncertain submissions and notebook packaging. The combined run passed 54 Python tests. Live and Precomputation published sample articles through the new job flow with stand-in models. The V2-C builder and the worker lifecycle were tested separately. Checked dashboard controls with Node and simulated Chrome previews at desktop and mobile widths. Full jobs remain opt-in. Laptop localhost cannot be reached by a Kaggle notebook. No GPU session, RDS transfer, live speed comparison or hosted deployment was performed for this change. The worker secret instructions below apply to model-only runs.

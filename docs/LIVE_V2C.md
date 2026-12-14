@@ -2,10 +2,18 @@
 
 V2-C is a separate article-to-article recommendation dashboard for the English corpus. A build prepares a searchable index and event memberships. Each **Run live** request retrieves candidates and ranks them again from the chosen article. No GPU, remote worker, XGBoost, BM25 or saved recommendation list is needed for that request.
 
+## Create the corpus in Settings
+
+Unlock **System Settings → Create a dataset or corpus → Live V2-C · Primary**. **Create V2-C corpus** prepares the shared `live_pipline_v2` schema, tables and indexes on primary PostgreSQL with pgvector. This is the same corpus used by Compute and the V2 CLI. It has no dataset name. Initialization needs no notebook, leaves existing articles intact and keeps an empty corpus unpublished. A first build can also initialize it. A busy writer or incompatible version blocks setup.
+
+The protected `POST /api/v2c/initialize` requires operator access and `can_initialize` from `GET /api/v2c/status`. Locally, use a loopback browser connection to the local API and local PostgreSQL with `NEWSREC_V2C_COMPUTE=1` (default). For a hosted backend, the V2-C router must be enabled with `NEWSREC_V2C_ENABLED=1` and full Kaggle writes explicitly allowed with both `NEWSREC_KAGGLE_JOBS=1` and `NEWSREC_KAGGLE_V2C=1`. Verify the database, worker and full-job prerequisites in the [deployment guide](../deploy/README.md) before enabling writes.
+
+After setup, choose Live V2-C in **Data → Laptop** for a local build or **Data → Full Kaggle job** for a remote build. The full job needs master power enabled and starts its own notebook. Stop the inference worker before using that path. In **Monitoring → Pipeline activity**, check Live V2-C for progress, worker status, publication and recent recommendation traffic. The first successful build with event groups makes the corpus available for evaluation.
+
 ## First build on the laptop
 
 1. Use the existing project environment with Python 3.12 or later, the BGE tokenizer and PostgreSQL with pgvector. Check that the **primary** database points to localhost. V2-C uses the `live_pipline_v2` schema. It shares this schema with the experimental V2 CLI. Registered Live, Precompute and Reader have separate paths. Use a separate database if you need to keep an A, B or D experiment intact. Back up any existing V2 data before upgrading.
-2. Use [Settings > Notebook control](../deploy/README.md#settings-and-notebook-control) with Live V2-C for automatic pairing after API startup. For manual setup, import [the V2-C Kaggle notebook](../deploy/live_v2c/kaggle_live_v2c.ipynb) into a private GPU session with Internet and the `WORKER_TOKEN` secret enabled. For [V2-C on Colab](../deploy/live_v2c/colab_live_v2c.ipynb), follow the [dashboard connection instructions](../deploy/README.md#run-a-notebook) on a permitted runtime. Use approved article text only. Run the worker and leave it running after warmup. The notebook receives IDs and prepared texts. It needs no database password.
+2. Under [System Settings → Kaggle worker](../deploy/README.md#settings-and-notebook-control), select Live V2-C and click **Start**. Wait for **Kaggle · V2-C · Online**. For manual setup, import [the V2-C Kaggle notebook](../deploy/live_v2c/kaggle_live_v2c.ipynb) into a private GPU session with Internet and the `WORKER_TOKEN` secret enabled. For [V2-C on Colab](../deploy/live_v2c/colab_live_v2c.ipynb), follow the [dashboard connection instructions](../deploy/README.md#run-a-notebook) on a permitted runtime. Use approved article text only. Run the worker and leave it running after warmup. The notebook receives IDs and prepared texts. It needs no database password.
 3. In the laptop's private environment or `.env`, set `REMOTE_MODEL_TOKEN` to the matching value and, only for manual setup, `NEWSREC_V2C_WORKER_URL` to the current HTTPS tunnel URL. The token setting is shared with other remote workers. Use the dedicated URL to preserve the existing Live URL. If the dedicated URL is blank, **System settings → Live worker** supplies the shared URL. This changes the worker used by registered Live as well. An ordinary Live worker fails the V2-C version check.
 4. Start the API from the repository root, or restart it after changing environment settings. Use the local backend in the browser at [localhost](http://127.0.0.1:5000/).
 
@@ -13,8 +21,8 @@ V2-C is a separate article-to-article recommendation dashboard for the English c
 .\venv\Scripts\python.exe -m uvicorn api.server:app --host 127.0.0.1 --port 5000
 ~~~
 
-5. Open **Data → V2-C Compute** or **Live V2-C → Compute** and select a UTF-8 CSV. Start with batch size 128. Reduce it for GPU memory or tunnel timeouts. **Build V2-C** checks the worker, prepares the rows, runs inference, groups events and validates the index. The progress card shows staged changes and final counters. Keep the API and notebook running until completion.
-6. When **Index ready** appears, the notebook may stop. Browse the latest stories or search by whole headline words or exact article ID. Choose a story, set the result limit and click **Run live**. Expand **Ranking evidence**, the candidate count or **Request time**. A result's **Use as source** starts another lookup. Image URLs come from the CSV. A missing or failed image shows section initials.
+5. Open **Data → Laptop → Live V2-C** or **Live V2-C → Compute** and select a UTF-8 CSV. Start with batch size 128. Reduce it for GPU memory or tunnel timeouts. **Build V2-C** checks the worker, prepares the rows, runs inference, groups events and validates the index. The progress card shows staged changes and final counters. Keep the API and notebook running until completion.
+6. When **Index ready** appears, the notebook may stop. Browse the latest stories or search by whole headline words or exact article ID. Choose a story, set the result limit and click **Run live**, or use **Pick & run** for a random source. Expand **Ranking evidence**, the candidate count or **Request time**. A result's **Use as source** starts another lookup. Image URLs come from the CSV. A missing or failed image shows section initials.
 7. For event grouping alone use **Refresh event groups without GPU** on an existing compatible V2 corpus. This also updates the schema on an older index. Check counts and a sample of known articles before relying on the results.
 
 ### Input and repeat runs
@@ -40,9 +48,19 @@ articleId,title,postPublishDate,description,body,section,articleUrl,articleFeatu
 
 The generic CLI's `ready` field checks the underlying V2 index. GET `/api/v2c/status` also checks the model recipe and mode C snapshot. After generic `ingest`, `import-live` or `withdraw ARTICLE_ID` changes the corpus, refresh C before serving. Running `cluster --mode off`, B or D also takes the C dashboard offline. The generic read route remains separately opt-in via `NEWSREC_LIVE_V2_ENABLED=1`.
 
+## Evaluate recommendations
+
+1. Choose a section, inclusive publication dates in IST or event group membership. Combine them with headline words or an ID. **Latest** clears the query while retaining the filters. The section counts cover all published articles in each listed section. These criteria select the source only.
+2. **Random** selects a published source across all matches, including stories beyond the first page. It skips the current story when possible. **Pick & run** also requests recommendations with the current switches and limit.
+3. Try **All signals** and **No groups** on the same article to check how event groups affect the results. **Vector retrieval** and **Headline retrieval** each enable just one retrieval switch. The core score and safety checks still apply. Enable at least one retrieval switch before running.
+4. Expand **Ranking evidence** for one card or use **Show evidence** for the whole list. Rate matches **Relevant**, **Partial** or **Off topic**. Click a rating again to clear it. The review bar keeps the source, rated count, request time and next random run available while scrolling. The 500 ms target covers the recommendation request through JSON parsing. Source selection and image loads are separate.
+5. **Run history** shows totals for ratings and completed requests within budget. **Review** opens a saved response. **Run again** repeats its source, switches and limit with a fresh timer. Use **Export JSON** to keep the source, results, evidence, settings, ratings by rank, timings and index timestamp. The tab keeps only the last 20 completed runs in memory. Reloading, switching backends or activating a new index clears the history.
+
 ## What the controls change
 
-GET `/api/v2c/articles` accepts `q`, `size` and an optional cursor pair `before`, `last_id`. GET `/api/v2c/recommend` accepts `article_id`, `top_k` from 1 to 20 and the eight Boolean options below. All default to on. Reset restores all switches and five results. Changes stay in this tab until reset or reload. They never rewrite vectors or other users' settings.
+GET `/api/v2c/filters` lists the 150 largest nonempty sections by published article count. GET `/api/v2c/articles` accepts `q`, `section`, `from_day`, `to_day`, `grouped`, `size` and an optional cursor pair `before`, `last_id`. Send `shuffle=true` without a cursor to pick one source. Optionally set `avoid` to the current ID.
+
+GET `/api/v2c/recommend` accepts `article_id`, `top_k` from 1 to 20 and the eight Boolean options below. All default to on. Reset restores all switches and five results. Changes stay in this tab until reset or reload. They never rewrite vectors or other users' settings.
 
 | Switch | Effect when enabled |
 | --- | --- |

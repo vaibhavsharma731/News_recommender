@@ -145,9 +145,12 @@ def status(include_targets=False):
         if include_targets and data["enabled"]:
             from db.models import Dataset
             data["targets"] = {}
+            data["local_targets"] = [] if reachable(engine.url) else ["live", "precompute", "v2c"]
             for role, store in (("live", "live"), ("precompute", "cached")):
                 try:
                     with stores.use_store(store), stores.SessionLocal() as db:
+                        if role not in data["local_targets"] and not reachable(stores.active_engine().url):
+                            data["local_targets"].append(role)
                         data["targets"][role] = [dict(id=d.id, name=d.name) for d in
                             db.query(Dataset).filter_by(pipeline_type=store).order_by(Dataset.name)]
                 except SQLAlchemyError:

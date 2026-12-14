@@ -27,6 +27,7 @@ Role = Literal["precompute", "live", "v2c"]
 TERMINAL = {"ended", "failed", "prepared", "expired"}
 _lock = RLock()
 _runs = {}
+_submitting = False
 _quota_lock = Lock()
 _quota = {}
 
@@ -36,6 +37,7 @@ class Command(BaseModel):
     action: Literal["prepare", "start", "colab", "download", "pause", "resume", "save-stop", "stop", "auto"]
     minutes: int = Field(60, ge=15, le=720)
     auto_stop: bool = True
+    enable_power: bool = False
 
 
 class Pair(BaseModel):
@@ -175,8 +177,7 @@ def monitor(r):
             finish(r, "failed", "Submission unconfirmed. Check the private notebook, API token, Internet and GPU access before retrying.")
             return
         if r["prepare"]:
-            finish(r, "prepared", "Private notebook saved. Grant database secret access in Kaggle." if jobs.full()
-                   else "Private notebook saved. Grant WORKER_TOKEN access in Kaggle, then start.")
+            finish(r, "prepared", "Private notebook saved. Grant WORKER_TOKEN for a model worker or database secrets for a full CSV job.")
             return
     while r["state"] not in TERMINAL:
         if time() > r["deadline"]:
@@ -245,14 +246,51 @@ def quota():
         return dict(_quota)
 
 
+def _devices(metrics):
+    return [{key: device.get(key) for key in ("used", "total", "usage")}
+            for device in (metrics.get("devices") or []) if isinstance(device, dict)]
+
+
+def activity_snapshot(operator=False):
+    """Read existing status only. Keep admin logs, worker URLs and credentials private."""
+    from monitoring.activity import ROLES
+    status = jobs.status()
+    latest = status.get("job")
+    pipelines = {}
+    with _lock:
+        for role in ROLES:
+            worker = _runs.get(role)
+            item = pipelines[role] = dict(local=control.snapshot(role)["jobs"], worker=None, kaggle=None)
+            if worker and not worker.get("prepare") and worker["state"] not in TERMINAL:
+                item["worker"] = {k: worker.get(k) for k in ("provider", "state", "seen", "started")}
+                if operator:
+                    item["worker"]["devices"] = _devices(worker.get("metrics") or {})
+    if latest and latest["role"] in pipelines:
+        data = {k: latest.get(k) for k in ("dataset", "state", "result", "created", "started",
+                                          "heartbeat", "finished", "confirmed")}
+        metrics = latest.get("metrics") or {}
+        data.update({k: metrics.get(k) for k in ("phase", "processed", "total", "staged", "batches")})
+        if operator and not data["confirmed"]:
+            data.update(cpu=metrics.get("cpu"), ram=metrics.get("ram"), devices=_devices(metrics))
+        pipelines[latest["role"]]["kaggle"] = data
+    return pipelines, bool(status.get("error") or (status.get("full") and status.get("enabled") is None))
+
+
 @router.get("/header")
-def header():
+def header(activity: bool = False):
     with _lock:
         visible = {role: dict(provider=r["provider"], state=r["state"])
-                   for role, r in _runs.items() if r["state"] not in TERMINAL}
-    job = jobs.status()["job"]
+                   for role, r in _runs.items() if not r.get("prepare") and r["state"] not in TERMINAL}
+    status = jobs.status()
+    job = status["job"]
     if job and not job["confirmed"]:
         visible[job["role"]] = dict(provider="kaggle", state=job["state"])
+    if activity:
+        states = {role: [item["state"] for item in control.snapshot(role)["jobs"]]
+                  for role in kaggle.NOTEBOOKS}
+        if job and not job["confirmed"]:
+            states[job["role"]].append(job["state"])
+        return dict(workers=visible, states=states, queue_unknown=bool(status.get("error")))
     return visible
 
 
@@ -267,7 +305,8 @@ def dashboard():
             link = "https://www.kaggle.com/code/" + kaggle.owner() + "/" + kaggle.slug(role)
             roles[role] = dict(info, **control.snapshot(role), enabled=enabled(role),
                                notebook=link if kaggle.owner() else None, name=kaggle.NOTEBOOKS[role][2])
-    return dict(roles=roles, power=jobs.status(True), kaggle=kaggle.configured(), secret=bool(config.REMOTE_MODEL_TOKEN),
+    return dict(roles=roles, power=jobs.status(True), submitting=_submitting,
+                kaggle=kaggle.configured(), secret=bool(config.REMOTE_MODEL_TOKEN),
                 callback=bool(callback()), render=bool(os.getenv("RENDER")), now=time())
 
 
@@ -293,12 +332,16 @@ def command(body: Command):
             else:
                 r.update(auto_stop=body.auto_stop)
             return {"accepted": True}
-        if action == "start" and (jobs.full() or not jobs.status()["enabled"]):
-            raise HTTPException(409, "Enable model power in Settings or run a full CSV job from Data.")
-        if action in ("prepare", "colab") and jobs.full():
+        if action != "download" and _submitting:
+            raise HTTPException(409, "Wait for Kaggle CSV submission to finish.")
+        if action == "start" or (action in ("prepare", "colab") and jobs.full()):
             power = jobs.status()
-            if power.get("error") or (power["job"] and not power["job"]["confirmed"]):
-                raise HTTPException(409, "Wait for the full job to finish.")
+            if power.get("error") or power.get("enabled") is None:
+                raise HTTPException(503, "Cannot verify Kaggle power. Check the database.")
+            if power.get("job") and not power["job"]["confirmed"]:
+                raise HTTPException(409, "Wait for Kaggle to release the full CSV job.")
+            if action == "start" and not power["enabled"] and not body.enable_power:
+                raise HTTPException(409, "Kaggle power is off. Start the worker from Settings.")
         if action != "download":
             if active or control.busy(role):
                 raise HTTPException(409, "This pipeline already has a session or job")
@@ -308,6 +351,14 @@ def command(body: Command):
                 raise HTTPException(409, "Set REMOTE_MODEL_TOKEN on the backend")
             if action != "colab" and not kaggle.configured():
                 raise HTTPException(409, "Configure Kaggle credentials on the backend")
+            if action == "start" and not power["enabled"]:
+                if any(other.get("stop") and other["state"] not in TERMINAL and
+                       other["provider"] == "kaggle" for other in _runs.values()):
+                    raise HTTPException(409, "Wait for Kaggle shutdown before starting another worker.")
+                try:
+                    jobs.change_power(True)
+                except SQLAlchemyError:
+                    raise HTTPException(503, "Could not enable Kaggle. Check the database.") from None
         run = secrets.token_hex(24)
         if action in ("colab", "download"):
             if action == "colab" and not callback():
@@ -361,15 +412,21 @@ def power(body: Power):
 def start_job(file: UploadFile, role: Role = Form(...), dataset: str = Form("default", max_length=64),
               batch: int = Form(64, ge=1, le=512), minutes: int = Form(60, ge=15, le=720),
               generation: int = Form(..., ge=0)):
+    global _submitting
     with _lock:
-        if control.busy(role) or any(r["state"] not in TERMINAL for r in _runs.values()):
+        if _submitting or control.busy(role) or any(r["state"] not in TERMINAL for r in _runs.values()):
             raise HTTPException(409, "Finish existing jobs and notebook connections first.")
+        # Reserve admission without blocking status or emergency power-off during staging.
+        _submitting = True
     try:
         return jobs.submit(role, dataset, batch, minutes, generation, file)
     except queue.Conflict as exc:
         raise HTTPException(409, str(exc)) from None
     except SQLAlchemyError:
         raise HTTPException(503, "Cannot stage this job. Check the database and refresh status.") from None
+    finally:
+        with _lock:
+            _submitting = False
 
 
 @router.post("/jobs/control", dependencies=admin)

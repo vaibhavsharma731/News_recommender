@@ -27,7 +27,8 @@ const RequestActivity = (() => {
     try {
       return await request();
     } catch (error) {
-      failures++;
+      // A new search or a view change cancels the previous request deliberately.
+      if (error?.name !== 'AbortError') failures++;
       throw error;
     } finally {
       pending--;

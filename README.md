@@ -3,7 +3,7 @@
 > **High-Precision Multi-Modal News Recommendation System**  
 > Powered by **FastAPI + PostgreSQL/pgvector + BGE-Small (384-D) + MiniLM cross-encoder + Okapi BM25**.
 
-Choose a [Kaggle or Colab notebook by pipeline](deploy/README.md). For **Live V2-C**, see the [local dashboard, worker setup and production review](docs/LIVE_V2C.md). Open **Data → V2-C Compute** to build its index and **Live V2-C → Run live** to test recommendations. The [generic V2 CLI and research API](docs/LIVE_PIPLINE_V2.md) share its V2 schema. Registered Live and Precompute keep their own data.
+Choose a [Kaggle or Colab notebook by pipeline](deploy/README.md). For **Live V2-C**, see the [local dashboard, worker setup and production review](docs/LIVE_V2C.md). Open **Data → Laptop → Live V2-C** to build its index and **Live V2-C → Run live** to test recommendations. The [generic V2 CLI and research API](docs/LIVE_PIPLINE_V2.md) share its V2 schema. Registered Live and Precompute keep their own data.
 
 ---
 
@@ -65,7 +65,7 @@ Open **http://localhost:5000** in your web browser. The modern vanilla JS fronte
 
 The server starts with neural models off. You can browse saved recommendations and
 use live related articles immediately. For ingestion or neural search, click
-**Model On** in the top bar. For the managed notebook route, open [Settings > Notebook control](deploy/README.md#settings-and-notebook-control) and switch on Kaggle. Choose a pipeline in **Data**. Use **Start model only** in Settings for inference or [enable a full CSV job](deploy/README.md#full-csv-jobs-on-kaggle) for Kaggle CPU and GPU execution with direct database writes.
+**Model On** in the top bar. For the managed notebook route, choose a pipeline under [System Settings → Kaggle worker](deploy/README.md#settings-and-notebook-control) and click **Start**. Once the header shows **Online**, choose **Open backend import**. For Kaggle CPU and GPU execution with direct database writes, leave the worker stopped and use [Data → Full Kaggle job](deploy/README.md#full-csv-jobs-on-kaggle).
 For a manual Kaggle connection, set `REMOTE_MODEL_URL` in
 `.env` to your running worker's URL before starting the server. Set
 `REMOTE_MODEL_TOKEN` if the worker requires one. Activation checks the worker

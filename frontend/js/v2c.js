@@ -2,6 +2,12 @@
 window.V2C = (() => {
   const el = key => document.getElementById('vc-' + key);
   const root = document.getElementById('v2c-view');
+  const chrome = document.querySelector('.wb-chrome');
+  const updateOffset = () => {
+    const height = getComputedStyle(chrome).position === 'sticky' ? chrome.offsetHeight : 0;
+    root.style.setProperty('--vc-offset', height + 'px');
+  };
+  new ResizeObserver(updateOffset).observe(chrome);
   const controls = [
     ['ann', 'Vector search', 'Find candidates with BGE and HNSW'],
     ['keywords', 'Headline search', 'Retrieve by words and phrases'],
@@ -15,9 +21,16 @@ window.V2C = (() => {
   const labels = {similarity:'Vector similarity', headline:'Headline overlap', context:'Context',
     entities:'Entity match', event:'Event key', link:'Editorial link', freshness:'Freshness', cluster:'Event group'};
   let active = false, info, selected, timer, poll, page, statusId = 0, uploading = false;
-  let searchRequest, runRequest;
+  let searchRequest, runRequest, filterRequest, backend, current, indexBuild;
+  const runs = [];
+  const filters = ['section','from_day','to_day','grouped'];
+  const presets = [
+    ['All signals', controls.map(([key]) => key)],
+    ['No groups', controls.map(([key]) => key).filter(key => key !== 'clusters')],
+    ['Vector retrieval', ['ann']], ['Headline retrieval', ['keywords']]
+  ];
   const fmt = value => value == null ? '—' : value.toLocaleString('en-IN');
-  const date = value => new Date(value).toLocaleDateString('en-IN', {day:'numeric', month:'short', year:'numeric'});
+  const date = value => new Date(value).toLocaleDateString('en-IN', {day:'numeric', month:'short', year:'numeric', timeZone:'Asia/Kolkata'});
   const ms = n => Number(n).toFixed(2) + ' ms';
   const node = (tag, text, cls) => {
     const item = document.createElement(tag);
@@ -38,7 +51,10 @@ window.V2C = (() => {
     } catch {}
     return '';
   }
-  async function api(path, options = {}) {
+  function api(path, options) {
+    return RequestActivity.track(() => request(path, options));
+  }
+  async function request(path, options = {}) {
     const response = await fetch(ConnectionManager.apiBase() + '/v2c/' + path, {cache:'no-store', ...options});
     if (path === 'status' && response.status === 404) {
       return {ready:false, can_build:false, reason:'Live V2-C is unavailable on this backend.'};
@@ -52,10 +68,12 @@ window.V2C = (() => {
     el('message').classList.toggle('vc-error', error);
   }
   function panel(view) {
-    for (const tab of ['lab','compute']) {
+    if (view === 'history') renderHistory();
+    for (const tab of ['lab','history','compute']) {
       el(tab).hidden = tab !== view;
       el(tab + '-tab').setAttribute('aria-pressed', String(tab === view));
     }
+    if (view === 'lab') updateOffset();
   }
   function picture(item) {
     const box = node('span', null, 'vc-image');
@@ -85,12 +103,26 @@ window.V2C = (() => {
     return copy;
   }
   function enable() {
-    el('run').disabled = !info?.ready || !selected || !!runRequest;
+    const keys = controls.map(([key]) => key).filter(key => el('signal-' + key).checked);
+    el('enabled').textContent = keys.length + '/' + controls.length;
+    presets.forEach(([, preset], i) => {
+      const matches = keys.length === preset.length && preset.every(key => keys.includes(key));
+      el('presets').children[i].setAttribute('aria-pressed', String(matches));
+    });
+    const canRetrieve = keys.some(key => !['context','freshness'].includes(key));
+    const busy = !!runRequest || !!searchRequest?.picking;
+    el('run').disabled = !info?.ready || !selected || busy || !canRetrieve;
+    el('random').disabled = !info?.ready || busy;
+    el('random-run').disabled = !info?.ready || busy || !canRetrieve;
+    if (el('next')) el('next').disabled = el('random-run').disabled;
+    el('scope').textContent = canRetrieve ? 'Filters apply to source articles only. Random picks use all matches.'
+      : 'Enable a retrieval signal to run. Context and freshness only affect ranking.';
     el('submit').disabled = uploading || !info?.can_build || !info.worker_configured || !!info.job?.running;
     el('rebuild').disabled = uploading || !info?.can_build || !!info.job?.running;
     el('refresh').disabled = uploading;
   }
   function invalidate() {
+    current = null;
     runRequest?.abort();
     runRequest = null;
     delete root.dataset.running;
@@ -98,27 +130,60 @@ window.V2C = (() => {
     el('ms').textContent = '— ms';
     el('timing').textContent = 'Run live to measure the complete recommendation request.';
     el('ms').classList.remove('vc-error');
-    message(selected ? 'Ready to run with the selected signals.' : '');
+    el('bar').style.width = '0';
+    el('budget').textContent = 'Target ≤ 500 ms';
     enable();
+    if (!selected) message('');
+    else message(el('run').disabled && !searchRequest?.picking
+      ? 'Select a retrieval signal to run.' : 'Ready to run with the selected signals.');
   }
   function closeList() {
     clearTimeout(timer);
     searchRequest?.abort();
+    searchRequest = null;
     el('options').hidden = true;
+    enable();
   }
   function choose(item) {
     selected = item;
     closeList();
-    el('q').value = '';
     el('source').replaceChildren(picture(item), headline(item, true));
     invalidate();
   }
-  async function search(more = false) {
+  async function loadSections() {
+    filterRequest?.abort();
+    const controller = filterRequest = new AbortController();
+    const select = el('section');
+    select.replaceChildren(new Option('All sections', ''));
+    try {
+      const {sections} = await api('filters', {signal:controller.signal});
+      if (controller.signal.aborted) return;
+      for (const {name, count} of sections) select.add(new Option(name + ' (' + fmt(count) + ')', name));
+    } catch {
+      if (!controller.signal.aborted) {
+        select.options[0].textContent = 'Sections unavailable';
+        filterRequest = null;
+      }
+    }
+  }
+  function clearFilters() {
+    for (const id of ['q', ...filters]) el(id).value = '';
+  }
+  async function search(more = false, pick = '') {
     clearTimeout(timer);
     searchRequest?.abort();
     if (!info?.ready) return;
     const controller = searchRequest = new AbortController();
+    controller.picking = !!pick;
+    enable();
     const params = new URLSearchParams({q:el('q').value.trim()});
+    for (const id of filters) {
+      if (el(id).value) params.set(id, el(id).value);
+    }
+    if (pick) {
+      params.set('shuffle', 'true');
+      if (selected) params.set('avoid', selected.id);
+    }
     if (more && page) {
       params.set('before', page.published);
       params.set('last_id', page.id);
@@ -126,16 +191,23 @@ window.V2C = (() => {
     el('options').hidden = false;
     el('more').hidden = true;
     const list = el('list');
-    if (!more) list.textContent = 'Looking up articles…';
+    if (!more) list.textContent = pick ? 'Picking a matching article…' : 'Looking up articles…';
     try {
       const data = await api('articles?' + params, {signal:controller.signal});
       if (controller.signal.aborted) return;
       if (!more) list.replaceChildren();
-      if (!data.articles.length && !more) list.textContent = 'No articles found. Try fewer words or an exact ID.';
+      if (!data.articles.length && !more) list.textContent = 'No matching articles. Clear filters or try a different headline or ID.';
+      if (pick && data.articles.length) {
+        const repeated = selected?.id === data.articles[0].id;
+        choose(data.articles[0]);
+        if (pick === 'run') return run();
+        if (repeated) message('Only one article matches these filters.');
+        return;
+      }
       for (const item of data.articles) {
         const b = button('', () => choose(item));
         b.className = 'vc-option';
-        b.append(headline(item, false));
+        b.append(picture(item), headline(item, false), node('span', '→', 'vc-select'));
         list.append(b);
       }
       page = data.articles.at(-1);
@@ -144,6 +216,11 @@ window.V2C = (() => {
       else list.scrollTop = 0;
     } catch (err) {
       if (!controller.signal.aborted) list.textContent = err.message;
+    } finally {
+      if (searchRequest === controller) {
+        searchRequest = null;
+        enable();
+      }
     }
   }
   function pair(parent, name, value) {
@@ -154,6 +231,8 @@ window.V2C = (() => {
   function timing(t, elapsed) {
     el('ms').textContent = ms(elapsed);
     el('ms').classList.toggle('vc-error', elapsed > 500);
+    el('bar').style.width = Math.min(100, elapsed / 5) + '%';
+    el('budget').textContent = (elapsed <= 500 ? 'Within' : 'Over') + ' 500 ms target · View breakdown';
     const detail = el('timing');
     detail.replaceChildren();
     pair(detail, 'Dispatch and DB checkout', ms(t.dispatch_and_checkout));
@@ -162,6 +241,89 @@ window.V2C = (() => {
     pair(detail, 'Server total', ms(t.server));
     pair(detail, 'Outside server timer', ms(Math.max(0, elapsed - t.server)));
     detail.append(node('p', 'Browser time includes transfer and JSON parsing. Server time includes checkout, the combined SQL query, ranking and cleanup. Target ≤ 500 ms.'));
+  }
+  const ratings = ['Relevant', 'Partial', 'Off topic'];
+  function reviewed(record) {
+    return record.ratings.filter(Boolean).length + '/' + record.data.results.length + ' rated';
+  }
+  function rate(index) {
+    const box = node('div', null, 'vc-tools vc-rating');
+    box.setAttribute('role','group');
+    box.setAttribute('aria-label','Relevance of result ' + (index + 1));
+    box.append(node('span','Relevance'));
+    const sync = () => {
+      for (const b of box.querySelectorAll('button')) {
+        b.setAttribute('aria-pressed', String(b.textContent === current.ratings[index]));
+      }
+    };
+    for (const name of ratings) {
+      box.append(button(name, () => {
+        current.ratings[index] = current.ratings[index] === name ? null : name;
+        sync();
+        el('rated').textContent = reviewed(current);
+      }));
+    }
+    sync();
+    return box;
+  }
+  function restore(record, rerun) {
+    panel('lab');
+    clearFilters();
+    choose(record.data.source);
+    el('limit').value = record.limit;
+    for (const [key] of controls) el('signal-' + key).checked = record.data.controls[key];
+    enable();
+    if (rerun) return run();
+    current = record;
+    timing(record.data.timing_ms, record.elapsed_ms);
+    display(record.data);
+    message('Saved run · ' + new Date(record.at).toLocaleString('en-IN') +
+      (info?.ready ? ' · Run live for a new measurement.' : ' · Reconnect to the index to run again.'));
+  }
+  function renderHistory() {
+    const list = el('records');
+    list.replaceChildren();
+    el('export').disabled = !runs.length;
+    el('summary').replaceChildren();
+    if (!runs.length) {
+      list.append(node('p','No runs yet. Pick an article and run live to start a review.'),
+        button('Back to evaluation →', () => panel('lab')));
+      return;
+    }
+    const all = runs.flatMap(record => record.ratings);
+    const onTime = runs.filter(record => record.elapsed_ms <= 500).length;
+    for (const [label, count] of [
+      ['Within 500 ms', onTime + '/' + runs.length],
+      ...ratings.map(name => [name, all.filter(value => value === name).length]),
+      ['Unrated', all.filter(value => !value).length]
+    ]) {
+      const stat = node('div', label);
+      stat.prepend(node('strong', count));
+      el('summary').append(stat);
+    }
+    for (const record of runs) {
+      const {data} = record;
+      const row = node('article', null, 'vc-record');
+      const copy = headline(data.source, false);
+      const enabled = controls.filter(([key]) => data.controls[key]).map(([,title]) => title);
+      const signals = enabled.length === controls.length ? 'All signals' : enabled.join(', ');
+      copy.append(node('p', [new Date(record.at).toLocaleTimeString('en-IN'), signals, 'Top ' + record.limit,
+        ms(record.elapsed_ms), reviewed(record)].join(' · ')));
+      const actions = node('div', null, 'vc-tools');
+      const again = button('Run again', () => restore(record, true));
+      again.disabled = !info?.ready;
+      actions.append(button('Review', () => restore(record, false)), again);
+      row.append(copy, actions);
+      list.append(row);
+    }
+  }
+  function exportHistory() {
+    const payload = {index_built_at:indexBuild, runs};
+    const href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], {type:'application/json'}));
+    const link = node('a');
+    Object.assign(link, {href, download:'v2c-review-' + Date.now() + '.json'});
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(href), 1000);
   }
   function story(item, index) {
     const card = node('article', null, 'vc-box vc-card');
@@ -198,7 +360,7 @@ window.V2C = (() => {
     body.append(node('p', 'Weighted signals add up to the ranking score. Higher scores rank first.'),
       button('Use as source →', () => { choose(item); el('run').focus(); }));
     details.append(summary, body);
-    card.append(row, details);
+    card.append(row, rate(index), details);
     return card;
   }
   function display(data) {
@@ -210,11 +372,44 @@ window.V2C = (() => {
     if (!rejected.length) stats.append(node('p', 'No candidates were rejected by the filters.'));
     if (data.source.entities.length) pair(stats, 'Source entities', data.source.entities.join(', '));
     if (data.source.event_keys.length) pair(stats, 'Source event keys', data.source.event_keys.join(', '));
-    results.replaceChildren(node('h2','Recommended articles'), stats, ...data.results.map(story));
+    const top = node('div', null, 'vc-row vc-result-head');
+    const tools = node('div', null, 'vc-tools');
+    const count = node('span', reviewed(current));
+    count.id = 'vc-rated';
+    count.setAttribute('aria-live','polite');
+    const toggle = button('Show evidence', () => {
+      const details = Array.from(results.querySelectorAll('.vc-card details'));
+      const open = details.some(item => !item.open);
+      for (const item of details) item.open = open;
+    });
+    tools.append(toggle);
+    tools.hidden = !data.results.length;
+    top.append(node('h2','Recommendations'), tools);
+    const ribbon = node('div', null, 'vc-review');
+    const source = button(data.source.title, () => el('source').scrollIntoView({block:'center'}));
+    source.title = 'Return to source · ' + data.source.title;
+    const next = button('Pick & run ↗', () => {
+      el('random-run').focus({preventScroll:true});
+      el('search-form').scrollIntoView({block:'start'});
+      search(false, 'run');
+    });
+    next.id = 'vc-next';
+    const latency = button(ms(current.elapsed_ms), () => {
+      el('time').open = true;
+      el('time').scrollIntoView({block:'center'});
+    });
+    latency.title = 'View request timing';
+    ribbon.append(source, count, latency, next);
+    results.replaceChildren(top, stats, ribbon, ...data.results.map(story));
+    for (const detail of results.querySelectorAll('.vc-card details')) {
+      detail.ontoggle = () => {
+        toggle.textContent = results.querySelector('.vc-card details:not([open])') ? 'Show evidence' : 'Hide evidence';
+      };
+    }
     message(data.results.length ? '' : 'No story cleared the evidence checks. Try another source or reset the signals.');
   }
   async function run() {
-    if (!selected || !info?.ready) return;
+    if (!selected || !info?.ready || el('run').disabled) return;
     closeList();
     invalidate();
     const controller = runRequest = new AbortController();
@@ -230,6 +425,12 @@ window.V2C = (() => {
       if (controller.signal.aborted) return;
       selected = data.source;
       el('source').replaceChildren(picture(selected), headline(selected, true));
+      current = {at:new Date().toISOString(), limit:Number(params.get('top_k')), elapsed_ms:elapsed,
+        ratings:data.results.map(() => null), data};
+      runs.unshift(current);
+      if (runs.length > 20) runs.pop();
+      el('count').textContent = runs.length;
+      if (!el('history').hidden) renderHistory();
       timing(data.timing_ms, elapsed);
       display(data);
     } catch (err) {
@@ -260,36 +461,58 @@ window.V2C = (() => {
     if (job.elapsed_ms != null) pair(box, 'Job time after upload', ms(job.elapsed_ms));
   }
   function renderStatus(data) {
-    const changed = info?.built_at !== data.built_at || info?.ready !== data.ready;
+    const changed = backend !== ConnectionManager.apiBase() || info?.built_at !== data.built_at || info?.ready !== data.ready;
     info = data;
+    root.dataset.ready = String(!!data.ready);
     el('ready').textContent = data.ready ? 'Index ready' : data.reason;
     el('ready').dataset.ok = String(!!data.ready);
     el('updated').textContent = data.built_at ? 'Updated ' + new Date(data.built_at).toLocaleString('en-IN') : '';
-    for (const [id, n] of [['total',data.articles],['events',data.events],['grouped',data.grouped]]) {
+    for (const [id, n] of [['total',data.articles],['events',data.events],['grouped-count',data.grouped]]) {
       el(id).textContent = fmt(n);
     }
-    for (const id of ['settings', 'build', 'rebuild']) el(id).hidden = !data.can_build;
-    el('worker').textContent = !data.can_build ? 'Compute is local only. Open the laptop app with a local PostgreSQL database to build the index.'
+    for (const id of ['settings','build','rebuild','local-note']) el(id).hidden = !data.can_build;
+    el('full-job').hidden = !!data.can_build;
+    el('worker').textContent = !data.can_build ? 'Backend builds require local PostgreSQL. For a remote database, check full Kaggle job availability in Data.'
       : data.worker_configured ? 'Worker URL and token configured. Compute verifies the V2-C model versions before processing.'
       : 'Choose Live V2-C in Settings under Notebook control to connect a worker.';
     jobView(data.job);
-    for (const item of [el('q'), el('browse'), el('search-form').querySelector('button')]) item.disabled = !data.ready;
+    for (const item of [el('q'), el('browse'), el('clear'), ...filters.map(el), el('search-form').querySelector('button')]) {
+      item.disabled = !data.ready;
+    }
+    if (backend !== ConnectionManager.apiBase() || (data.ready && indexBuild !== data.built_at)) {
+      backend = ConnectionManager.apiBase();
+      indexBuild = data.built_at;
+      runs.length = 0;
+      el('count').textContent = '0';
+      renderHistory();
+    }
     if (changed || !data.ready) {
       selected = null;
       invalidate();
       closeList();
       el('source').replaceChildren();
       if (data.ready) {
-        el('q').value = '';
+        clearFilters();
+        loadSections();
         search();
       } else {
-        if (data.can_build) {
-          el('source').append(node('p', data.reason), button('Open Compute →', () => panel('compute')));
-        } else {
-          el('source').append(node('p', 'Use the laptop app to build and run V2-C. Online recommendations require an enabled backend with a published V2-C index.'));
-        }
+        filterRequest?.abort();
+        filterRequest = null;
+        const setup = node('div', null, 'vc-setup');
+        setup.append(node('span', 'Source articles', 'vc-kicker'),
+          node('h2', data.can_build ? 'Prepare your V2-C index' : 'No index available'),
+          node('p', data.can_build
+            ? 'Build from a CSV or refresh the event groups in Compute. Once the index is ready, you can sample stories, adjust signals and rate results without a GPU.'
+            : 'Open the laptop backend or connect an enabled backend with a published V2-C index. Refresh to check availability.'));
+        const tools = node('div', null, 'vc-tools');
+        if (data.can_build) tools.append(button('Open Compute →', () => panel('compute')));
+        tools.append(button('Check again', () => refresh()));
+        setup.append(tools);
+        el('source').append(setup);
       }
     }
+    if (data.ready && !changed && !filterRequest) loadSections();
+    if (changed && !el('history').hidden) renderHistory();
     enable();
   }
   async function refresh(reopen = false) {
@@ -326,6 +549,7 @@ window.V2C = (() => {
         headers:{'Content-Type':'text/csv', 'X-NewsRec-Compute':'v2c'}
       });
       info.job = job;
+      window.GpuDesk?.refresh();
       jobView(job);
       if (!refreshOnly) el('file').value = '';
       if (active) refresh();
@@ -346,12 +570,27 @@ window.V2C = (() => {
     label.append(copy, input);
     el('switches').append(label);
   }
-  el('lab-tab').onclick = el('back').onclick = () => panel('lab');
-  el('compute-tab').onclick = () => panel('compute');
-  el('settings').onclick = async () => {
-    await window.setAppRole('admin');
-    window.GpuDesk?.select('v2c');
+  for (const [label, keys] of presets) {
+    el('presets').append(button(label, () => {
+      for (const [key] of controls) el('signal-' + key).checked = keys.includes(key);
+      invalidate();
+    }));
+  }
+  el('history-tab').onclick = () => panel('history');
+  el('export').onclick = exportHistory;
+  el('lab-tab').onclick = () => panel('lab');
+  el('back').onclick = () => root.contains(el('compute')) ? panel('lab') : window.setAppRole('v2c');
+  el('tune').onclick = () => {
+    el('default').focus({preventScroll:true});
+    el('time').scrollIntoView({block:'start'});
   };
+  el('back-source').onclick = () => {
+    el('limit').focus({preventScroll:true});
+    el('source').scrollIntoView({block:'center'});
+  };
+  el('compute-tab').onclick = () => panel('compute');
+  el('settings').onclick = () => window.GpuDesk.settings('v2c');
+  el('full-job').onclick = () => window.GpuDesk.openData('kaggle', 'v2c');
   el('build').onsubmit = event => { event.preventDefault(); compute(false); };
   el('rebuild').onclick = () => compute(true);
   el('refresh').onclick = refresh;
@@ -362,6 +601,10 @@ window.V2C = (() => {
   };
   el('q').onkeydown = event => { if (event.key === 'Escape') closeList(); };
   el('browse').onclick = () => { el('q').value = ''; search(); };
+  el('random').onclick = () => search(false, 'pick');
+  el('random-run').onclick = () => search(false, 'run');
+  el('clear').onclick = () => { clearFilters(); search(); };
+  for (const id of filters) el(id).onchange = () => search();
   el('more').onclick = () => search(true);
   el('close').onclick = closeList;
   el('run').onclick = run;
@@ -372,8 +615,30 @@ window.V2C = (() => {
     invalidate();
   };
   return {
-    activate() { active = true; panel('lab'); refresh(true); },
+    embed(show) {
+      // Keep the same file picker, build handler and status poller on both screens.
+      const dest = document.getElementById('backend-compute');
+      if (show && !dest.contains(el('compute'))) {
+        dest.append(el('compute'));
+        active = true;
+        el('compute').hidden = false;
+        refresh();
+      } else if (!show && dest.contains(el('compute'))) this.deactivate();
+    },
+    activate() {
+      if (!root.contains(el('compute'))) root.append(el('compute'));
+      active = true;
+      if (backend && backend !== ConnectionManager.apiBase()) {
+        renderStatus({ready:false, reason:'Checking index…'});
+      }
+      panel('lab');
+      refresh(true);
+    },
     deactivate() {
+      if (!root.contains(el('compute'))) {
+        el('compute').hidden = true;
+        root.append(el('compute'));
+      }
       active = false;
       statusId++;
       clearTimeout(poll);

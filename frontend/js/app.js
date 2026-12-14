@@ -16,7 +16,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     };
     set('datasets-storage-note', 'Datasets are stored in your local PostgreSQL.');
     set('admin-storage-note', 'Local mode: this backend uses your laptop PostgreSQL. The AWS RDS and Supabase controls apply only to the cloud deployment.');
-    set('admin-create-note', 'Choose the pipeline. Both dataset types are created in your local PostgreSQL database.');
+    set('admin-create-note', 'Choose a pipeline. Live V2-C uses one shared corpus on the primary database.');
     set('admin-create-cached', 'Precomputed · Local');
     set('admin-create-live', 'Live · Local');
     set('admin-create-cached-title', 'Create precomputed dataset locally');
@@ -195,13 +195,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       return { title: 'Live V2-C', sourceSelect: null, showDataset: false };
     }
     if (currentRole === 'editor') {
-      const liveStudio = !document.getElementById('editor-panel-live')?.classList.contains('hidden');
-      return {
-        title: liveStudio ? 'Data · Live Corpus' : 'Data · Saved Datasets',
-        label: liveStudio ? 'Live DB' : 'Saved DB',
-        sourceSelect: document.getElementById(liveStudio ? 'live-active-dataset-select' : 'editor-active-dataset-select'),
-        showDataset: true,
-      };
+      return {title:'Data', label:'Dataset', sourceSelect:null, showDataset:false};
     }
     if (currentRole === 'monitor') {
       return { title: 'Monitoring', label: 'Dataset', sourceSelect: null, showDataset: false };
@@ -483,14 +477,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         : 'overview';
       currentRole = normalized;
       const app = document.getElementById('app');
-      const desk = ['overview', 'editor', 'monitor', 'admin', 'v2c'].includes(normalized);
-      if (desk) app.dataset.desk = normalized;
-      else delete app.dataset.desk;
+      app.dataset.desk = normalized;
       window.GpuDesk?.header();
-      const masthead = desk;
-      app.toggleAttribute('data-masthead', masthead);
-      document.getElementById('nav-btn-overview').textContent = masthead ? 'Overview' : 'Home';
-      document.getElementById('role-btn-monitor').textContent = masthead ? 'Monitoring' : 'Monitor';
 
       const isOverview = normalized === 'overview';
       const isReader = normalized === 'reader';
@@ -535,6 +523,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         updateEdition();
         Overview.refresh();
       } else if (isEditor) {
+        Editor.route();
         Editor.refreshDbHealth();
       } else if (isSearch) {
         Tabs.switchTab('search');
@@ -558,6 +547,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     window.setAppRole = setAppRole;
+    document.getElementById('ov-btn-v2c').onclick = () => setAppRole('v2c');
     document.querySelectorAll('[data-open-v2c]').forEach(button => {
       button.addEventListener('click', () => {
         setAppRole('v2c');
@@ -590,17 +580,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     btnEmptyGotoEditor?.addEventListener('click', () => setAppRole('editor'));
 
     // Also sync header when Data Studio switches between Cached & Live
-    document.getElementById('tab-btn-cached')?.addEventListener('click', () => setTimeout(syncNewsroomHeader, 20));
-    document.getElementById('tab-btn-live')?.addEventListener('click', () => setTimeout(syncNewsroomHeader, 20));
-
     const savedRole = localStorage.getItem('app_role');
-    const initialRole = savedRole === 'v2c' ? 'v2c' : (!statusData || statusData.database_empty || statusData.total_articles === 0)
+    const initialRole = ['v2c', 'monitor', 'admin'].includes(savedRole) ? savedRole : (!statusData || statusData.database_empty || statusData.total_articles === 0)
       ? 'overview'
       : (savedRole || 'overview');
     const localCompute = new URLSearchParams(location.search).get('compute');
     if (['precompute', 'live', 'v2c'].includes(localCompute) && ConnectionManager.usesLaptop()) {
-      setAppRole('admin');
-      window.GpuDesk?.select(localCompute);
+      window.GpuDesk.settings(localCompute);
     } else {
       setAppRole(initialRole);
     }

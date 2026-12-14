@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS live_pipline_v2.articles (
     fingerprint text NOT NULL, input_hash text NOT NULL
 );
 CREATE INDEX IF NOT EXISTS v2_recent ON live_pipline_v2.articles(published DESC,id DESC);
+CREATE INDEX IF NOT EXISTS v2_sections ON live_pipline_v2.articles(section,published) INCLUDE (id);
 CREATE INDEX IF NOT EXISTS v2_headlines ON live_pipline_v2.articles
     USING gin(to_tsvector('simple',title));
 CREATE TABLE IF NOT EXISTS live_pipline_v2.postings (
@@ -35,6 +36,7 @@ CREATE TABLE IF NOT EXISTS live_pipline_v2.postings (
     PRIMARY KEY (key,published,id)
 );
 CREATE INDEX IF NOT EXISTS v2_posting_article ON live_pipline_v2.postings(id);
+CREATE INDEX IF NOT EXISTS v2_grouped ON live_pipline_v2.postings(id) WHERE left(key,8)='~v1:c:e:';
 """
 INDEX = """
 CREATE INDEX IF NOT EXISTS v2_hnsw ON live_pipline_v2.articles

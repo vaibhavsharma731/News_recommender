@@ -9,6 +9,7 @@ const AdminControl = (() => {
     el('admin-login').open = !unlocked();
     el('admin-refresh').hidden = !unlocked();
     el('desk-access-scope').hidden = unlocked();
+    if (unlocked()) window.GpuDesk?.focusSettings();
   }
 
   const el = id => document.getElementById(id);
@@ -29,15 +30,22 @@ const AdminControl = (() => {
   })[String(status || '').replace('-', '_')] || [status || 'Unknown', null];
 
   async function refreshStorage() {
-    const local = ConnectionManager.profile() === 'local';
-    el('admin-live-storage-label').textContent = local ? 'Live · Local PostgreSQL' : 'Live · AWS RDS';
+    el('admin-live-storage-label').textContent = 'Primary PostgreSQL';
     const meter = el('admin-storage-meter');
     const mb = bytes => (bytes / 1e6).toLocaleString(undefined, {maximumFractionDigits: 1});
     try {
       const {stores, cached_store_id, free_plan_limit_bytes: limit} = await Api.storageStatus();
       cachedStoreId = cached_store_id;
       el('admin-verify-cached').hidden = !cachedStoreId;
+      el('admin-split-note').hidden = !cachedStoreId;
+      el('admin-cached-link').hidden = !cachedStoreId;
       const cached = stores.supabase;
+      el('admin-cached-storage-label').textContent = 'Separate Precompute store';
+      el('admin-create-cached').textContent = cachedStoreId ? 'Precompute · Separate' : 'Precompute · Primary';
+      el('admin-create-live').textContent = 'Live · Primary';
+      el('admin-create-cached-title').textContent = 'Create a precomputed dataset';
+      el('admin-create-live-title').textContent = 'Create a live dataset';
+      el('admin-create-cached-submit').textContent = el('admin-create-live-submit').textContent = 'Create dataset';
       meter.hidden = cached.state !== 'online';
       if (!meter.hidden) meter.value = 100 * cached.used_bytes / limit;
       el('admin-cached-storage').textContent = cached.state === 'online'
@@ -45,8 +53,8 @@ const AdminControl = (() => {
         : cached.state === 'unconfigured' ? 'Not configured' : 'Unreachable';
       el('admin-live-storage').textContent = stores.primary.state === 'online' ? `${mb(stores.primary.used_bytes)} MB used` : 'Unreachable';
       el('admin-storage-routing').textContent = cachedStoreId
-        ? 'Precomputed datasets use Supabase only. AWS RDS serves live datasets only.'
-        : 'Both pipelines currently use the primary database.';
+        ? 'Precompute uses a separate store. Live and Live V2-C use the primary database.'
+        : 'All three pipelines use the primary database.';
     } catch {
       cachedStoreId = null;
       el('admin-verify-cached').hidden = true;
@@ -54,6 +62,95 @@ const AdminControl = (() => {
       el('admin-cached-storage').textContent = el('admin-live-storage').textContent = 'Unavailable';
       el('admin-storage-routing').textContent = 'Unable to check database configuration.';
     }
+  }
+
+  let setupVersion = 0;
+  let creating = false;
+  let localBuild = false;
+
+  async function refreshCorpus(created = false) {
+    if (creating) return;
+    const version = ++setupVersion;
+    const start = el('admin-init-v2c'), next = el('admin-v2c-next');
+    const note = el('admin-v2c-note'), storage = el('admin-v2c-storage');
+    start.disabled = true;
+    try {
+      const config = await Api.databaseConfig();
+      const info = config.v2c ? await Api.v2cStatus() : null;
+      if (version !== setupVersion) return;
+      localBuild = Boolean(info?.can_build);
+      start.hidden = Boolean(info?.initialized);
+      start.disabled = !info?.can_initialize || info.initialized;
+      next.hidden = !info || info.compatible === false || (!info.can_initialize && !info.ready);
+      next.textContent = info?.ready ? 'Open V2-C' : localBuild ? 'Open Compute' : 'Open Data';
+      next.dataset.ready = String(!!info?.ready);
+      if (!info) {
+        storage.textContent = 'Disabled';
+        note.textContent = 'Enable NEWSREC_V2C_ENABLED=1 on this backend to use V2-C.';
+      } else if (info.compatible === false) {
+        storage.textContent = 'Incompatible';
+        note.textContent = info.reason;
+      } else if (info.ready) {
+        storage.textContent = 'Ready · ' + info.articles.toLocaleString() + ' articles';
+        note.textContent = 'The index is published. You can run recommendations now.';
+      } else {
+        storage.textContent = info.initialized ? 'Created · unpublished' : 'Not created';
+        const state = created ? 'Corpus created. ' : info.initialized ? 'Corpus exists. ' : '';
+        note.textContent = state + (!info.can_initialize
+          ? 'Read-only backend. Use a writable local backend or enable full Kaggle jobs and V2-C writes on this server.'
+          : localBuild ? 'Use Compute to import a CSV or refresh event groups.'
+            : 'Use Data to import a CSV with a full V2-C Kaggle job.');
+      }
+    } catch (err) {
+      if (version !== setupVersion) return;
+      next.hidden = true;
+      storage.textContent = 'Unavailable';
+      note.textContent = 'Cannot check V2-C. ' + err.message;
+    }
+  }
+
+  async function createCorpus() {
+    if (creating || el('admin-init-v2c').disabled) return;
+    creating = true;
+    ++setupVersion;
+    el('admin-init-v2c').disabled = true;
+    el('admin-v2c-note').textContent = 'Preparing V2-C on the primary database…';
+    try {
+      await Api.initializeV2c();
+    } catch (err) {
+      el('admin-v2c-note').textContent = err.message;
+      el('admin-init-v2c').disabled = false;
+      return;
+    } finally {
+      creating = false;
+    }
+    await Promise.all([refreshCorpus(true), refreshStorage()]);
+  }
+
+  function bindCreation() {
+    const cards = {cached: 'create-dataset-form-card', live: 'create-live-dataset-form-card', v2c: 'create-v2c-form-card'};
+    function show(which) {
+      for (const [key, id] of Object.entries(cards)) {
+        el(id).classList.toggle('hidden', key !== which);
+        el(id).style.display = key === which ? 'block' : 'none';
+        el('admin-create-' + key).setAttribute('aria-expanded', String(key === which));
+      }
+      if (which === 'v2c') refreshCorpus();
+    }
+    Object.keys(cards).forEach(key => el('admin-create-' + key).addEventListener('click', () => show(key)));
+    for (const id of ['admin-v2c-close', 'btn-cancel-create-ds', 'btn-cancel-create-live-ds']) {
+      el(id).addEventListener('click', () => show(null));
+    }
+    el('admin-init-v2c').addEventListener('click', createCorpus);
+    el('admin-v2c-next').addEventListener('click', async event => {
+      const ready = event.currentTarget.dataset.ready === 'true';
+      if (localBuild || ready) {
+        await window.setAppRole('v2c');
+        if (!ready) V2C.panel('compute');
+      } else {
+        await window.GpuDesk.openData('kaggle', 'v2c');
+      }
+    });
   }
 
   async function refreshDatasets() {
@@ -78,8 +175,8 @@ const AdminControl = (() => {
         id.className = 'job-id';
         id.textContent = dataset.id;
         name.append(title, id);
-        const store = dataset.database_store === 'supabase' ? 'Supabase · precomputed'
-          : ConnectionManager.profile() === 'local' ? 'Local PostgreSQL · live' : 'AWS RDS · live';
+        const store = (dataset.database_store === 'supabase' ? 'Supabase' : 'Primary') +
+          (dataset.pipeline_type === 'live' ? ' · Live' : ' · Precompute');
         row.insertCell().textContent = store;
         row.insertCell().textContent = Number(dataset.article_count || 0).toLocaleString();
         const action = row.insertCell();
@@ -123,7 +220,7 @@ const AdminControl = (() => {
     const refreshButton = el('admin-refresh');
     refreshButton.setAttribute('aria-busy', 'true');
     try {
-      const [control] = await Promise.allSettled([Api.adminStatus(token(), refreshBilling), refreshStorage(), refreshDatasets()]);
+      const [control] = await Promise.allSettled([Api.adminStatus(token(), refreshBilling), refreshStorage(), refreshDatasets(), refreshCorpus()]);
       if (control.status === 'rejected') throw control.reason;
       const data = control.value;
       el('admin-dashboard').removeAttribute('data-stale');
@@ -244,8 +341,7 @@ const AdminControl = (() => {
     access();
     el('admin-mode-cloud')?.addEventListener('click', () => ConnectionManager.select('rds'));
     el('admin-mode-local')?.addEventListener('click', () => ConnectionManager.select('local', localStorage.getItem('newsrec_local_backend_url') || 'http://localhost:5000').catch(err => { el('admin-mode-status').textContent = err.message; }));
-    el('admin-create-cached')?.addEventListener('click', () => { const card = el('create-dataset-form-card'); card.classList.remove('hidden'); card.style.display = 'block'; });
-    el('admin-create-live')?.addEventListener('click', () => { const card = el('create-live-dataset-form-card'); card.classList.remove('hidden'); card.style.display = 'block'; });
+    bindCreation();
     el('admin-verify-cached')?.addEventListener('click', async () => {
       try {
         await Api.dbInit('cached');

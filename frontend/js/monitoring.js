@@ -2,7 +2,9 @@
  * monitoring.js — Centralised Performance Monitoring, Execution History & Resource Telemetry
  */
 const Monitoring = (() => {
-  let isPolling = false;
+  let active = false;
+  let v2cEnabled;
+  let pending;
   let pollTimer = null;
   let currentPage = 1;
   let storageRequest = 0;
@@ -90,6 +92,7 @@ const Monitoring = (() => {
         } else {
           stopPolling();
         }
+        PipelineActivity.feed();
       });
     }
 
@@ -219,6 +222,8 @@ const Monitoring = (() => {
       const storage = await Api.monitoringStorage();
       if (request !== storageRequest) return;
       if (storage.error) throw new Error(storage.error);
+      document.getElementById('mon-storage-time').textContent =
+        'Default tables only for coverage · Checked ' + new Date().toLocaleTimeString() + ' · Refresh manually';
 
       if (dom.storageDbSize) dom.storageDbSize.textContent = storage.database_size_pretty || '—';
       if (dom.storageArticles) dom.storageArticles.textContent = (storage.total_articles || 0).toLocaleString();
@@ -241,6 +246,7 @@ const Monitoring = (() => {
       }
     } catch (e) {
       if (request !== storageRequest) return;
+      document.getElementById('mon-storage-time').textContent = 'Storage check failed';
       [dom.storageDbSize, dom.storageArticles, dom.storageEmb, dom.storageRecs].forEach(el => { el.textContent = '—'; });
       dom.storageTablesBody.innerHTML = '<tr><td colspan="5">Storage metrics unavailable for this database.</td></tr>';
       console.warn('Storage fetch warning:', e);
@@ -305,6 +311,11 @@ const Monitoring = (() => {
     } catch (e) {
       if (request !== latencyRequest) return;
       dom.liveMeta.textContent = 'Latency samples unavailable.';
+      for (const value of [dom.liveP50, dom.liveP90, dom.liveP95, dom.liveP99, dom.liveAvg]) {
+        value.textContent = '—';
+        value.parentElement.style.setProperty('--latency-width', '0%');
+      }
+      dom.liveStageTags?.replaceChildren();
       console.warn('Live stats fetch warning:', e);
     }
   }
@@ -396,7 +407,7 @@ const Monitoring = (() => {
         const id = escHtml(r.id);
         const duration = r.duration_ms == null ? '—' : r.duration_ms < 1000 ? `${r.duration_ms} ms` : `${(r.duration_ms / 1000).toFixed(2)} s`;
         tr.innerHTML = `
-          <td><strong>${escHtml(titleCase(r.job_type))}</strong><small class="desk-record-id">${id}</small></td>
+          <td><strong>${escHtml(titleCase(r.job_type))}</strong><small class="desk-record-id">${escHtml(r.dataset_id || 'default')} · ${r.started_at ? escHtml(new Date(r.started_at).toLocaleString()) : '—'}</small></td>
           <td>${escHtml(r.pipeline_version || '—')}</td>
           <td><span class="status-badge" data-state="${escHtml(r.status || 'unknown')}">${escHtml(r.status || 'unknown')}</span></td>
           <td>${escHtml(r.articles_success ?? 0)} / ${escHtml(r.articles_total ?? 0)}</td>
@@ -557,12 +568,22 @@ const Monitoring = (() => {
 
   // ─── Lifecycle & Auto-Refresh ───────────────────────────────────────────────
 
+  function refreshActivity() {
+    if (!pending) {
+      const task = Promise.allSettled([PipelineActivity.refresh(v2cEnabled), fetchResources(), fetchLiveStats()]);
+      pending = task;
+      task.finally(() => { if (pending === task) pending = null; });
+    }
+    return pending;
+  }
+
   async function refreshAll() {
+    if (!active || document.hidden) return;
     const request = ++refreshRequest;
     dom.refreshBtn.disabled = true;
     dom.refreshBtn.setAttribute('aria-busy', 'true');
     try {
-      await Promise.all([fetchResources(), fetchStorage(), fetchLiveStats(), loadHistory()]);
+      await Promise.all([refreshActivity(), fetchStorage(), loadHistory()]);
     } finally {
       if (request === refreshRequest) {
         dom.refreshBtn.disabled = false;
@@ -572,16 +593,17 @@ const Monitoring = (() => {
   }
 
   function startPolling() {
-    if (isPolling) return;
-    isPolling = true;
+    if (!active || document.hidden || pollTimer || !dom.autoPollToggle.checked) return;
+    refreshActivity();
+    let tick = 0;
     pollTimer = setInterval(() => {
-      fetchResources();
-      fetchLiveStats();
+      if (document.hidden || !active) return;
+      refreshActivity();
+      if (++tick % 3 === 0) loadHistory();
     }, 5000);
   }
 
   function stopPolling() {
-    isPolling = false;
     if (pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
@@ -589,22 +611,43 @@ const Monitoring = (() => {
   }
 
   function activate() {
+    active = true;
     refreshAll();
-    if (dom.autoPollToggle && dom.autoPollToggle.checked) {
-      startPolling();
-    }
+    startPolling();
   }
 
   function deactivate() {
+    active = false;
     stopPolling();
+    PipelineActivity.reset();
+    pending = null;
   }
 
   async function init() {
+    document.querySelectorAll('.mon-notes [data-wb-section]').forEach(button => {
+      button.addEventListener('click', async () => {
+        await window.setAppRole(button.dataset.wbSection);
+        if (button.dataset.wbSection === 'admin') {
+          const locked = document.getElementById('admin-dashboard').classList.contains('hidden');
+          document.getElementById(locked ? 'admin-login' : 'gpu-desk').scrollIntoView({block: 'start'});
+        }
+      });
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!active) return;
+      if (document.hidden) stopPolling();
+      else if (dom.autoPollToggle.checked) {
+        startPolling();
+        loadHistory();
+      }
+      PipelineActivity.feed();
+    });
     document.getElementById('mon-store')?.addEventListener('change', () => {
       currentPage = 1;
       refreshAll();
     });
     Api.databaseConfig().then(data => {
+      v2cEnabled = data.v2c;
       document.getElementById('mon-store-field').hidden = !data.split;
     }).catch(() => {});
     cacheDom();

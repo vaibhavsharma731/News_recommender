@@ -2,22 +2,24 @@
 import asyncio
 import logging
 import os
-from datetime import datetime
+from datetime import date, datetime, time, timedelta, timezone
 from time import monotonic
 
 import psycopg2
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.exc import SQLAlchemyError
 
+from api.admin_routes import _authorize
 from db.connection import engine
+from monitoring.activity import serving
 from . import VERSION
 from .build import worker_url
 from .controls import Controls
-from .ingestion import cursor, recipe
+from .ingestion import cursor, recipe, writer
 from .jobs import current_job, start_job
 from .retrieval import Unavailable, recommend
 from .routes import bounded
-from .storage import READY
+from .storage import READY, init
 
 log = logging.getLogger(__name__)
 LOCAL = {"localhost", "127.0.0.1", "::1"}
@@ -72,38 +74,95 @@ async def query(op, *args):
 def snapshot(cur):
     cur.execute("SET LOCAL statement_timeout='350ms'; SELECT to_regclass('live_pipline_v2.state')")
     if not cur.fetchone()[0]:
-        return dict(ready=False, reason="Build the V2-C index in Compute")
-    cur.execute(f"""SELECT ok, recipe=%(recipe)s, to_jsonb(s)->'snapshot'
+        return dict(initialized=False, ready=False, reason="Create the V2-C corpus in Settings or build it in Compute")
+    cur.execute(f"""SELECT ok, recipe=%(recipe)s AND version=%(version)s, to_jsonb(s)->'snapshot'
                    FROM live_pipline_v2.state s CROSS JOIN ({READY}) availability""",
                 dict(version=VERSION, recipe=recipe()))
     active, compatible, info = cur.fetchone() or (False, False, None)
     if not compatible:
-        return dict(ready=False, reason="Incompatible model versions. Use a fresh V2 database")
+        return dict(initialized=True, compatible=False, ready=False, reason="Incompatible model versions. Use a fresh V2 database")
     if not active or not info or info["mode"] != "c":
-        return dict(ready=False, reason="Build or refresh event groups in Compute")
-    return dict(ready=True, **info)
+        return dict(initialized=True, ready=False, reason="Build or refresh event groups in Compute")
+    return dict(initialized=True, ready=True, **info)
+
+
+def can_initialize(request):
+    # A hosted read-only deployment must opt into full V2-C jobs before schema writes.
+    return can_build(request) or (os.getenv("NEWSREC_KAGGLE_JOBS") == "1"
+                                 and os.getenv("NEWSREC_KAGGLE_V2C") == "1")
+
+
+@router.post("/initialize", dependencies=[Depends(_authorize)])
+def initialize(request: Request):
+    """Prepare the single primary corpus. Never publish, replace or clear an index."""
+    if not can_initialize(request):
+        raise HTTPException(403, "This backend has V2-C writes disabled")
+    try:
+        with writer(engine), cursor(engine) as cur:
+            cur.execute("SET LOCAL lock_timeout='2s'")
+            state = snapshot(cur)
+            if state.get("compatible") is False:
+                raise HTTPException(409, state["reason"])
+            if state["initialized"]:
+                return state
+            cur.execute("SET LOCAL statement_timeout='12s'")
+            init(cur, recipe())
+            return snapshot(cur)
+    except RuntimeError as exc:
+        raise HTTPException(409, "A V2-C writer is busy. Retry after the current build.") from exc
+    except ValueError as exc:
+        raise HTTPException(409, "Incompatible V2 corpus. Use a fresh database.") from exc
+    except (SQLAlchemyError, psycopg2.Error) as exc:
+        log.warning("V2-C setup failed (%s)", type(exc).__name__)
+        raise HTTPException(503, "Check primary database access, schema permissions and pgvector.") from exc
 
 
 @router.get("/status")
 async def status(request: Request):
     import config
     writable = can_build(request)
-    return {**await query(snapshot), "can_build": writable,
+    return {**await query(snapshot), "can_build": writable, "can_initialize": can_initialize(request),
             "worker_configured": bool(writable and worker_url() and config.REMOTE_MODEL_TOKEN),
             "job": current_job() if writable else None}
 
 
-def search(cur, q, before, last_id, size):
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def sections(cur):
     if not snapshot(cur)["ready"]:
         raise Unavailable()
-    cur.execute("""SET LOCAL statement_timeout='350ms';
+    cur.execute("""SELECT section, count(*) FROM live_pipline_v2.articles
+                   WHERE published <= now() AND section <> ''
+                   GROUP BY section ORDER BY count(*) DESC, section LIMIT 150""")
+    return dict(sections=[dict(name=name, count=count) for name, count in cur.fetchall()])
+
+
+@router.get("/filters")
+async def filters():
+    return await query(sections)
+
+
+def search(cur, q, before, last_id, size, section, start, end, grouped, shuffle, avoid):
+    if not snapshot(cur)["ready"]:
+        raise Unavailable()
+    # Draw across all eligible IDs, fetching the larger evidence only for the winners.
+    # Deprioritise the last pick so a single matching article is still selectable.
+    order = "(a.id = %(avoid)s), random()" if shuffle else "a.published DESC, a.id DESC"
+    cur.execute(f"""WITH picks AS (
+        SELECT a.id FROM live_pipline_v2.articles a WHERE a.published <= now()
+        AND (%(q)s='' OR a.id=%(q)s OR to_tsvector('simple',a.title) @@ plainto_tsquery('simple',%(q)s))
+        AND (%(section)s='' OR a.section=%(section)s)
+        AND (%(start)s IS NULL OR a.published >= %(start)s)
+        AND (%(end)s IS NULL OR a.published < %(end)s)
+        AND (%(grouped)s IS NULL OR %(grouped)s = EXISTS (
+            SELECT 1 FROM live_pipline_v2.postings p WHERE p.id=a.id AND left(p.key,8)='~v1:c:e:'))
+        AND (%(before)s IS NULL OR (a.published,a.id)<(%(before)s,%(last_id)s))
+        ORDER BY {order} LIMIT %(limit)s)
         SELECT id,title,url,section,published,evidence->>'image' AS image
-        FROM live_pipline_v2.articles WHERE published <= now()
-        AND (%(q)s='' OR id=%(q)s OR to_tsvector('simple',title) @@ plainto_tsquery('simple',%(q)s))
-        AND (%(before)s::timestamptz IS NULL OR
-             (published,id)<(%(before)s::timestamptz,%(last_id)s))
-        ORDER BY published DESC,id DESC LIMIT %(limit)s""",
-                dict(q=q, before=before, last_id=last_id, limit=size + 1))
+        FROM picks JOIN live_pipline_v2.articles USING(id) ORDER BY published DESC,id DESC""",
+                dict(q=q, before=before, last_id=last_id, limit=1 if shuffle else size + 1,
+                     section=section, start=start, end=end, grouped=grouped, avoid=avoid))
     cols = [d.name for d in cur.description]
     rows = [dict(zip(cols, r)) for r in cur.fetchall()]
     return dict(articles=rows[:size], more=len(rows) > size)
@@ -111,11 +170,19 @@ def search(cur, q, before, last_id, size):
 
 @router.get("/articles")
 async def articles(q: str = Query("", max_length=160), before: datetime | None = None,
-                   last_id: str = Query("", max_length=100), size: int = Query(12, ge=1, le=40)):
-    if ("\x00" in q + last_id or bool(before) != bool(last_id)
-            or (before and before.tzinfo is None)):
+                   last_id: str = Query("", max_length=100), size: int = Query(12, ge=1, le=40),
+                   section: str = Query("", max_length=160), from_day: date | None = None,
+                   to_day: date | None = None, grouped: bool | None = None,
+                   shuffle: bool = False, avoid: str = Query("", max_length=100)):
+    if ("\x00" in q + last_id + section + avoid or bool(before) != bool(last_id)
+            or (before and (before.tzinfo is None or shuffle))):
         raise HTTPException(422, "Invalid search or page cursor")
-    return await query(search, q.strip(), before, last_id, size)
+    if to_day == date.max or (from_day and to_day and from_day > to_day):
+        raise HTTPException(422, "Choose a valid date range in IST")
+    start = datetime.combine(from_day, time.min, IST) if from_day else None
+    end = datetime.combine(to_day + timedelta(days=1), time.min, IST) if to_day else None
+    return await query(search, q.strip(), before, last_id, size, section.strip(),
+                       start, end, grouped, shuffle, avoid)
 
 
 def lookup(cur, article_id, top_k, controls):
@@ -127,7 +194,9 @@ async def run_live(response: Response, article_id: str = Query(min_length=1, max
                    top_k: int = Query(5, ge=1, le=20), controls: Controls = Depends()):
     if not article_id.strip() or "\x00" in article_id:
         raise HTTPException(422, "Invalid article ID")
-    result = await query(lookup, article_id.strip(), top_k, controls)
+    with serving("v2c") as sample:
+        result = await query(lookup, article_id.strip(), top_k, controls)
+        sample["count"] = len(result["results"])
     response.headers["Server-Timing"] = ", ".join(
         f"{k};dur={v}" for k, v in result["timing_ms"].items() if k != "total")
     return result

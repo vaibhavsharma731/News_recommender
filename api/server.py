@@ -40,6 +40,7 @@ from api.recommendations.live_story import compute_live_article_recommendations
 from api.editor_routes import router as editor_router
 from api.model_routes import router as model_router, model_status, require_models, require_live_models
 from api.monitoring_routes import router as monitoring_router, record_live_query
+from monitoring.activity import serving
 from api.dataset_routes import router as dataset_router
 from api.admin_routes import router as admin_router
 from api.gpu_routes import router as gpu_router
@@ -161,7 +162,8 @@ if os.getenv("NEWSREC_LIVE_V2_ENABLED") == "1":
     from live_pipline_v2.routes import router as live_v2_router
     app.include_router(live_v2_router)
 
-if os.getenv("NEWSREC_V2C_ENABLED", "0" if os.getenv("RENDER") else "1") == "1":
+V2C_ENABLED = os.getenv("NEWSREC_V2C_ENABLED", "0" if os.getenv("RENDER") else "1") == "1"
+if V2C_ENABLED:
     from live_pipline_v2.studio import router as v2c_router
     app.include_router(v2c_router)
 
@@ -463,7 +465,7 @@ def _result_json(result, method: str, active_rec=None) -> dict:
 @app.get("/api/database-config")
 def database_config():
     from db.connection import cached_engine
-    return {"split": cached_engine is not None}
+    return {"split": cached_engine is not None, "v2c": V2C_ENABLED}
 
 
 @app.get("/api/connection-health")
@@ -966,6 +968,14 @@ def recommend(body: RecommendRequest):
     if not ds_info:
         raise HTTPException(status_code=404, detail="Dataset not found.")
 
+    role = "live" if ds_info.get("pipeline_type") == "live" else "precompute"
+    with serving(role) as sample:
+        result = _recommend_for_dataset(body, ds_info)
+        sample["count"] = len(result.get("recommendations") or [])
+        return result
+
+
+def _recommend_for_dataset(body, ds_info):
     # 1. Check Sub-1ms In-Memory TTL Cache
     live_article = ds_info.get("pipeline_type") == "live" and body.article_id and not body.query
     if "algorithm" in body.model_fields_set and not live_article:

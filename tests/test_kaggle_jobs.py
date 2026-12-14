@@ -57,6 +57,35 @@ def test_power_blocks_direct_start_and_spares_colab(client, monkeypatch):
     assert not gpu._runs["v2c"]["stop"]
 
 
+def test_settings_start_is_explicit_and_exclusive(client, monkeypatch):
+    monkeypatch.setenv("NEWSREC_KAGGLE_JOBS", "1")
+    power = dict(enabled=False, full=True, job=None)
+    monkeypatch.setattr(jobs, "status", lambda *args: power)
+    monkeypatch.setattr(jobs, "change_power", lambda enabled: power.update(enabled=enabled))
+    start = dict(role="live", action="start", enable_power=True)
+
+    monkeypatch.setattr(gpu.config, "REMOTE_MODEL_TOKEN", "")
+    assert client.post(PREFIX, json=start, headers=AUTH).status_code == 409
+    assert not power["enabled"]
+    monkeypatch.setattr(gpu.config, "REMOTE_MODEL_TOKEN", "test")
+    power["job"] = dict(confirmed=None)
+    assert client.post(PREFIX, json=start, headers=AUTH).status_code == 409
+    power["job"] = None
+    monkeypatch.setattr(gpu, "_submitting", True)
+    assert client.post(PREFIX, json=start, headers=AUTH).status_code == 409
+    assert not gpu._runs and not power["enabled"]
+    monkeypatch.setattr(gpu, "_submitting", False)
+    assert client.post(PREFIX, json=start, headers=AUTH).is_success
+    assert power["enabled"] and set(gpu._runs) == {"live"}
+    assert client.get(PREFIX + "/header").json()["live"]["state"] == "submitting"
+    assert client.post(PREFIX, json=start, headers=AUTH).status_code == 409
+
+
+def test_setup_copy_never_advertises_a_connection(client):
+    assert client.post(PREFIX, json=dict(role="live", action="prepare"), headers=AUTH).is_success
+    assert not client.get(PREFIX + "/header").json()
+
+
 def test_notebooks_only_contain_reviewed_sources(tmp_path):
     for role in gpu.kaggle.NOTEBOOKS:
         nb = json.loads(build(role, "d"*32, role == "precompute"))
@@ -122,6 +151,7 @@ def test_lifecycle(client, postgres, monkeypatch, tmp_path):
 
     assert upload(0).status_code == 409
     generation = power(True)["generation"]
+    assert "v2c" in client.get(PREFIX, headers=AUTH).json()["power"]["local_targets"]
     assert not calls
     assert upload(generation).status_code == 409  # laptop addresses unreachable from Kaggle
     monkeypatch.setattr(jobs, "reachable", lambda url: True)

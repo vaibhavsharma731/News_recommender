@@ -14,7 +14,7 @@ test('pipeline selection, provider state, job controls and connection loss', asy
   }
   for (const [, gpu] of html.matchAll(/data-gpu="([^"]+)"/g)) buttons[gpu] = {dataset: {gpu}};
   nodes['gpu-desk'].querySelectorAll = () => Object.values(buttons);
-  nodes['gpu-role'].value = 'precompute';
+  nodes['gpu-role'].value = nodes['gpu-worker-role'].value = nodes['backend-role'].value = 'precompute';
   nodes['gpu-limit'].value = '60';
   nodes['gpu-auto'].checked = true;
   nodes.app.dataset.desk = 'admin';
@@ -24,7 +24,7 @@ test('pipeline selection, provider state, job controls and connection loss', asy
   const requests = [];
   let offline = false;
   const sandbox = {
-    Option: class {}, window: {}, sessionStorage: {getItem: () => 'admin'},
+    PipelineActivity: {badge() {}}, Option: class {}, window: {}, sessionStorage: {getItem: () => 'admin'},
     document: {getElementById: id => nodes[id], addEventListener() {}},
     ConnectionManager: {apiBase: () => '/api', usesLaptop: () => false},
     clearTimeout() {}, setTimeout() {}, setInterval() {}, AbortSignal, Blob,
@@ -54,29 +54,48 @@ test('pipeline selection, provider state, job controls and connection loss', asy
   report.callback = true;
   await refresh();
   desk.select('live');
+  assert.equal(nodes['gpu-role'].value, 'precompute');
+  assert.equal(nodes['backend-role'].value, 'precompute');
+  assert.doesNotMatch(label(), /Online/);
+  Object.assign(report.power, {enabled:false, full:true});
+  await refresh();
+  assert.equal(buttons.start.disabled, false);
   await buttons.start.onclick();
   assert.equal(requests[0].role, 'live');
+  assert.equal(requests[0].enable_power, true);
   assert.equal(requests[0].auto_stop, true);
+  report.power.enabled = true;
+  Object.assign(roles.live, {state:'starting', provider:'kaggle'});
+  await refresh();
+  assert.equal(label(), 'Kaggle · Live · Starting');
   Object.assign(roles.live, {state: 'ready', provider: 'kaggle', jobs: [{state: 'working'}]});
   await refresh();
-  assert.match(label(), /Live .* Kaggle ready/);
+  assert.equal(label(), 'Kaggle · Live · Online');
   assert.ok(buttons.start.disabled && buttons.stop.disabled && !buttons.pause.disabled);
   roles.live.jobs[0].state = 'paused';
   await refresh();
   assert.ok(!buttons.resume.disabled && buttons.pause.disabled);
   desk.select('v2c');
+  nodes['backend-role'].value = 'live';
+  roles.live.jobs[0].total = 50;
+  roles.live.jobs[0].processed = 30;
+  desk.backend();
+  assert.equal(nodes['backend-bar'].value, 30);
+  await nodes['backend-pause'].onclick();
+  assert.equal(requests.at(-1).action, 'resume');
+  assert.equal(requests.at(-1).role, 'live');
   Object.assign(roles.v2c, {state: 'ready', provider: 'colab'});
   await refresh();
-  assert.match(label(), /V2-C .* Colab ready/);
+  assert.match(label(), /Colab · V2-C · Online/);
   offline = true;
   await refresh();
-  assert.doesNotMatch(label(), /ready/);
+  assert.doesNotMatch(label(), /Online/);
   assert.ok(Object.values(buttons).every(b => b.disabled));
   offline = false;
   roles.v2c.state = 'ended';
   await refresh();
   assert.equal(buttons.colab.disabled, false);
-  assert.doesNotMatch(label(), /ready/);
+  assert.equal(label(), 'Kaggle · Live · Online');
 
   Object.assign(roles.live, {state:'ended', jobs:[]});
   Object.assign(report.power, {enabled:true, full:true, generation:4, v2c:true,
@@ -84,11 +103,12 @@ test('pipeline selection, provider state, job controls and connection loss', asy
       started:new Date(200).toISOString(), state:'running', command:'run', minutes:60, batch:64,
       metrics:{processed:2,total:5}}});
   await refresh();
-  assert.match(label(), /Live .* Kaggle running/);
+  assert.equal(label(), 'Kaggle · Live · Running');
   assert.equal(nodes['gpu-bar'].value, 2);
   assert.equal(nodes['gpu-target'].value, 'foo');
   assert.equal(nodes['gpu-role'].disabled, true);
-  assert.equal(nodes['gpu-model-start'].hidden, true);
+  assert.equal(buttons.start.disabled, true);
+  assert.equal(nodes['gpu-worker-role'].value, 'v2c');
   await nodes['gpu-pause-job'].onclick();
   assert.equal(requests.at(-1).action, 'pause');
   await refresh();

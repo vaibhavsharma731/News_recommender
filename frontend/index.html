@@ -49,6 +49,10 @@
 <symbol id="desk-gear" viewBox="0 0 24 24"><path d="M4 7h7m5 0h4M4 17h2m5 0h9 M11 4v6h5V4z M6 14v6h5v-6z"/></symbol>
 <symbol id="desk-book" viewBox="0 0 24 24"><path d="M3 5h7l2 2 2-2h7v14h-7l-2 2-2-2H3z M12 7v14"/></symbol>
 <symbol id="desk-activity" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
+<symbol id="desk-overview" viewBox="0 0 24 24"><path d="M3 4h7v9H3z M14 4h7v5h-7z M3 17h7v3H3z M14 13h7v7h-7z"/></symbol>
+<symbol id="desk-network" viewBox="0 0 24 24"><circle cx="5" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8 11 7-5M8 13l7 5M18 8v8"/></symbol>
+<symbol id="desk-data" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/></symbol>
+<symbol id="desk-shuffle" viewBox="0 0 24 24"><path d="M3 6h3c5 0 7 12 12 12h3m-3-3 3 3-3 3M3 18h3c5 0 7-12 12-12h3m-3-3 3 3-3 3"/></symbol>
 <symbol id="desk-lock" viewBox="0 0 24 24"><path d="M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3"/></symbol>
 <symbol id="desk-refresh" viewBox="0 0 24 24"><path d="M20 6v5h-5 M4 18v-5h5 M5 9a7.5 7.5 0 0 1 13-4l2 4 M4 15l2 4a7.5 7.5 0 0 0 13-4"/></symbol>
 <symbol id="desk-search" viewBox="0 0 24 24"><path d="M20 20l-5-5 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0"/></symbol>
@@ -102,12 +106,12 @@
 
       <nav class="wb-subnav" aria-label="Primary sections">
         <div class="wb-subnav-links">
-          <button type="button" class="wb-nav-tab active" id="nav-btn-overview" data-wb-section="overview">Home</button>
-          <button type="button" class="wb-nav-tab" id="role-btn-reader" data-wb-section="reader">Recommend</button>
-          <button type="button" class="wb-nav-tab" id="role-btn-v2c" data-wb-section="v2c">Live V2-C</button>
-          <button type="button" class="wb-nav-tab" id="nav-btn-search" data-wb-section="search">Search</button>
-          <button type="button" class="wb-nav-tab" id="role-btn-editor" data-wb-section="editor">Data</button>
-          <button type="button" class="wb-nav-tab" id="role-btn-monitor" data-wb-section="monitor">Monitor</button>
+          <button type="button" class="wb-nav-tab active" id="nav-btn-overview" data-wb-section="overview"><svg class="desk-icon" aria-hidden="true"><use href="#desk-overview"/></svg>Overview</button>
+          <button type="button" class="wb-nav-tab" id="role-btn-reader" data-wb-section="reader"><svg class="desk-icon" aria-hidden="true"><use href="#desk-book"/></svg>Recommend</button>
+          <button type="button" class="wb-nav-tab" id="role-btn-v2c" data-wb-section="v2c"><svg class="desk-icon" aria-hidden="true"><use href="#desk-network"/></svg>Live V2-C</button>
+          <button type="button" class="wb-nav-tab" id="nav-btn-search" data-wb-section="search"><svg class="desk-icon" aria-hidden="true"><use href="#desk-search"/></svg>Search</button>
+          <button type="button" class="wb-nav-tab" id="role-btn-editor" data-wb-section="editor"><svg class="desk-icon" aria-hidden="true"><use href="#desk-data"/></svg>Data</button>
+          <button type="button" class="wb-nav-tab" id="role-btn-monitor" data-wb-section="monitor"><svg class="desk-icon" aria-hidden="true"><use href="#desk-activity"/></svg>Monitoring<span id="mon-job-count" hidden></span></button>
         </div>
 
         <div class="wb-subnav-meta">
@@ -170,6 +174,7 @@
           <div class="home-shortcuts-grid">
             <button type="button" id="ov-btn-precomp" class="home-shortcut-btn"><span class="desk-tile-icon"><svg class="desk-icon" aria-hidden="true"><use href="#desk-layers"/></svg></span><span><strong>Saved recommendations</strong><small>Browse precomputed story matches</small></span><svg class="desk-icon" aria-hidden="true"><use href="#desk-arrow"/></svg></button>
             <button type="button" id="ov-btn-live" class="home-shortcut-btn"><span class="desk-tile-icon"><svg class="desk-icon" aria-hidden="true"><use href="#desk-radio"/></svg></span><span><strong>Live retrieval</strong><small>Find related articles on demand</small></span><svg class="desk-icon" aria-hidden="true"><use href="#desk-arrow"/></svg></button>
+            <button type="button" id="ov-btn-v2c" class="home-shortcut-btn"><span class="desk-tile-icon"><svg class="desk-icon" aria-hidden="true"><use href="#desk-network"/></svg></span><span><strong>Live V2-C</strong><small>Sample stories and rate matches</small></span><svg class="desk-icon" aria-hidden="true"><use href="#desk-arrow"/></svg></button>
             <button type="button" id="ov-btn-data" class="home-shortcut-btn"><span class="desk-tile-icon"><svg class="desk-icon" aria-hidden="true"><use href="#desk-archive"/></svg></span><span><strong>Archive management</strong><small>Import, publish and index stories</small></span><svg class="desk-icon" aria-hidden="true"><use href="#desk-arrow"/></svg></button>
           </div>
           <div class="home-activity-grid">
@@ -509,9 +514,9 @@
         <div class="tab-panel" id="tab-search">
           <div class="search-workspace-header">
             <div>
-              <h1 style="font-family:var(--font-heading);font-size:1.5rem;font-weight:700;">Search</h1>
-              <p style="font-size:0.875rem;color:var(--ink-secondary);margin-top:2px;">Search articles across
-                precomputed or live PostgreSQL datasets with lexical, dense, or hybrid+rerank scoring.</p>
+              <span class="desk-eyebrow">Article discovery</span>
+              <h1>Search the archive</h1>
+              <p>Find articles by keyword, meaning or a blend of both in your selected dataset.</p>
             </div>
           </div>
 
@@ -627,32 +632,49 @@
             </g>
           </svg>
           <div><div class="vc-kicker">Live V2-C &nbsp; / &nbsp; Story recommendations</div>
-            <h1>Related stories</h1>
+            <h1>Evaluation desk</h1>
             <div class="vc-status"><span id="vc-ready" role="status">Checking index…</span>
               <button type="button" id="vc-refresh">Refresh</button></div>
           </div>
           <div class="vc-stats">
             <div><strong id="vc-total">—</strong>Articles</div>
             <div><strong id="vc-events">—</strong>Events</div>
-            <div><strong id="vc-grouped">—</strong>Grouped</div>
+            <div><strong id="vc-grouped-count">—</strong>Grouped</div>
           </div>
         </header>
         <div class="vc-tabs" role="group" aria-label="V2-C tools">
           <button type="button" id="vc-lab-tab" aria-pressed="true">Run live</button>
+          <button type="button" id="vc-history-tab" aria-pressed="false">Run history <span id="vc-count">0</span></button>
           <button type="button" id="vc-compute-tab" aria-pressed="false">Compute</button>
           <span id="vc-updated"></span>
         </div>
         <div id="vc-lab" class="vc-grid">
           <div>
             <section class="vc-box vc-picker">
-              <div class="vc-row"><h2>Source article</h2><button type="button" class="vc-link" id="vc-browse">Browse latest</button></div>
+              <div class="vc-row vc-picker-head">
+                <h2>Source article</h2>
+                <div class="vc-tools">
+                  <button type="button" id="vc-browse" disabled>Latest</button>
+                  <button type="button" id="vc-random" disabled><svg class="desk-icon" aria-hidden="true"><use href="#desk-shuffle"/></svg>Random</button>
+                  <button type="button" id="vc-random-run" disabled>Pick &amp; run <span aria-hidden="true">↗</span></button>
+                </div>
+              </div>
               <form id="vc-search-form" role="search" class="vc-search">
                 <svg class="desk-icon" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg>
-                <input type="search" id="vc-q" autocomplete="off" maxlength="160" aria-label="Search V2-C by headline or ID" placeholder="Search headlines or enter an article ID"/>
+                <input type="search" id="vc-q" autocomplete="off" maxlength="160" aria-label="Search V2-C by headline or ID" placeholder="Headline or article ID"/>
                 <button type="submit">Search</button>
               </form>
+              <div class="vc-filters">
+                <label>Section<select id="vc-section"><option value="">All sections</option></select></label>
+                <label>From · IST<input type="date" id="vc-from_day"></label>
+                <label>Through · IST<input type="date" id="vc-to_day"></label>
+                <label>Event group<select id="vc-grouped">
+                  <option value="">Any article</option><option value="true">Grouped</option><option value="false">Ungrouped</option>
+                </select></label>
+              </div>
+              <div class="vc-row vc-filter-note"><span id="vc-scope">Random picks use all matching articles.</span><button type="button" class="vc-link" id="vc-clear">Clear filters</button></div>
               <div id="vc-options" hidden>
-                <div id="vc-list" aria-label="Article matches"></div>
+                <div id="vc-list" aria-label="Article matches" aria-live="polite"></div>
                 <div class="vc-row"><button id="vc-more" class="vc-link" type="button">Show more</button>
                   <button id="vc-close" class="vc-link" type="button">Close list</button></div>
               </div>
@@ -660,6 +682,7 @@
               <div class="vc-actions">
                 <label for="vc-limit">Results</label>
                 <select id="vc-limit"><option>3</option><option selected>5</option><option>10</option><option>20</option></select>
+                <button type="button" class="vc-link" id="vc-tune">Signals</button>
                 <button type="button" id="vc-run" class="vc-primary" disabled>Run live <span aria-hidden="true">→</span></button>
               </div>
             </section>
@@ -668,16 +691,29 @@
           </div>
           <aside>
             <details id="vc-time" class="vc-box">
-              <summary><span>Request time</span><strong id="vc-ms">— ms</strong></summary>
+              <summary><span>Request time</span><strong id="vc-ms">— ms</strong>
+                <span class="vc-meter"><span id="vc-bar"></span></span>
+                <small id="vc-budget">Target ≤ 500 ms</small>
+              </summary>
               <div id="vc-timing">Run live to measure the complete recommendation request.</div>
             </details>
             <section class="vc-box vc-controls">
-              <div class="vc-row"><h2>Signals</h2><button type="button" class="vc-link" id="vc-default">Reset defaults</button></div>
+              <div class="vc-row"><h2>Signals <span id="vc-enabled"></span></h2><button type="button" class="vc-link" id="vc-default">Reset defaults</button></div>
+              <div id="vc-presets" class="vc-tools" role="group" aria-label="Signal presets"></div>
               <div id="vc-switches"></div>
-              <p>Switches affect this dashboard until reset or reload. Similarity checks, date rules, conflicts and duplicate filters always apply.</p>
+              <p>Presets change candidate sources and optional scores. Headline and vector checks, dates, conflicts and duplicate filters always apply.</p>
+              <button type="button" class="vc-link" id="vc-back-source">Back to source ↑</button>
             </section>
           </aside>
         </div>
+        <section id="vc-history" class="vc-box" hidden>
+          <div class="vc-row"><h2>Run history</h2><div class="vc-tools">
+            <button type="button" id="vc-export" disabled>Export JSON ↓</button>
+          </div></div>
+          <p>Last 20 runs in this tab. Export before reloading, switching backends or updating the index to keep your ratings.</p>
+          <div id="vc-summary"></div>
+          <div id="vc-records"></div>
+        </section>
         <div id="vc-compute" class="vc-grid" hidden>
           <section class="vc-box">
             <div class="vc-kicker">V2-C only</div><h2>Build the local index</h2>
@@ -692,7 +728,8 @@
                 <button type="submit" id="vc-submit" class="vc-primary" disabled>Build V2-C</button>
               </div>
             </form>
-            <p>Article IDs and text go to the configured GPU worker. The database stays on this computer.</p>
+            <button type="button" id="vc-full-job" class="vc-link" hidden>Open full Kaggle job →</button>
+            <p id="vc-local-note" hidden>Article IDs and text go to the configured GPU worker. The database stays on this computer.</p>
             <button type="button" id="vc-rebuild" class="vc-link" hidden disabled>Refresh event groups without GPU</button>
             <div id="vc-job" role="status"></div>
           </section>
@@ -714,41 +751,44 @@
         <div class="editor-container">
           <div class="editor-hero-header">
             <div class="editor-hero-title">
-              <h1>Data</h1>
-              <p>Manage saved and live PostgreSQL datasets, import CSV archives, publish individual articles, and
-                inspect ranking evidence.</p>
+              <span class="desk-eyebrow">Data workspace</span>
+              <h1>Choose where to process</h1>
             </div>
-            <div class="editor-subnav" id="editor-subnav" role="group" aria-label="Pipeline mode">
-              <button id="tab-btn-cached" class="editor-subnav-btn active" type="button" aria-pressed="true" data-studio="cached">Saved
-                Datasets</button>
-              <button id="tab-btn-live" class="editor-subnav-btn" type="button" aria-pressed="false" data-studio="live">Live Corpus</button>
-              <button id="tab-btn-v2c" class="editor-subnav-btn" type="button" data-open-v2c>V2-C Compute</button>
-            </div>
+            <button type="button" class="btn btn-sm" id="data-monitor">View Monitoring ↗</button>
           </div>
-
-          <section class="kg-card" id="gpu-data" aria-label="Kaggle CSV jobs">
+          <div class="compute-routes" role="group" aria-label="Processing location">
+            <button type="button" id="data-backend-tab" aria-controls="backend-data" aria-pressed="true">
+              <strong id="backend-tab-name">Connected backend</strong>
+              <span>Import, publish and manage datasets. A worker can handle model inference.</span>
+            </button>
+            <button type="button" id="data-kaggle-tab" aria-controls="gpu-data" aria-pressed="false">
+              <strong>Full Kaggle job</strong>
+              <span>Kaggle runs the entire CSV pipeline and writes to the database.</span>
+            </button>
+          </div>
+          <section class="kg-card compute-desk" id="gpu-data" aria-label="Kaggle CSV jobs" hidden>
             <div class="gpu-heading">
-              <div><small>COMPUTE / KAGGLE</small><h2 id="gpu-data-title">Run a CSV job</h2></div>
-              <button class="btn btn-sm" type="button" id="gpu-settings">Power &amp; limits &#8599;</button>
+              <div><small>CPU + GPU ON KAGGLE</small><h2>Full CSV job <span id="gpu-data-title" role="status">Checking access</span></h2></div>
+              <div class="gpu-actions">
+                <button class="btn btn-sm" type="button" id="gpu-create" hidden>Create dataset ↗</button>
+                <button class="btn btn-sm" type="button" id="gpu-settings">Kaggle settings ↗</button>
+              </div>
             </div>
             <div class="kg-inputs">
-              <label>Pipeline
-                      <select id="gpu-role">
-                        <option value="precompute">Precomputation</option>
-                        <option value="live">Live</option>
-                        <option value="v2c">Live V2-C</option>
-                      </select>
-                    </label>
+              <label>Pipeline<select id="gpu-role"><option value="precompute">Precompute</option><option value="live">Live</option><option value="v2c">Live V2-C</option></select></label>
               <label id="gpu-target-label">Destination
                 <select id="gpu-target" disabled><option>Choose a dataset</option></select>
               </label>
               <label>Batch size
                 <select id="gpu-batch"><option>16</option><option>32</option><option selected>64</option><option>128</option><option>256</option><option>512</option></select>
               </label>
+              <label>Time limit<select id="gpu-job-limit"><option value="30">30 min</option><option value="60" selected>1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select></label>
+            </div>
+            <div class="compute-upload">
               <label>Article CSV<input type="file" accept=".csv,text/csv" id="gpu-file" disabled></label>
               <button class="btn btn-sm btn-primary" type="button" id="gpu-start-job" disabled>Run on Kaggle</button>
             </div>
-            <p id="gpu-data-hint">Unlock System Settings to check Kaggle power. Local imports are available below.</p>
+            <p id="gpu-data-hint">Unlock System Settings to check Kaggle power.</p>
             <div id="gpu-progress" hidden>
               <div class="gpu-heading"><strong id="gpu-phase" role="status"></strong><span id="gpu-count"></span></div>
               <progress id="gpu-bar" aria-label="Pipeline progress"></progress>
@@ -762,7 +802,30 @@
             <p role="alert" id="gpu-job-error"></p>
           </section>
 
-          <!-- Contextual Horizontal Sub-Nav inside Data -->
+          <section class="kg-card compute-desk" id="backend-data" aria-label="Backend computation">
+            <div class="gpu-heading">
+              <div><small id="backend-host">CONNECTED BACKEND</small><h2>Backend processing <span id="backend-state" role="status"></span></h2></div>
+              <div class="gpu-actions">
+                <button class="btn btn-sm" type="button" id="backend-create" hidden>Create dataset ↗</button>
+                <button class="btn btn-sm" type="button" id="backend-settings">Worker settings ↗</button>
+              </div>
+            </div>
+            <div class="kg-inputs">
+              <label>Pipeline<select id="backend-role"><option value="precompute">Precompute</option><option value="live">Live</option><option value="v2c">Live V2-C</option></select></label>
+              <label id="backend-cached-target">Destination<select id="editor-active-dataset-select" class="select-input"></select></label>
+              <label id="backend-live-target" hidden>Destination<select id="live-active-dataset-select" class="select-input"></select></label>
+              <label id="backend-v2c-target" hidden>Destination<select disabled><option>V2-C corpus · Primary</option></select></label>
+            </div>
+            <div id="backend-progress" hidden>
+              <div class="gpu-heading"><strong id="backend-phase" role="status"></strong><span id="backend-count"></span></div>
+              <progress id="backend-bar" aria-label="Backend pipeline progress"></progress>
+              <div class="gpu-heading"><span id="backend-throughput"></span><div class="gpu-actions">
+                <button class="btn btn-sm" type="button" id="backend-pause">Pause</button>
+                <button class="btn btn-sm" type="button" id="backend-stop">Save &amp; stop</button>
+              </div></div>
+            </div>
+            <p role="alert" id="backend-error"></p>
+            <div id="backend-compute" hidden></div>
           <div class="data-subnav-bar" id="data-section-nav" role="group" aria-label="Data workspace sections">
             <div class="data-section-tabs">
               <button type="button" class="data-section-tab active" aria-pressed="true" data-data-tab="datasets">Datasets</button>
@@ -778,9 +841,6 @@
             <div data-data-panel="datasets">
               <div class="active-dataset-toolbar" style="margin-bottom:14px;">
                 <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                  <label style="font-size:0.8rem;font-weight:600;color:var(--ink-secondary);"
-                    for="editor-active-dataset-select">Active dataset</label>
-                  <select id="editor-active-dataset-select" class="select-input"></select>
                   <span id="active-dataset-schema-badge" class="dataset-badge dataset-badge-isolated">—</span>
                   <span id="active-dataset-stats-inline"
                     style="font-family:var(--font-mono);font-size:0.76rem;color:var(--ink-secondary);"></span>
@@ -1098,9 +1158,6 @@
             <div data-data-panel="datasets">
               <div class="active-dataset-toolbar" style="margin-bottom:14px;">
                 <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                  <label style="font-size:0.8rem;font-weight:600;color:var(--ink-secondary);"
-                    for="live-active-dataset-select">Active live corpus</label>
-                  <select id="live-active-dataset-select" class="select-input"></select>
                   <span id="live-dataset-schema-badge" class="dataset-badge dataset-badge-isolated">—</span>
                   <span id="live-dataset-stats-inline"
                     style="font-family:var(--font-mono);font-size:0.76rem;color:var(--ink-secondary);"></span>
@@ -1374,6 +1431,7 @@
               </div>
             </div>
           </div>
+          </section>
         </div>
       </section>
 
@@ -1382,15 +1440,20 @@
         <div class="monitoring-container">
           <header class="desk-page-head monitoring-header">
             <div><p class="desk-overline"><i></i> System operations</p><h1>Monitoring<span>.</span></h1>
-              <p>Inspect resource usage, query latency and execution history.</p></div>
+              <p>Follow computation, worker sessions and recommendation requests across all three pipelines.</p></div>
             <div class="monitor-actions">
-              <label class="desk-switch"><input type="checkbox" id="mon-auto-refresh-toggle" /><span aria-hidden="true"></span> Auto-refresh · 5s</label>
-              <label id="mon-store-field" hidden>Database <select id="mon-store" class="select-input"><option value="live">Primary database</option><option value="cached">Supabase precomputed</option></select></label>
+              <label class="desk-switch"><input type="checkbox" id="mon-auto-refresh-toggle" checked /><span aria-hidden="true"></span> Auto-refresh · 5s</label>
+              <label id="mon-store-field" hidden>Logs &amp; storage <select id="mon-store" class="select-input"><option value="live">Primary database</option><option value="cached">Precompute database</option></select></label>
               <button id="mon-refresh-btn" class="btn btn-sm" type="button"><svg class="desk-icon" aria-hidden="true"><use href="#desk-refresh"/></svg> Refresh</button>
             </div>
           </header>
-          <nav class="desk-section-nav" aria-label="Monitoring sections"><a href="#mon-resources">Resources</a><a href="#mon-latency">Query latency</a><a href="#mon-storage">Storage</a><a href="#mon-history">Executions</a></nav>
-          <div class="desk-section-title" id="mon-resources"><h2>System resources</h2><span class="desk-rule"></span><span class="desk-sample" id="mon-sampled">Awaiting sample</span><span class="sr-only" id="mon-resource-announcement" role="status"></span></div>
+          <nav class="desk-section-nav" aria-label="Monitoring sections"><a href="#mon-activity">Pipeline activity</a><a href="#mon-resources">API host</a><a href="#mon-latency">Reader latency</a><a href="#mon-storage">Storage</a><a href="#mon-history">Executions</a></nav>
+          <div class="desk-section-title" id="mon-activity"><h2>Pipeline activity</h2><span class="desk-rule"></span><span class="desk-sample" id="mon-feed" role="status">Connecting…</span></div>
+          <div id="mon-pipelines" class="mon-pipelines"></div>
+          <div class="mon-notes"><p>Job progress comes from this API process and the shared Kaggle queue. Request metrics cover the last 150 calls per pipeline on this process. P95 excludes errors.</p>
+            <div><button type="button" class="btn btn-sm" data-wb-section="editor">Open Data</button><button type="button" class="btn btn-sm" data-wb-section="admin">Worker controls</button></div>
+          </div>
+          <div class="desk-section-title" id="mon-resources"><h2>API host resources</h2><span class="desk-rule"></span><span class="desk-sample" id="mon-sampled">Awaiting sample</span><span class="sr-only" id="mon-resource-announcement" role="status"></span></div>
           <!-- 1. System Resources -->
           <div class="telemetry-grid">
             <div class="telemetry-card">
@@ -1426,7 +1489,7 @@
 
             <div class="telemetry-card">
               <div class="telemetry-card-hdr">
-                <span class="telemetry-card-label">Accelerator / Worker</span>
+                <span class="telemetry-card-label">Host GPU</span>
                 <span id="tele-gpu-badge" class="stat-badge">—</span>
               </div>
               <div class="telemetry-value-wrap">
@@ -1460,8 +1523,8 @@
           <!-- 2. Query Latency -->
           <section class="monitoring-card" id="mon-latency">
             <div class="monitoring-card-hdr">
-              <h2 class="monitoring-card-title">Query latency</h2>
-              <span style="font-size:0.78rem;color:var(--ink-muted);">Live recommendation endpoints</span>
+              <h2 class="monitoring-card-title">Reader latency</h2>
+              <span class="desk-sample">Precompute &amp; Live · search and similar articles</span>
             </div>
             <div class="storage-stats-row">
               <div class="storage-stat-pill">
@@ -1493,6 +1556,7 @@
           <section class="monitoring-card" id="mon-storage">
             <div class="monitoring-card-hdr">
               <h2 class="monitoring-card-title">Database storage</h2>
+              <span class="desk-sample" id="mon-storage-time">Article coverage counts Precompute and Live only</span>
             </div>
             <div class="storage-stats-row">
               <div class="storage-stat-pill">
@@ -1540,14 +1604,19 @@
               <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                 <select id="filter-job-type" class="select-input" aria-label="Job type filter">
                   <option value="">All operations</option>
-                  <option value="ingestion">CSV ingestion</option>
-                  <option value="live_recommend">Live recommend</option>
-                  <option value="live_search">Live search</option>
+                  <option value="ingestion">Precompute CSV</option>
+                  <option value="live_preprocessing">Live preprocessing</option>
+                  <option value="live_csv_ingestion">Live CSV</option>
+                  <option value="live_entity_backfill">Live entity backfill</option>
+                  <option value="manual_ingestion">Precompute manual</option>
+                  <option value="live_manual_ingestion">Live manual</option>
                 </select>
                 <select id="filter-status" class="select-input" aria-label="Status filter">
                   <option value="">All statuses</option>
                   <option value="completed">Completed</option>
                   <option value="running">Running</option>
+                  <option value="partial">Partial</option>
+                  <option value="cancelled">Cancelled</option>
                   <option value="failed">Failed</option>
                 </select>
                 <input id="filter-version" class="select-input" type="text" placeholder="Pipeline version…"
@@ -1666,11 +1735,12 @@
                 </section>
 
                 <section class="admin-panel">
-                  <h2>Create a dataset</h2>
-                  <p id="admin-create-note">Choose the pipeline. New precomputed datasets are stored on Supabase; new live datasets are stored on AWS RDS.</p>
+                  <h2>Create a dataset or corpus</h2>
+                  <p id="admin-create-note">Choose a pipeline. Live V2-C uses one shared corpus on the primary database.</p>
                   <div class="admin-actions">
                     <button id="admin-create-cached" class="btn btn-sm" type="button">Precomputed · Supabase</button>
                     <button id="admin-create-live" class="btn btn-sm" type="button">Live · AWS RDS</button>
+                    <button id="admin-create-v2c" class="btn btn-sm" type="button" aria-controls="create-v2c-form-card">Live V2-C · Primary</button>
                   </div>
                   <div id="create-dataset-form-card" class="wb-dialog-card hidden">
                     <h3 id="admin-create-cached-title">Create precomputed dataset on Supabase</h3>
@@ -1694,23 +1764,34 @@
                       <div class="admin-actions"><button id="admin-create-live-submit" type="submit" class="btn btn-primary btn-sm">Create on AWS RDS</button><button type="button" id="btn-cancel-create-live-ds" class="btn btn-sm">Cancel</button></div>
                     </form>
                   </div>
+                  <div id="create-v2c-form-card" class="wb-dialog-card hidden">
+                    <h3>Live V2-C corpus</h3>
+                    <p>Prepare the <code>live_pipline_v2</code> schema on the primary database. Existing articles and other datasets stay intact. Import a CSV to publish recommendations.</p>
+                    <p id="admin-v2c-note" class="admin-note" role="status">Checking the corpus…</p>
+                    <div class="admin-actions">
+                      <button type="button" class="btn btn-primary btn-sm" id="admin-init-v2c" disabled>Create V2-C corpus</button>
+                      <button type="button" class="btn btn-sm" id="admin-v2c-next" hidden>Open Compute</button>
+                      <button type="button" class="btn btn-sm" id="admin-v2c-close">Close</button>
+                    </div>
+                  </div>
                 </section>
 
-                <section class="admin-panel" aria-labelledby="storage-heading">
+                <section class="admin-panel admin-panel-wide" aria-labelledby="storage-heading">
                   <h2 id="storage-heading">Database storage</h2>
                   <dl class="admin-metrics">
                     <div><dt id="admin-cached-storage-label">Precomputed · Supabase</dt><dd id="admin-cached-storage">Checking…</dd></div>
                     <div><dt id="admin-live-storage-label">Live · AWS RDS</dt><dd id="admin-live-storage">Checking…</dd></div>
+                    <div><dt>Live V2-C · Primary</dt><dd id="admin-v2c-storage">Checking…</dd></div>
                   </dl>
-                  <a class="btn btn-sm" href="https://supabase.com/dashboard/project/hwtpudyddiripvdfdqor" target="_blank" rel="noopener">Open Supabase project</a>
+                  <a id="admin-cached-link" hidden class="btn btn-sm" href="https://supabase.com/dashboard/project/hwtpudyddiripvdfdqor" target="_blank" rel="noopener">Open Supabase project</a>
                   <button id="admin-verify-cached" class="btn btn-sm" type="button" hidden>Verify Supabase schema</button>
                   <progress id="admin-storage-meter" aria-label="Supabase Free database usage" max="100" hidden></progress>
                   <p id="admin-storage-routing" class="admin-note" role="status"></p>
-                  <p class="admin-note">The Supabase database stays online independently of the AWS RDS power control.</p>
+                  <p class="admin-note" id="admin-split-note">The Supabase database stays online independently of the AWS RDS power control.</p>
                 </section>
 
                 <section class="admin-panel admin-panel-wide" aria-labelledby="admin-datasets-heading">
-                  <h2 id="admin-datasets-heading">Manage datasets</h2>
+                  <h2 id="admin-datasets-heading">Manage Precompute and Live datasets</h2>
                   <p>Delete a dataset from its own database. This removes its schema, articles, and saved recommendations.</p>
                   <div class="rec-table-wrap">
                     <table class="rec-table">
@@ -1757,8 +1838,40 @@
 
                 <section id="gpu-desk" class="admin-panel admin-panel-wide" aria-labelledby="gpu-title">
                   <div class="gpu-heading">
-                    <div><small>COMPUTE / GPU</small><h2 id="gpu-title">Notebook control</h2></div>
-                    <button class="btn btn-sm" type="button" id="gpu-pick">Choose pipeline in Data &#8594;</button>
+                    <div><small>NOTEBOOK CONTROL</small><h2 id="gpu-title">Kaggle worker</h2></div>
+                    <button class="btn btn-sm" type="button" id="gpu-pick">Full CSV job in Data ↗</button>
+                  </div>
+                  <div class="worker-launch">
+                    <label>Pipeline<select id="gpu-worker-role"><option value="precompute">Precompute</option><option value="live">Live</option><option value="v2c">Live V2-C</option></select></label>
+                    <label>Time limit<select id="gpu-limit"><option value="30">30 min</option><option value="60" selected>1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select></label>
+                    <button type="button" class="btn btn-sm btn-primary" data-gpu="start" id="gpu-model-start" disabled>Start</button>
+                    <button class="btn btn-sm" type="button" data-gpu="stop">Stop worker</button>
+                    <button class="btn btn-sm" type="button" id="gpu-open">Open backend import ↗</button>
+                  </div>
+                  <div class="gpu-heading worker-status">
+                      <h3 id="gpu-state" aria-live="polite">Checking workers</h3>
+                      <label><input id="gpu-auto" type="checkbox" checked> Stop worker after job</label>
+                    </div>
+                  <p id="gpu-start-hint"></p>
+                  <strong id="gpu-notice" role="status"></strong>
+                  <div class="gpu-run" id="gpu-model-run" hidden>
+                    <div class="gpu-facts">
+                      <div><small>GPU / MEMORY</small><b id="gpu-device">&mdash;</b></div>
+                      <div><small>WORKER UPTIME</small><b id="gpu-uptime">&mdash;</b></div>
+                      <div><small>COMPUTE</small><b id="gpu-compute">&mdash;</b></div>
+                      <div><small>BATCHES</small><b id="gpu-batches">&mdash;</b></div>
+                    </div>
+                    <p id="gpu-log"></p>
+                    <div class="gpu-actions">
+                      <button class="btn btn-sm" type="button" data-gpu="pause">Pause</button>
+                      <button class="btn btn-sm" type="button" data-gpu="resume">Resume</button>
+                      <button class="btn btn-sm" type="button" data-gpu="save-stop">Save &amp; stop</button>
+                    </div>
+                    <p>Pause takes effect at the next batch and still uses GPU time. After two minutes the job stops. To reuse completed work, run the same file and batch size again.</p>
+                  </div>
+                  <div class="gpu-route">
+                    <span id="gpu-route"></span>
+                    <a id="gpu-local" href="http://127.0.0.1:5000/" target="_blank" rel="noopener noreferrer" hidden>Open on laptop &#8599;</a>
                   </div>
                   <div class="kg-power" id="gpu-power-panel">
                     <div class="gpu-heading">
@@ -1780,10 +1893,8 @@
                     </div>
                     <p id="gpu-error" role="alert"></p>
                   </div>
-                  <div class="gpu-route">
-                    <span id="gpu-route"></span>
-                    <a id="gpu-local" href="http://127.0.0.1:5000/" target="_blank" rel="noopener noreferrer" hidden>Open on laptop &#8599;</a>
-                  </div>
+                  <details class="worker-setup">
+                    <summary>Notebook setup, GPU allowance and Colab</summary>
                   <div class="gpu-providers">
                     <article class="gpu-provider gpu-kaggle">
                       <div class="gpu-heading">
@@ -1799,10 +1910,6 @@
                       <p id="gpu-quota">Account usage is unavailable until you connect Kaggle.</p>
                       <div class="gpu-actions">
                         <button type="button" class="btn btn-sm" data-gpu="prepare">Save setup copy</button>
-                        <label>Run limit
-                          <select id="gpu-limit"><option value="30">30 min</option><option value="60" selected>1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select>
-                        </label>
-                        <button type="button" class="btn btn-sm btn-primary" data-gpu="start" id="gpu-model-start">Start model only</button>
                       </div>
                     </article>
                     <article class="gpu-provider gpu-colab">
@@ -1819,28 +1926,7 @@
                       </div>
                     </article>
                   </div>
-                  <div class="gpu-run" id="gpu-model-run">
-                    <div class="gpu-heading">
-                      <h3 id="gpu-state" aria-live="polite">Checking workers</h3>
-                      <label><input id="gpu-auto" type="checkbox" checked> Stop worker after job</label>
-                    </div>
-                    <div class="gpu-facts">
-                      <div><small>GPU / MEMORY</small><b id="gpu-device">&mdash;</b></div>
-                      <div><small>WORKER UPTIME</small><b id="gpu-uptime">&mdash;</b></div>
-                      <div><small>COMPUTE</small><b id="gpu-compute">&mdash;</b></div>
-                      <div><small>BATCHES</small><b id="gpu-batches">&mdash;</b></div>
-                    </div>
-                    <p id="gpu-log"></p>
-                    <div class="gpu-actions">
-                      <button class="btn btn-sm btn-primary" type="button" id="gpu-open">Open Compute</button>
-                      <button class="btn btn-sm" type="button" data-gpu="pause">Pause</button>
-                      <button class="btn btn-sm" type="button" data-gpu="resume">Resume</button>
-                      <button class="btn btn-sm" type="button" data-gpu="save-stop">Save &amp; stop</button>
-                      <button class="btn btn-sm" type="button" data-gpu="stop">Stop worker</button>
-                    </div>
-                    <p>Pause takes effect at the next batch and still uses GPU time. After two minutes the job stops. To reuse completed work, run the same file and batch size again.</p>
-                  </div>
-                  <strong id="gpu-notice" role="status"></strong>
+                  </details>
                 </section>
                 <details class="admin-panel">
                   <summary>Manual worker connection</summary>
@@ -1983,6 +2069,7 @@
   <script src="/js/tabs.js"></script>
   <script src="/js/hybrid_lab.js"></script>
   <script src="/js/editor.js"></script>
+  <script src="/js/activity.js"></script>
   <script src="/js/monitoring.js"></script>
   <script src="/js/admin.js"></script>
   <script src="/js/gpu.js"></script>

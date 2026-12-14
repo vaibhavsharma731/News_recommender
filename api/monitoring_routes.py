@@ -11,9 +11,9 @@ import threading
 import time
 from collections import deque
 from datetime import datetime, timezone
-from typing import Any, Deque, Dict, List, Optional
+from typing import Annotated, Any, Deque, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -21,9 +21,22 @@ from sqlalchemy.orm import Session
 import config
 from db.connection import SessionLocal, get_db
 from db.monitoring_repository import MonitoringRepository
+from monitoring.activity import ROLES, traffic
 from monitoring.resource_monitor import take_snapshot
 
 router = APIRouter(prefix="/api/monitoring", tags=["monitoring"])
+
+
+@router.get("/activity")
+def activity(response: Response, x_admin_token: Annotated[Optional[str], Header()] = None):
+    """All pipelines on this API process and the shared full-job queue, independent of log store."""
+    from api.admin_routes import _is_authorized
+    from api.gpu_routes import activity_snapshot
+    response.headers["Cache-Control"] = "no-store"
+    pipelines, unknown = activity_snapshot(_is_authorized(x_admin_token))
+    for role in ROLES:
+        pipelines[role]["traffic"] = traffic(role)
+    return dict(sampled=time.time(), queue_unknown=unknown, pipelines=pipelines)
 
 # ─── Live Recommendation Rolling Metrics (In-Memory Buffer) ─────────────────
 # Thread-safe ring buffer for the last 150 live queries to compute latency percentiles
@@ -251,7 +264,8 @@ def database_storage(db: Session = Depends(get_db)):
         # 2. Per-table and index sizes
         tables_query = text("""
             SELECT
-                c.relname AS table_name,
+                CASE WHEN n.nspname='public' THEN c.relname::text
+                     ELSE n.nspname || '.' || c.relname END AS table_name,
                 c.reltuples::bigint AS approx_rows,
                 pg_total_relation_size(c.oid) AS total_bytes,
                 pg_size_pretty(pg_total_relation_size(c.oid)) AS total_size_pretty,
@@ -261,9 +275,9 @@ def database_storage(db: Session = Depends(get_db)):
                 pg_size_pretty(pg_indexes_size(c.oid)) AS index_size_pretty
             FROM pg_class c
             JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname = 'public'
-              AND c.relkind = 'r'
-              AND c.relname IN ('articles', 'article_recommendations', 'ingestion_jobs', 'execution_records', 'execution_stages')
+            WHERE c.relkind = 'r' AND (n.nspname = 'live_pipline_v2' OR
+              (n.nspname = 'public' AND c.relname IN
+                ('articles', 'article_recommendations', 'ingestion_jobs', 'execution_records', 'execution_stages')))
             ORDER BY pg_total_relation_size(c.oid) DESC;
         """)
         table_rows = db.execute(tables_query).fetchall()
