@@ -250,7 +250,7 @@ window.GpuDesk = (() => {
     el('start-job').disabled = el('file').disabled || !el('file').files?.length || !el('target').value;
     if (blocked && !active && !p.error) el('data').dataset.state = 'blocked';
     text('data-title', uploading ? 'Uploading CSV…' : active ? summary : blocked ? 'Unavailable' : 'Choose a CSV');
-    text('data-hint', blocked || 'One run · ' + el('job-limit').value + ' min limit · ' +
+    text('data-hint', blocked || 'Up to 2 hours to claim the CSV · ' + el('job-limit').value + ' min session · ' +
       (direct ? 'Kaggle → RDS · Temporary writer' : relay ? 'Kaggle → Render → V2-C corpus' : 'Results go directly to the selected database.'));
     drawProgress('', j, id, el('target').value, current);
   }
@@ -289,10 +289,14 @@ window.GpuDesk = (() => {
       (j.dataset !== dataset || (j.check_only && j.transport && route && j.transport !== route)));
     if (el(prefix + 'progress').hidden) return;
     const stopping = active && j.command === 'stop';
+    const waiting = active && !stopping && !j.check_only && !j.claimed && !j.finished &&
+      ['queued', 'starting', 'submitting'].includes(j.state);
+    const waitLabel = j.provider === 'QUEUED' ? 'Waiting for a Kaggle GPU' :
+      j.provider === 'RUNNING' ? 'Notebook running · Waiting for CSV pickup' : 'Checking Kaggle status';
     const version = j.version ? 'v' + j.version : '';
     const name = (j.check_only ? 'V2-C database check' : roles[j.role]) + ' / ' + j.dataset;
-    text(prefix + 'phase', [name, routeName(j.transport), version, active && j.provider,
-      stopping ? 'Awaiting Kaggle release' : j.result || j.state, !stopping && m.phase].filter(Boolean).join(' · '));
+    text(prefix + 'phase', [name, routeName(j.transport), version, active && !waiting && j.provider,
+      stopping ? 'Awaiting Kaggle release' : waiting ? waitLabel : j.result || j.state, !stopping && m.phase].filter(Boolean).join(' · '));
     const processed = (m.processed ?? m.input ?? 0) + (m.total ? ' / ' + m.total : '');
     const v2cBuild = j.role === 'v2c' && !j.check_only;
     const unit = v2cBuild ? ' processed' + (m.staged != null ? ' · ' + m.staged + ' staged' : '') : ' articles';
@@ -301,7 +305,8 @@ window.GpuDesk = (() => {
     const resumed = protectedRows && m.resumed ? ' · ' + m.resumed.toLocaleString('en-IN') + ' reused from RDS' : '';
     text(prefix + 'count', j.check_only ? 'CPU only' : processed + unit + saved + resumed + ' · ' + (m.batches ?? 0) + ' batches');
     const stopped = v2cBuild && ['stopped', 'failed'].includes(j.result);
-    const hint = stopping ? (j.claimed ? 'Stop requested. ' : 'CSV revoked before processing. ') +
+    if (waiting) text(prefix + 'count', span(j.created, current) + ' since submission');
+    const hint = stopping ? (m.hint || (j.claimed ? 'Stop requested.' : 'CSV revoked before processing.')) + ' ' +
       (j.provider === 'CANCEL_REQUESTED' ? 'Kaggle is cancelling this session.' :
        'Open Kaggle → Active Events at the lower left. Cancel only ' + (version || 'this session') +
        ' for Worker ' + (prefix ? 'B' : 'A') + ', then check release here.') :
@@ -311,15 +316,20 @@ window.GpuDesk = (() => {
     el(prefix + 'diagnosis').hidden = !hint;
     text(prefix + 'diagnosis', hint);
     const bar = el(prefix + 'bar');
-    bar.hidden = stopping || !active && j.result !== 'completed';
+    bar.hidden = waiting || stopping || !active && j.result !== 'completed';
     bar.max = m.total || 1;
     if (j.result === 'completed') bar.value = bar.max;
     else if (m.total) bar.value = m.processed || 0;
     else bar.removeAttribute('value');
     const elapsed = (Date.parse(finish) - Date.parse(j.started)) / 1000;
-    text(prefix + 'throughput', [span(j.created, j.confirmed || current) + ' elapsed',
+    const deadline = waiting && j.claim_deadline;
+    text(prefix + 'throughput', deadline ? [
+      j.provider === 'QUEUED' && 'Kaggle provides no GPU ETA or queue position.',
+      Date.parse(deadline) <= Date.parse(current) ? 'CSV expired' :
+        'CSV expires ' + date(deadline) + ' (' + span(current, deadline) + ' left to claim)'
+    ].filter(Boolean).join(' ') : [span(j.created, j.confirmed || current) + ' elapsed',
       elapsed > 0 && m.processed && (m.processed / elapsed).toFixed(1) + ' articles/s',
-      active && !stopping && !j.check_only && 'Pause holds GPU time for up to 2 min', m.error_type].filter(Boolean).join(' \u00b7 '));
+      active && !stopping && !waiting && !j.check_only && 'Pause holds GPU time for up to 2 min', m.error_type].filter(Boolean).join(' \u00b7 '));
     const link = el(prefix + 'cancel-link');
     link.hidden = !stopping || !j.notebook;
     if (!link.hidden) {

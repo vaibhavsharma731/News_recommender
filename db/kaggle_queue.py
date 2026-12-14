@@ -29,6 +29,9 @@ def tx(engine):
 
 
 WORKERS = ("a", "b")
+DEFAULT_GPU_WAIT_MINUTES = 120
+# Unqualified so the same cutoff applies to the relay join and the notebook claim.
+CLAIM_DEADLINE_SQL = "created + queue_minutes * interval '1 minute'"
 
 
 def scoped(sql, worker):
@@ -62,6 +65,7 @@ def bootstrap(engine):
             heartbeat timestamptz, finished timestamptz, confirmed timestamptz,
             result text, metrics jsonb NOT NULL DEFAULT '{}');
           ALTER TABLE public.newsrec_runs ADD COLUMN IF NOT EXISTS transport text;
+          ALTER TABLE public.newsrec_runs ADD COLUMN IF NOT EXISTS queue_minutes smallint NOT NULL DEFAULT 30;
           ALTER TABLE IF EXISTS public.newsrec_v2c_access
             ADD COLUMN IF NOT EXISTS opened boolean NOT NULL DEFAULT true;
           CREATE UNIQUE INDEX IF NOT EXISTS newsrec_one_run
@@ -125,8 +129,9 @@ def stage(engine, fields, stream, generation, worker="a", article_keys=None):
         if db.scalar(sql("SELECT count(*) FROM public.newsrec_runs WHERE confirmed IS NULL")):
             raise Conflict("Wait for Kaggle to confirm the previous shutdown.")
         db.execute(sql("""INSERT INTO public.newsrec_runs
-            (id,role,dataset,target,split,batch,minutes,bytes,digest,transport)
-            VALUES (:id,:role,:dataset,:target,:split,:batch,:minutes,:bytes,:digest,:transport)"""), {"transport": None, **fields})
+            (id,role,dataset,target,split,batch,minutes,bytes,digest,transport,queue_minutes)
+            VALUES (:id,:role,:dataset,:target,:split,:batch,:minutes,:bytes,:digest,:transport,:queue_minutes)"""),
+            {"transport": None, "queue_minutes": 30, **fields})
         # Nonnegative parts hold CSV bytes. -1 authorizes this run only and
         # parts below -1 hold staged V2-C results. Stop deletes all three.
         if "relay_hash" in fields:
@@ -161,9 +166,9 @@ def claim(engine, run, role, worker="a"):
     with tx(engine) as db:
         if not power(db, True, worker)["enabled"]:
             return None
-        return db.execute(sql("""UPDATE public.newsrec_runs SET claimed=now(),heartbeat=now(),state='starting'
+        return db.execute(sql(f"""UPDATE public.newsrec_runs SET claimed=now(),heartbeat=now(),state='starting'
             WHERE id=:id AND role=:role AND command='run' AND claimed IS NULL AND finished IS NULL
-            AND confirmed IS NULL AND created > now()-interval '30 minutes' RETURNING *"""),
+            AND confirmed IS NULL AND now() < {CLAIM_DEADLINE_SQL} RETURNING *"""),
             dict(id=run, role=role)).mappings().first()
 
 

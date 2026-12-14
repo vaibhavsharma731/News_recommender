@@ -423,6 +423,24 @@ def dual(client, postgres, monkeypatch):
     return upload, submissions
 
 
+@pytest.mark.parametrize("worker,age,allowed", [("a", 65, True), ("a", 121, False), ("b", 31, False)])
+def test_queue_deadline(client, postgres, dual, monkeypatch, worker, age, allowed):
+    upload, sessions = dual
+    assert upload(worker, "007,Story\n").is_success
+    url, headers = sessions[worker]
+    with queue.tx(postgres) as db:
+        db.execute(queue.sql_for(worker)("UPDATE public.newsrec_runs SET created=now()-make_interval(mins=>:age)"),
+                   dict(age=age))
+        job = queue.latest(db, worker)
+    monkeypatch.setattr(jobs.kaggle, "status", lambda *args, **kwargs: "QUEUED")
+    assert not jobs.reconcile(postgres, job)
+    assert client.post(url + "/claim", headers=headers).is_success == allowed
+    with queue.tx(postgres) as db:
+        assert queue.latest(db, worker)["command"] == ("run" if allowed else "stop")
+        if not allowed:
+            assert not db.scalar(queue.sql_for(worker)("SELECT count(*) FROM public.newsrec_payload"))
+
+
 def test_dual_controls_and_reservations(client, postgres, dual, monkeypatch):
     upload, sessions = dual
     assert upload("b", "007,An article\n", role="live").status_code == 409

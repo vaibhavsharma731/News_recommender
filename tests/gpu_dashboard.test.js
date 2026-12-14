@@ -258,6 +258,14 @@ test('pipeline selection, provider state, job controls and connection loss', asy
   assert.equal(nodes['gpu-pause-job'].hidden, true);
   assert.equal(nodes['gpu-check'].disabled, true);
   assert.notEqual(nodes['gpu-batch'].value, '1');
+  Object.assign(report.power.job, {check_only:false, provider:'QUEUED', claim_deadline:new Date(7200000).toISOString()});
+  await refresh();
+  assert.match(nodes['gpu-phase'].textContent, /Waiting for a Kaggle GPU/);
+  assert.match(nodes['gpu-throughput'].textContent, /no GPU ETA.*119m 59s left/);
+  assert.equal(nodes['gpu-bar'].hidden, true);
+  report.power.job.provider = 'RUNNING';
+  await refresh();
+  assert.match(nodes['gpu-phase'].textContent, /Waiting for CSV pickup/);
   Object.assign(report.power.job, {dataset:'edition', check_only:false, state:'ended', result:'stopped',
     confirmed:new Date().toISOString(), metrics:{processed:50000, staged:50000, batches:391}});
   await refresh();

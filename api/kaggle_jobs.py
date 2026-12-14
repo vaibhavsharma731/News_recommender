@@ -7,7 +7,7 @@ import os
 import re
 import secrets
 import sys
-from datetime import datetime, timezone
+from datetime import timedelta
 from threading import Lock, Thread
 from time import time, sleep
 from uuid import uuid4
@@ -22,7 +22,8 @@ _LOCK = Lock()
 _ready = None
 _watching = set()
 _local_power = False
-TERMINAL = {"COMPLETE", "ERROR", "CANCEL_ACKNOWLEDGED", "CANCELED", "CANCELLED"}
+CANCELLED = {"CANCEL_ACKNOWLEDGED", "CANCELED", "CANCELLED"}
+TERMINAL = {"COMPLETE", "ERROR"} | CANCELLED
 
 
 def full():
@@ -109,7 +110,6 @@ def reconcile(engine, job):
     worker = job.get("worker", "a")
     sql = queue.sql_for(worker)
     options = {"worker": worker} if worker == "b" else {}
-    age = (datetime.now(timezone.utc) - job["created"]).total_seconds()
     status = "UNKNOWN"
     if job["version"]:
         try:
@@ -123,7 +123,7 @@ def reconcile(engine, job):
         metrics = None
         if job["claimed"]:
             close_ingestion(job)
-        elif job["command"] != "stop":
+        elif job["command"] != "stop" and status not in CANCELLED:
             hint = None
             if status == "ERROR":
                 try:
@@ -136,10 +136,11 @@ def reconcile(engine, job):
                      metrics=metrics, provider=status, worker=worker)
         return True
     with queue.tx(engine) as db:
-        # Abandon unclaimed input after 30 min. A late notebook cannot claim it.
-        if not job["claimed"] and age > 1800:
-            expired = db.execute(sql("""UPDATE public.newsrec_runs SET command='stop'
-                WHERE id=:id AND claimed IS NULL AND confirmed IS NULL"""), dict(id=job["id"]))
+        if not job["claimed"] and job["command"] == "run":
+            expired = db.execute(sql(f"""UPDATE public.newsrec_runs SET command='stop',
+                metrics=jsonb_build_object('hint','Input expired before the worker claimed it.')
+                WHERE id=:id AND claimed IS NULL AND confirmed IS NULL AND command='run'
+                AND now() >= {queue.CLAIM_DEADLINE_SQL}"""), dict(id=job["id"]))
             if expired.rowcount:
                 db.execute(sql("DELETE FROM public.newsrec_payload WHERE run=:id"), dict(id=job["id"]))
         db.execute(sql("UPDATE public.newsrec_runs SET provider=:p WHERE id=:id AND confirmed IS NULL"),
@@ -157,7 +158,7 @@ def watch(engine, key, worker):
                     return
                 if reconcile(engine, job):
                     return
-                if not job["version"] and time() - job["created"].timestamp() > 1800:
+                if not job["version"] and time() - job["created"].timestamp() > job["queue_minutes"] * 60:
                     return
             except Exception:
                 # A transient DB/provider outage cannot be interpreted as a release.
@@ -183,6 +184,12 @@ def job_status(engine, latest):
     if latest:
         job = {k: v for k, v in latest.items() if k not in ("target", "digest")}
         job["check_only"] = queue.is_access_check(job)
+        job["claim_deadline"] = job["created"] + timedelta(minutes=job["queue_minutes"])
+        if not job["claimed"] and job["provider"] in CANCELLED and job["command"] != "stop":
+            job["result"] = "cancelled"
+            job["metrics"] = {"hint": "Session cancelled on Kaggle before the worker claimed the job."}
+        if job["state"] == "queued" and job["provider"] == "RUNNING":
+            job["state"] = "starting"
         if not job["confirmed"] and job["command"] == "stop":
             job["state"] = "stopping"
         if job["state"] == "running" and job["command"] == "pause":
@@ -350,6 +357,7 @@ def submit(role, dataset, batch, minutes, generation, upload, worker="a", transp
     key = uuid4().hex
     fields = dict(id=key, worker=worker, role=role, dataset=dataset, transport=transport,
                   target=queue.fingerprint(target), split=split, batch=batch, minutes=minutes,
+                  queue_minutes=queue.DEFAULT_GPU_WAIT_MINUTES if worker == "a" and not check_only else 30,
                   bytes=size, digest=digest)
     keys = article_keys(stream) if role == "v2c" and not check_only else None
     options = {"worker": worker} if worker == "b" else {}

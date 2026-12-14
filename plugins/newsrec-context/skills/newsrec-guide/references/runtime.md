@@ -1,5 +1,9 @@
 # Runtime observations and evidence
 
+## Worker A queue, 14 December 2026
+
+Render and Kaggle showed V2-C v16 queued with 104,391 GPU seconds available, then cancelled before CSV claim. Local changes extend new A GPU uploads to two hours and distinguish cancellation from database failure.
+
 ## Independent RDS routes and Kaggle release, 14 December 2026
 
 Worker A’s Live V2-C batch-512 notebook version 14 reached CANCEL_ACKNOWLEDGED at the provider. Render recorded the end at 21:42 IST with no claim, start or heartbeat. The pending version mentioned in the earlier report is now released.

@@ -170,9 +170,9 @@ def prepare(engine, worker="a"):
 
 def lock_job(db, run, worker):
     require(queue.power(db, True, worker)["enabled"], 403)
-    require(db.scalar(queue.sql_for(worker)("""SELECT id FROM public.newsrec_runs WHERE id=:run AND role='v2c'
+    require(db.scalar(queue.sql_for(worker)(f"""SELECT id FROM public.newsrec_runs WHERE id=:run AND role='v2c'
         AND command='run' AND claimed IS NULL AND finished IS NULL AND confirmed IS NULL
-        AND created > now()-interval '30 minutes' FOR UPDATE"""), {"run": run}), 403)
+        AND now() < {queue.CLAIM_DEADLINE_SQL} FOR UPDATE"""), {"run": run}), 403)
 
 
 def shared_rule(db, row, worker):
@@ -195,8 +195,7 @@ def issue(engine, run, ip, worker="a"):
         require(db.execute(statement("DELETE FROM public.newsrec_payload WHERE run=:run AND part=-1"),
                            {"run": run}).rowcount == 1, 403)
         db.execute(statement(f"""INSERT INTO {ACCESS} (slot,run,ip,port,sg,deadline,opened) SELECT 1,id,:ip,:port,:sg,
-            created + minutes * interval '1 minute',false FROM public.newsrec_runs
-            WHERE id=:run AND created + minutes * interval '1 minute' > now()"""),
+            clock_timestamp() + minutes * interval '1 minute',false FROM public.newsrec_runs WHERE id=:run"""),
             dict(run=run, ip=ip, port=engine.url.port or 5432, sg=group()))
     name = writer(engine, worker)
     password = secrets.token_urlsafe(36)

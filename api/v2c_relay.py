@@ -36,13 +36,13 @@ def authorize(run, token, *, direct=False, worker="a"):
     require(re.fullmatch("[a-f0-9]{32}", run) and re.fullmatch("[a-f0-9]{64}", token), 401)
     engine = jobs.database()
     with queue.tx(engine) as db:
-        row = db.execute(sql("""
+        row = db.execute(sql(f"""
             SELECT r.*, p.body FROM public.newsrec_runs r
             JOIN public.newsrec_payload p ON p.run=r.id AND p.part=-1
             WHERE r.id=:id AND r.role='v2c' AND NOT r.split AND r.finished IS NULL
               AND r.confirmed IS NULL AND r.command<>'stop'
               AND (SELECT enabled FROM public.newsrec_power WHERE id=1)
-              AND now() < CASE WHEN r.claimed IS NULL THEN r.created + interval '30 minutes'
+              AND now() < CASE WHEN r.claimed IS NULL THEN {queue.CLAIM_DEADLINE_SQL}
                                ELSE r.claimed + r.minutes * interval '1 minute' END
         """), dict(id=run)).mappings().first()
     key = ("direct:" if direct else "") + token

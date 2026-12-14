@@ -243,6 +243,9 @@ def test_managed_direct_writer(local, monkeypatch, tmp_path):
             csv = UploadFile(io.BytesIO(CSV.encode()), filename="demo.csv") if mode == "publish" else None
             dataset = "direct_test" if mode == "publish" else "v2c"
             run = jobs.submit("v2c", dataset, 1, 15, generation, csv)["id"]
+            if mode == "publish":
+                with cursor(engine) as cur:
+                    cur.execute("UPDATE public.newsrec_runs SET created=created-interval '65 minutes'")
             url, token = options["relay"]
             headers = {"X-NewsRec-Run": run, "X-NewsRec-Key": token, "X-NewsRec-Address": "8.8.8.8"}
             assert url.endswith("v2c-direct")
@@ -252,6 +255,9 @@ def test_managed_direct_writer(local, monkeypatch, tmp_path):
             result = api.post(url, headers=headers)
             assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
             assert result.json()["checkpoints"] is (mode != "off")
+            with cursor(engine) as cur:
+                cur.execute("SELECT deadline > now()+interval '9 minutes' FROM public.newsrec_v2c_access")
+                assert cur.fetchone() == (True,)
             assert jobs.status()["v2c_checkpoints"] is (mode != "off")
             with cursor(engine) as cur:
                 cur.execute("SELECT has_table_privilege(%s,'live_pipline_v2.build_checkpoints','INSERT')",

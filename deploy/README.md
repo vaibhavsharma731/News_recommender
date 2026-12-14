@@ -1,5 +1,7 @@
 # NewsRec GPU notebooks
 
+Worker A GPU uploads allow two hours for Kaggle to start and claim the CSV. Earlier uploads, Worker B and CPU checks allow 30 minutes. Computation shows the CSV deadline separately from the session limit. Kaggle supplies no GPU start ETA. Expiry blocks pickup. Check Active Events for any remaining queued session.
+
 Choose one notebook from the row for your pipeline. Each file is self-contained.
 
 | Pipeline | Kaggle | Google Colab | Laptop setting for the worker URL |
