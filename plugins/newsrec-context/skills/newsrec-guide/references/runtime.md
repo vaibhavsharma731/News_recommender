@@ -1,5 +1,15 @@
 # Runtime observations and evidence
 
+## Independent RDS routes and Kaggle release, 14 December 2026
+
+Worker A’s Live V2-C batch-512 notebook version 14 reached CANCEL_ACKNOWLEDGED at the provider. Render recorded the end at 21:42 IST with no claim, start or heartbeat. The pending version mentioned in the earlier report is now released.
+
+Render reported commit 4f1d9b4 live. The operator API showed both power switches off, no B job, both direct writers and the relay available, checkpointing enabled and one V2-C destination. The header reported Kaggle off. The served HTML, Kaggle and activity scripts and relevant stylesheets matched the release.
+
+The RDS owner installed B’s separate managed writer and rotation function. Both logins were disabled, the application had execute access to B’s function, and the temporary setup rule was removed. The dedicated group was empty after setup.
+
+On disposable PostgreSQL, 53 worker, studio, GPU control and monitoring tests passed. The 44 Live V2 tests passed on a separate loopback database. The two Node dashboard tests passed. Simulated notebook startup covered all four worker and route combinations, including cancellation before installation. Tests covered shared IP cleanup, revoking B while A continued, a stale provider poll racing Stop and waiting for release. No real GPU or CSV runs were started for these checks. Parallel provider scheduling, throughput and production publication still need a live workload.
+
 ## Parallel V2-C jobs, 14 December 2026
 
 Render reported commit d703cdf live. The served HTML, Kaggle and activity scripts and both changed stylesheets matched the checkout. The operator API reported both power switches off, managed direct and checkpoint support on for A, B available with no job, and one V2-C destination. The header reported Kaggle off. An earlier unclaimed A session had a stop request and still awaited provider release.
