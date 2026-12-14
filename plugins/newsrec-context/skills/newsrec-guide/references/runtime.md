@@ -1,5 +1,9 @@
 # Runtime observations and evidence
 
+## Local Kaggle monitoring, 14 December 2026
+
+Local validation uses simulated jobs and test uploads. No GPU allocation or Colab write verified. RDS ingress was limited to Render at inspection. Interactive V2-C CSV import now reuses managed direct access. Before deployment Render reported direct access configured, both workers off and both previous jobs cancelled.
+
 ## Worker A queue, 14 December 2026
 
 Render and Kaggle showed V2-C v16 queued with 104,391 GPU seconds available, then cancelled before CSV claim. Local changes extend new A GPU uploads to two hours and distinguish cancellation from database failure.

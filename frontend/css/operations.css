@@ -178,3 +178,17 @@
 #app #worker-live-indicator[data-state="idle"]::before { background:transparent; box-shadow:inset 0 0 0 1.5px #22796e; }
 #app #worker-live-indicator[data-state="checking"]::before { background:#d5901d; }
 #app #worker-live-indicator[data-state="online"]::before { background:#148565; box-shadow:0 0 0 3px #14856524; }
+
+.kg-summary, .kg-clock { display:flex; gap:12px; flex-wrap:wrap; align-items:center; margin:12px 0; }
+.kg-summary { padding:12px; background:#eef4ee; border-radius:8px; font-size:.82rem; }
+.kg-summary label { display:flex; gap:6px; align-items:center; cursor:pointer; }
+.kg-summary input[type=checkbox] { width:auto; margin:0; accent-color:#16594c; }
+.kg-clock div { flex:1 1 130px; background:white; padding:10px; border:1px solid #d6e1da; border-radius:7px; }
+.kg-clock dt { color:#486155; font-size:.76rem; }
+.kg-clock dd { margin:6px 0 0; color:#143f34; font:600 .9rem var(--font-mono); }
+
+.kg-colab { margin:14px 0; padding:16px; border:1px solid #cfdfd6; border-radius:10px; background:#f4f8f5; color:#1b483e; }
+.kg-colab ol { padding-left:20px; line-height:1.55; font-size:.88rem; }
+.kg-colab li + li { margin-top:5px; }
+.kg-colab a { color:inherit; text-decoration:underline; }
+.kg-colab button { margin:4px 4px 4px 0; }

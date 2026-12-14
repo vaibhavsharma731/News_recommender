@@ -1,6 +1,10 @@
 # Architecture and routes
 
-For Kaggle queue delays trace queue_minutes from api/kaggle_jobs.py through db/kaggle_queue.py and CLAIM_DEADLINE_SQL in the claim, direct and relay paths. Direct writer access starts at issuance. Relay runtime starts at claim. The RDS checkpoint interval applies after inference.
+## Interactive Colab import
+
+Worker A transport `colab` stages a V2-C CSV without a Kaggle submission. A per-upload notebook and separate in-memory pickup code use v2c-ready and v2c-direct. The notebook runs deploy/kaggle_job.py. reconcile_colab releases the slot on completion, stop, expiry or heartbeat loss. The user owns runtime shutdown.
+
+For Kaggle queue delays trace queue_minutes from frontend/js/gpu.js through api/gpu_routes.py and api/kaggle_jobs.py through db/kaggle_queue.py and CLAIM_DEADLINE_SQL in the claim, direct and relay paths. Direct writer access starts at issuance. Relay runtime starts at claim. The RDS checkpoint interval applies after inference.
 
 ## Notebook control for three pipelines
 

@@ -197,7 +197,7 @@ def run(role, key, *, checkpoints=False, worker="a"):
     except Exception:
         return 22 if relay else 21
     if not job:
-        return 0
+        return 22 if os.getenv("NEWSREC_COLAB_IMPORT") else 0
     started = monotonic()
     stop = threading.Event()
     done = threading.Event()
@@ -264,6 +264,7 @@ def run(role, key, *, checkpoints=False, worker="a"):
 
     threading.Thread(target=work, daemon=True).start()
     deadline = None
+    last_report = None
     last_contact = started
     while not done.wait(2):
         now = monotonic()
@@ -271,6 +272,11 @@ def run(role, key, *, checkpoints=False, worker="a"):
         info = state["jobs"][0] if state["jobs"] else state["last"] or {}
         metrics.update(batches=info.get("batches", 0), work=info.get("state"),
                        cpu=psutil.cpu_percent(), ram=psutil.virtual_memory().percent)
+        if os.getenv("NEWSREC_COLAB_IMPORT"):
+            sample = (metrics.get("phase"), metrics.get("processed", 0), metrics.get("checkpointed", 0))
+            if sample != last_report:
+                print("NEWSREC_PROGRESS %s | %s processed | %s checkpointed" % sample, flush=True)
+                last_report = sample
         try:
             if devices:
                 metrics.update(devices(os.environ["WORKER_TOKEN"]))
@@ -306,6 +312,9 @@ def run(role, key, *, checkpoints=False, worker="a"):
         # Never leave the child hanging on non-daemon model threads.
         if not stop.is_set():
             raise
+    if os.getenv("NEWSREC_COLAB_IMPORT"):
+        print("NEWSREC_PROGRESS", result, flush=True)
+        return int(result != "completed")
     return int(result == "failed")
 
 

@@ -132,6 +132,8 @@ def stage(engine, fields, stream, generation, worker="a", article_keys=None):
             (id,role,dataset,target,split,batch,minutes,bytes,digest,transport,queue_minutes)
             VALUES (:id,:role,:dataset,:target,:split,:batch,:minutes,:bytes,:digest,:transport,:queue_minutes)"""),
             {"transport": None, "queue_minutes": 30, **fields})
+        if fields.get("transport") == "colab":
+            db.execute(sql("UPDATE public.newsrec_runs SET provider='COLAB',state='waiting' WHERE id=:id"), fields)
         # Nonnegative parts hold CSV bytes. -1 authorizes this run only and
         # parts below -1 hold staged V2-C results. Stop deletes all three.
         if "relay_hash" in fields:
@@ -155,7 +157,7 @@ def command(engine, run, action, worker="a"):
     with tx(engine) as db:
         if not db.execute(sql("""UPDATE public.newsrec_runs SET command=:action WHERE id=:id
             AND confirmed IS NULL AND finished IS NULL
-            AND (:action='stop' OR (state='running' AND command<>'stop'))"""), dict(id=run, action=action)).rowcount:
+            AND (:action='stop' OR (transport IS DISTINCT FROM 'colab' AND state='running' AND command<>'stop'))"""), dict(id=run, action=action)).rowcount:
             raise Conflict("Job is no longer controllable. Refresh its status.")
         if action == "stop":
             db.execute(sql("DELETE FROM public.newsrec_payload WHERE run=:id"), dict(id=run))

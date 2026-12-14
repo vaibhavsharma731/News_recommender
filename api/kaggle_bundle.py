@@ -33,7 +33,7 @@ def model_code(role):
     return source
 
 
-def build(role, run, split, *, relay=None):
+def build(role, run, split, *, relay=None, colab_url=None):
     if not re.fullmatch("[a-f0-9]{32}", run):
         raise ValueError("Invalid job ID")
     if relay and (role != "v2c" or split):
@@ -50,6 +50,10 @@ def build(role, run, split, *, relay=None):
             out.write(DEPLOY / "kaggle_relay.py", "kaggle_relay.py")
         out.writestr("model.py", model_code(role))
     encoded = base64.b64encode(archive.getvalue()).decode("ascii")
+    if colab_url:
+        if role != "v2c" or split or relay or not colab_url.startswith("https://") or not colab_url.endswith("/v2c-direct"):
+            raise ValueError("Colab requires managed V2-C direct access")
+        return colab_notebook(encoded, run, colab_url)
     code = f"""import base64, io, os, subprocess, sys, tempfile, zipfile
 from kaggle_secrets import UserSecretsClient
 with tempfile.TemporaryDirectory(prefix="newsrec-") as root:
@@ -104,3 +108,65 @@ print("NewsRec job exited.")
     return json.dumps(dict(nbformat=4, nbformat_minor=4, metadata=metadata, cells=[
         dict(cell_type="code", source=code.splitlines(True), metadata={}, outputs=[], execution_count=None)
     ]))
+
+
+def colab_notebook(encoded, run, url):
+    """A user-started CSV import. The one-use key stays outside the notebook."""
+    check = """import subprocess, sys
+gpu = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
+                     capture_output=True, text=True) if __import__("shutil").which("nvidia-smi") else None
+if not gpu or gpu.returncode or not gpu.stdout.strip():
+    raise RuntimeError("Select Runtime > Change runtime type > T4 GPU and run again.")
+print(gpu.stdout.strip())
+"""
+    code = f"""import base64, getpass, io, os, re, tempfile, zipfile, requests
+
+def import_csv():
+    run = {run!r}
+    url = {url!r}
+    import subprocess, sys
+    subprocess.check_call([sys.executable, "-c", "import torch; torch.zeros(1, device='cuda')"])
+    key = getpass.getpass("Paste the one-time code from Computation: ").strip()
+    if not re.fullmatch("[a-f0-9]{{64}}", key):
+        raise ValueError("Invalid code format.")
+    gate = requests.post(url.rsplit("/", 1)[0] + "/v2c-ready",
+        headers={{"X-NewsRec-Route":"direct", "X-NewsRec-Run":run, "X-NewsRec-Key":key}},
+        timeout=(8, 60), allow_redirects=False)
+    if gate.status_code != 200:
+        raise RuntimeError("Check the code, pickup deadline and Worker A power in Computation.")
+    print("Preparing the V2-C import. Leave this cell running.")
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "sqlalchemy>=2,<3",
+        "psycopg2-binary", "pgvector", "python-dotenv", "psutil", "requests", "certifi"], timeout=120)
+    with tempfile.TemporaryDirectory(prefix="newsrec-") as root:
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode({encoded!r}))) as bundle:
+            bundle.extractall(root)
+        env = {{k:v for k,v in os.environ.items() if k in
+               ("HOME","PATH","LANG","LD_LIBRARY_PATH","TMPDIR","VIRTUAL_ENV","CUDA_VISIBLE_DEVICES")}}
+        env.update(NEWSREC_RELAY_URL=url, NEWSREC_RELAY_KEY=key, NEWSREC_COLAB_IMPORT="1",
+                   WORKER_EMBED_BATCH="32", WORKER_ENTITY_BATCH="8")
+        with subprocess.Popen([sys.executable, "-u", "run.py", "v2c", run], env=env, cwd=root,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as proc:
+            try:
+                for line in proc.stdout:
+                    if line.startswith("NEWSREC_PROGRESS "):
+                        print(line[17:].strip(), flush=True)
+                status = proc.wait()
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        if status:
+            raise RuntimeError({{23:"Temporary RDS access failed. Revoke this job before retrying.",
+                                20:"RDS TLS verification failed.", 21:"Database connection failed."}}.get(
+                                status, "Import interrupted or failed. Check Computation."))
+        print("Check publication in Computation. Disconnect and delete this Colab runtime.")
+import_csv()
+"""
+    intro = ("# NewsRec Live V2-C | One CSV to RDS\n"
+             "Choose a GPU runtime, run both cells and enter the matching code privately. "
+             "This notebook is bound to one upload. No public tunnel. Disconnect the runtime when done.")
+    cells = [dict(cell_type="markdown", metadata={}, source=intro.splitlines(True))]
+    for source in (check, code):
+        compile(source, "colab.py", "exec")
+        cells.append(dict(cell_type="code", metadata={}, source=source.splitlines(True), outputs=[], execution_count=None))
+    return json.dumps(dict(nbformat=4, nbformat_minor=4, cells=cells, metadata={
+        "accelerator":"GPU", "kernelspec":{"name":"python3","display_name":"Python 3","language":"python"}}))

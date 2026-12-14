@@ -295,7 +295,7 @@ def header(activity: bool = False):
         if not job or job["confirmed"]:
             continue
         key = job["role"] if slot == "a" else "v2c_b"
-        visible[key] = dict(provider="kaggle", state=job["state"])
+        visible[key] = dict(provider="colab" if job.get("transport") == "colab" else "kaggle", state=job["state"])
         if activity:
             states[job["role"]].append(job["state"])
             visible[key].update(
@@ -427,7 +427,7 @@ def command(body: Command):
 
 
 Worker = Literal["a", "b"]
-Transport = Literal["auto", "direct", "relay"]
+Transport = Literal["auto", "direct", "relay", "colab"]
 
 
 class Power(BaseModel):
@@ -479,20 +479,25 @@ def check_database(body: AccessCheck):
 def start_job(file: UploadFile, role: Role = Form(...), dataset: str | None = Form(None, max_length=64),
               batch: int = Form(64, ge=1, le=512), minutes: int = Form(60, ge=15, le=720),
               generation: int = Form(..., ge=0), worker: Worker = Form("a"),
+              queue_minutes: int | None = Form(None, ge=30, le=240),
               transport: Transport = Form("auto")):
     if dataset is None:
         dataset = "v2c" if role == "v2c" else "default"
-    return _submit(role, dataset, batch, minutes, generation, file, worker, transport)
+    result = _submit(role, dataset, batch, minutes, generation, file, worker, transport, queue_minutes)
+    if transport == "colab":
+        from fastapi.responses import JSONResponse
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+    return result
 
 
-def _submit(role, dataset, batch, minutes, generation, file, worker, transport):
+def _submit(role, dataset, batch, minutes, generation, file, worker, transport, queue_minutes=None):
     with _lock:
         if worker in _submitting or control.busy(role) or any(r["state"] not in TERMINAL for r in _runs.values()):
             raise HTTPException(409, "Finish existing jobs and notebook connections first.")
         # Reserve admission without blocking status or emergency power-off during staging.
         _submitting.add(worker)
     try:
-        return jobs.submit(role, dataset, batch, minutes, generation, file, worker, transport)
+        return jobs.submit(role, dataset, batch, minutes, generation, file, worker, transport, queue_minutes)
     except queue.Conflict as exc:
         raise HTTPException(409, str(exc)) from None
     except SQLAlchemyError:
@@ -517,7 +522,7 @@ def job_control(body: JobAction):
         if body.action == "confirm-ended":
             with queue.tx(engine) as db:
                 job = queue.latest(db, body.worker)
-            if (not job or job["id"] != body.id or job["confirmed"] or job["version"]
+            if (not job or job["id"] != body.id or job["confirmed"] or job["version"] or job.get("transport") == "colab"
                     or job["command"] != "stop" or time() - job["created"].timestamp() < 60):
                 raise HTTPException(409, "Only untracked submissions can be manually closed after one minute.")
             if job["claimed"]:

@@ -714,3 +714,60 @@ def test_manual_kaggle_url(client, monkeypatch):
     assert gpu.os.environ["NEWSREC_V2C_WORKER_URL"] == "prior"
     monkeypatch.setenv("RENDER", "true")
     assert client.post(path, headers=AUTH, json=body).status_code == 403
+
+
+@pytest.mark.parametrize("wait", [29, 30, 120, 240, 241])
+def test_csv_pickup_limit(client, monkeypatch, wait):
+    calls = []
+    monkeypatch.setattr(gpu, "_submit", lambda *args: calls.append(args) or {})
+    response = client.post(PREFIX + "/jobs", headers=AUTH,
+                           data={"role": "v2c", "generation": 1, "worker": "b",
+                                 "minutes": 60, "queue_minutes": wait},
+                           files={"file": ("items.csv", b"title\nExample")})
+    if 30 <= wait <= 240:
+        assert response.is_success
+        assert calls[0][3] == 60 and calls[0][-1] == wait
+    else:
+        assert response.status_code == 422 and not calls
+
+
+@pytest.mark.parametrize("end", ["stop", "expired", "completed", "lost"])
+def test_colab_direct_import(client, postgres, dual, monkeypatch, end):
+    from api import v2c_direct
+    upload, sessions = dual
+    assert upload("a", "1,First\n", transport="colab").status_code == 409
+    monkeypatch.setenv("NEWSREC_KAGGLE_V2C_DIRECT", "1")
+    monkeypatch.setattr(jobs, "reachable", lambda url: True)
+    monkeypatch.setattr(v2c_direct, "prepare", lambda engine, worker: None)
+    cleaned = []
+    monkeypatch.setattr(v2c_direct, "cleanup", lambda engine, run, worker: cleaned.append(run))
+    assert upload("b", "1,First\n", transport="colab").status_code == 409
+    response = upload("a", "1,First\n", transport="colab")
+    assert response.is_success and not sessions
+    data = response.json()
+    key = data["id"]
+    assert response.headers["cache-control"] == "no-store"
+    assert data["pickup_code"] not in data["notebook"]
+    cells = json.loads(data["notebook"])["cells"]
+    for cell in cells[1:]:
+        compile("".join(cell["source"]), "import.py", "exec")
+    assert "kaggle_secrets" not in data["notebook"]
+    job = jobs.status()["job"]
+    assert job["transport"] == "colab" and job["batch"] == 64 and not job["notebook"]
+    assert not jobs.reconcile(postgres, job)
+    if end == "stop":
+        queue.command(postgres, key, "stop")
+    elif end == "expired":
+        with postgres.begin() as db:
+            db.execute(text("UPDATE public.newsrec_runs SET created=now()-interval '5 hours'"))
+    else:
+        assert queue.claim(postgres, key, "v2c")
+        if end == "lost":
+            with postgres.begin() as db:
+                db.execute(text("UPDATE public.newsrec_runs SET heartbeat=now()-interval '5 minutes'"))
+        else:
+            queue.finish(postgres, key, "completed", {"processed": 1})
+    assert jobs.reconcile(postgres, job)
+    final = jobs.status()["job"]
+    assert cleaned == [key] and final["confirmed"]
+    assert final["result"] == {"stop":"stopped", "completed":"completed"}.get(end, "failed")

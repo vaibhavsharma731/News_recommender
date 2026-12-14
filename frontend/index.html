@@ -738,36 +738,57 @@
               <span>Import, publish and manage datasets. A worker can handle model inference.</span>
             </button>
             <button type="button" id="data-kaggle-tab" aria-controls="gpu-data" aria-pressed="false">
-              <strong>Full Kaggle job</strong>
-              <span>Kaggle processes the CSV and sends the results for publication.</span>
+              <strong>Full job &middot; Kaggle or Colab</strong>
+              <span>Kaggle for all pipelines or Google Colab for V2-C with direct RDS.</span>
             </button>
           </div>
           <section class="kg-card compute-desk" id="gpu-data" aria-label="Kaggle CSV jobs" hidden>
             <div class="gpu-heading">
-              <div><small>WORKER A &middot; CPU + GPU ON KAGGLE</small><h2>Full CSV job <span id="gpu-data-title" role="status">Checking access</span></h2></div>
+              <div><small>WORKER A &middot; KAGGLE / COLAB</small><h2>Full CSV job <span id="gpu-data-title" role="status">Checking access</span></h2></div>
               <div class="gpu-actions">
                 <button class="btn btn-sm" type="button" id="gpu-create" hidden>Create dataset ↗</button>
                 <button class="btn btn-sm" type="button" id="gpu-settings">Kaggle settings ↗</button>
               </div>
+            </div>
+            <div class="kg-summary">
+              <strong id="gpu-allowance"></strong>
+              <label><input id="gpu-alerts" type="checkbox"> Notify on CSV pickup</label>
+              <small id="gpu-alert-info">Keep Computation open for alerts. Pickup includes queue and notebook startup.</small>
             </div>
             <div class="kg-inputs">
               <label>Pipeline<select id="gpu-role"><option value="precompute">Precompute</option><option value="live">Live</option><option value="v2c">Live V2-C</option></select></label>
               <label id="gpu-target-label">Destination database
                 <select id="gpu-target" disabled><option>Choose a dataset</option></select>
               </label>
-              <label id="gpu-transport-label" hidden>V2-C result route
+              <label id="gpu-transport-label" hidden>V2-C provider &amp; route
                 <select id="gpu-transport" disabled aria-label="Worker A V2-C result route"></select>
               </label>
               <label>Batch size
                 <select id="gpu-batch"><option>16</option><option>32</option><option selected>64</option><option>128</option><option>256</option><option>512</option></select>
               </label>
-              <label>Time limit<select id="gpu-job-limit"><option value="30">30 min</option><option value="60" selected>1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select></label>
+              <label>CSV pickup limit<select id="gpu-wait"><option value="30">30 min</option><option value="60">60 min</option><option value="120" selected>120 min</option><option value="240">240 min</option></select></label>
+              <label>Session limit<select id="gpu-job-limit"><option value="30">30 min</option><option value="60" selected>1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select></label>
             </div>
             <div class="compute-upload">
               <label>Article CSV<input type="file" accept=".csv,text/csv" id="gpu-file" disabled></label>
               <button class="btn btn-sm" type="button" id="gpu-check" hidden disabled>Check database · CPU only</button>
               <button class="btn btn-sm btn-primary" type="button" id="gpu-start-job" disabled>Run on Kaggle</button>
             </div>
+            <section class="kg-colab" id="gpu-colab" hidden>
+              <strong>Google Colab &middot; V2-C to RDS</strong>
+              <ol>
+                <li>Choose a CSV and prepare the notebook. This reserves A without starting Kaggle.</li>
+                <li>Download the notebook, then <a href="https://colab.research.google.com/" target="_blank" rel="noopener noreferrer">open Colab</a> and use File &rarr; Upload notebook.</li>
+                <li>Choose a GPU in Runtime &rarr; Change runtime type. Run all and paste the private code when prompted.</li>
+                <li>Monitor here. After completion or stop, disconnect and delete the runtime in Colab.</li>
+              </ol>
+              <div id="gpu-ticket" hidden>
+                <button type="button" class="btn btn-sm" id="gpu-download-import">Download notebook</button>
+                <button type="button" class="btn btn-sm" id="gpu-copy-key">Copy one-time code</button>
+                <span id="gpu-copy-status" role="status"></span>
+                <p>Keep this page open until pickup. Reloading loses the code. If lost, revoke the upload and prepare a new one.</p>
+              </div>
+            </section>
             <p id="gpu-data-hint">Unlock System Settings to check Kaggle power.</p>
             <div class="gpu-heading" id="gpu-db-setup" hidden>
               <span id="gpu-db-instructions">Check access before using GPU time.</span>
@@ -776,6 +797,7 @@
             <div id="gpu-progress" hidden>
               <div class="gpu-heading"><strong id="gpu-phase" role="status"></strong><span id="gpu-count"></span></div>
               <p id="gpu-diagnosis" role="alert" hidden></p>
+              <dl class="kg-clock" id="gpu-clock"></dl>
               <progress id="gpu-bar" aria-label="Pipeline progress"></progress>
               <div class="gpu-heading"><span id="gpu-throughput"></span>
                 <div class="gpu-actions">
@@ -804,7 +826,8 @@
                 <label>Batch size
                   <select id="gpu-b-batch"><option>16</option><option>32</option><option selected>64</option><option>128</option><option>256</option><option>512</option></select>
                 </label>
-                <label>Time limit<select id="gpu-b-job-limit"><option value="30">30 min</option><option value="60" selected>1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select></label>
+                <label>CSV pickup limit<select id="gpu-b-wait"><option value="30" selected>30 min</option><option value="60">60 min</option><option value="120">120 min</option><option value="240">240 min</option></select></label>
+              <label>Session limit<select id="gpu-b-job-limit"><option value="30">30 min</option><option value="60" selected>1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select></label>
               </div>
               <div class="compute-upload">
                 <label>Article CSV<input type="file" accept=".csv,text/csv" id="gpu-b-file" disabled></label>
@@ -819,7 +842,8 @@
               <div id="gpu-b-progress" hidden>
                 <div class="gpu-heading"><strong id="gpu-b-phase" role="status"></strong><span id="gpu-b-count"></span></div>
                 <p id="gpu-b-diagnosis" role="alert" hidden></p>
-                <progress id="gpu-b-bar" aria-label="Worker B progress"></progress>
+                <dl class="kg-clock" id="gpu-b-clock"></dl>
+              <progress id="gpu-b-bar" aria-label="Worker B progress"></progress>
                 <div class="gpu-heading"><span id="gpu-b-throughput"></span>
                   <div class="gpu-actions">
                     <button type="button" class="btn btn-sm" id="gpu-b-pause-job">Pause</button>

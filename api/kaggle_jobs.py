@@ -106,7 +106,41 @@ def close_ingestion(job):
             sys.modules["api.server"].invalidate_dataset_runtime(job["dataset"])
 
 
+def reconcile_colab(engine, job):
+    """Only the notebook owns the runtime. Release the database slot on exit or loss."""
+    from api.v2c_direct import cleanup
+    key = job["id"]
+    with queue.tx(engine) as db:
+        row = db.execute(queue.sql_for("a")(f"""
+            SELECT finished, result, command, claimed,
+                now() >= {queue.CLAIM_DEADLINE_SQL} AS expired,
+                now() >= claimed + minutes * interval '1 minute' AS timed_out,
+                heartbeat < now() - interval '3 minutes' AS stale
+            FROM public.newsrec_runs WHERE id=:key AND confirmed IS NULL FOR UPDATE
+        """), {"key": key}).mappings().first()
+        if not row:
+            return True
+        lost = (row["timed_out"] or row["stale"]) if row["claimed"] else row["expired"]
+        if not (row["finished"] or row["command"] == "stop" or lost):
+            return False
+        if not row["finished"]:
+            reason = "Colab session expired or disconnected" if row["claimed"] else "Colab pickup deadline expired"
+            db.execute(queue.sql_for("a")("""
+                UPDATE public.newsrec_runs SET command='stop',
+                    result=CASE WHEN command='stop' THEN result ELSE 'failed' END,
+                    metrics=CASE WHEN command='stop' THEN metrics
+                        ELSE metrics || jsonb_build_object('phase', CAST(:reason AS text)) END
+                WHERE id=:key
+            """), {"key": key, "reason": reason})
+    cleanup(engine, key, "a")
+    outcome = row["result"] or ("stopped" if row["command"] == "stop" else "failed")
+    queue.finish(engine, key, outcome, provider="COLAB")
+    return True
+
+
 def reconcile(engine, job):
+    if job.get("transport") == "colab":
+        return reconcile_colab(engine, job)
     worker = job.get("worker", "a")
     sql = queue.sql_for(worker)
     options = {"worker": worker} if worker == "b" else {}
@@ -158,7 +192,7 @@ def watch(engine, key, worker):
                     return
                 if reconcile(engine, job):
                     return
-                if not job["version"] and time() - job["created"].timestamp() > job["queue_minutes"] * 60:
+                if job.get("transport") != "colab" and not job["version"] and time() - job["created"].timestamp() > job["queue_minutes"] * 60:
                     return
             except Exception:
                 # A transient DB/provider outage cannot be interpreted as a release.
@@ -194,6 +228,9 @@ def job_status(engine, latest):
             job["state"] = "stopping"
         if job["state"] == "running" and job["command"] == "pause":
             job["state"] = "paused" if job["metrics"].get("work") == "paused" else "pausing"
+        if job.get("transport") == "colab":
+            job["notebook"] = None
+            return job
         job["notebook"] = f"https://www.kaggle.com/code/{kaggle.owner()}/{kaggle.slug(job['role'], job['worker'])}"
         return job
 
@@ -304,7 +341,7 @@ def article_keys(stream):
     return keys
 
 
-def submit(role, dataset, batch, minutes, generation, upload, worker="a", transport="auto"):
+def submit(role, dataset, batch, minutes, generation, upload, worker="a", transport="auto", queue_minutes=None):
     if worker == "b" and (role != "v2c" or not secondary_available()):
         raise HTTPException(409, "Worker B supports Live V2-C full jobs only.")
     sql = queue.sql_for(worker)
@@ -318,12 +355,17 @@ def submit(role, dataset, batch, minutes, generation, upload, worker="a", transp
         if not gate["enabled"] or generation != gate["generation"]:
             raise queue.Conflict("Turn Kaggle on in Settings and refresh before starting.")
     split = role == "precompute" and stores.cached_engine is not None
+    colab = transport == "colab"
+    if colab and (worker != "a" or role != "v2c" or upload is None or not can_direct):
+        raise HTTPException(409, "Colab needs a V2-C CSV and managed direct access on A.")
+    if colab:
+        batch = min(batch, 64)
     if transport == "auto":
         transport = ("direct" if can_direct else "relay" if role == "v2c" and
                      (worker == "b" or use_relay()) else "manual")
-    elif transport not in ("direct", "relay") or role != "v2c":
+    elif transport not in ("direct", "relay", "colab") or role != "v2c":
         raise HTTPException(422, "Select a V2-C route only for a Live V2-C job.")
-    relay, direct = transport == "relay", transport == "direct"
+    relay, direct = transport == "relay", transport in ("direct", "colab")
     if direct and not can_direct:
         raise HTTPException(409, "Direct RDS is unavailable for this worker. Check the dedicated writer setup.")
     if relay and not secondary_available():
@@ -357,7 +399,7 @@ def submit(role, dataset, batch, minutes, generation, upload, worker="a", transp
     key = uuid4().hex
     fields = dict(id=key, worker=worker, role=role, dataset=dataset, transport=transport,
                   target=queue.fingerprint(target), split=split, batch=batch, minutes=minutes,
-                  queue_minutes=queue.DEFAULT_GPU_WAIT_MINUTES if worker == "a" and not check_only else 30,
+                  queue_minutes=30 if check_only else (queue_minutes or (queue.DEFAULT_GPU_WAIT_MINUTES if worker == "a" else 30)),
                   bytes=size, digest=digest)
     keys = article_keys(stream) if role == "v2c" and not check_only else None
     options = {"worker": worker} if worker == "b" else {}
@@ -374,6 +416,9 @@ def submit(role, dataset, batch, minutes, generation, upload, worker="a", transp
         token = secrets.token_hex(32)
         fields["relay_hash"] = hashlib.sha256((("direct:" if direct else "") + token).encode()).digest()
         options["relay"] = (url, token)
+    if colab:
+        from api.kaggle_bundle import build
+        notebook = build(role, key, False, colab_url=url)
     queue.stage(engine, fields, stream, generation, worker, keys)
     with queue.tx(engine) as db:
         gate = queue.power(db, worker=worker)
@@ -381,6 +426,9 @@ def submit(role, dataset, batch, minutes, generation, upload, worker="a", transp
     if not gate["enabled"] or gate["generation"] != generation or job["command"] == "stop":
         queue.finish(engine, key, "stopped", provider="NOT_SUBMITTED", worker=worker)
         raise queue.Conflict("Submission cancelled.")
+    if colab:
+        monitor(engine, fields)
+        return dict(id=key, notebook=notebook, pickup_code=token)
     try:
         version = kaggle.submit(role, key, minutes, job=split, check_only=check_only, **options)
     except Exception:

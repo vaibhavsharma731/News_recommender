@@ -1,6 +1,6 @@
 # NewsRec GPU notebooks
 
-Worker A GPU uploads allow two hours for Kaggle to start and claim the CSV. Earlier uploads, Worker B and CPU checks allow 30 minutes. Computation shows the CSV deadline separately from the session limit. Kaggle supplies no GPU start ETA. Expiry blocks pickup. Check Active Events for any remaining queued session.
+Choose CSV pickup limits independently for A and B (30 to 240 minutes, defaults 120 and 30). CPU checks keep 30 minutes. The full job view shows quota, per-device samples when available, heartbeat and phase durations. To receive a browser alert on observed CSV pickup, enable notifications before submitting and leave Computation open. Hidden tabs can delay alerts. Pickup precedes model loading. Computation shows the CSV deadline separately from the session limit. Kaggle supplies no GPU start ETA. Expiry blocks pickup. Check Active Events for any remaining queued session.
 
 Choose one notebook from the row for your pipeline. Each file is self-contained.
 
@@ -87,6 +87,12 @@ If the check fails before claiming the run, the dashboard matches known startup 
 2. Select the pipeline in **Computation → Backend processing → Optional model worker**. Expand **Notebook setup and Colab**. If its private NewsRec notebook already exists, skip **Save setup copy**. Otherwise use that button once to create the notebook. Reserve the three names `newsrec-precomputation`, `newsrec-live` and `newsrec-live-v2c` for this app. Check for existing work under those names first. Open **Private notebook** and grant it access to a Kaggle Secret named `WORKER_TOKEN` with the exact value of `REMOTE_MODEL_TOKEN`. Repeat for each pipeline you plan to run.
 3. Select the pipeline and click **Start model worker**. This enables master power if needed. The defaults are one hour and automatic stop after the job. Wait for any previous full job to release its session first. The server submits the packaged notebook as a new private version and requests T4 hardware. The allowance shows account-wide used, reserved and available GPU hours and the reset in browser local time when the [Kaggle SDK](https://pypi.org/project/kagglesdk/) returns it. The server caches quota for 60 seconds. Scheduling and hardware availability depend on Kaggle.
 4. When the header shows the selected pipeline as **Online**, select a destination database and start the import. A reachable HTTPS API origin in `NEWSREC_DASHBOARD_URL` (defaults to `RENDER_EXTERNAL_URL`) enables direct registration. A laptop without such an origin uses the private Kaggle run logs. Both paths verify the worker's identity before sending the worker token. If startup stalls, check the notebook and its secret access. Cancel queued or unreachable runs in Kaggle.
+
+### Direct Colab to RDS for Live V2-C
+
+For a full Live V2-C CSV on Colab, enable Worker A under Kaggle power on Render. This enables admission without launching Kaggle. In Computation choose Full job, Worker A, Live V2-C, destination and Colab to RDS. Choose batch 64 or smaller and a pickup window long enough for setup. Upload the CSV and prepare the notebook. Download it and copy the private code before refreshing. In Colab use File > Upload notebook, choose a GPU runtime (T4 if offered), run all and enter the code in the hidden prompt. Keep the session open. The generated notebook checks CUDA and runs one import with embedding and entity defaults of 32 and 8. It needs managed direct access and a reachable HTTPS controller. The controller issues temporary RDS access for the runtime IPv4. No user-supplied AWS password, model URL or tunnel is needed.
+
+Monitor progress in Computation. Revoke access if the code is lost or setup fails, then prepare a new upload. A missed pickup, lost heartbeat after three minutes or session timeout triggers cleanup. Revoke access cannot release a Colab GPU. Disconnect and delete the runtime in Colab after finishing or stopping. For checkpoint recovery reuse the same CSV and dataset. The standalone example and paired model worker are separate workflows.
 
 ### Colab setup
 
