@@ -690,63 +690,27 @@ def test_parallel_direct_writer_isolation(client, postgres, dual, monkeypatch, t
             db.exec_driver_sql("DROP FUNCTION newsrec_v2c_admin.rotate_writer_b(text,timestamptz)")
 
 
-def test_aws_processing(client, postgres, dual, monkeypatch):
-    import re
-    import hashlib
-    import numpy as np
-    from datetime import datetime, timezone
-    from unittest.mock import Mock
-    from api import aws_jobs as handler
-    from live_pipline_v2.build import recipe, serialize_row
-    from live_pipline_v2.ingestion import cursor
-
-    monkeypatch.setattr(handler, "monitor", lambda *args: None)
-    cloud = Mock()
-    monkeypatch.setattr(handler, "aws", lambda service: cloud)
-    monkeypatch.setattr(handler, "resources", lambda: ("test-bucket", "role"))
-    monkeypatch.setattr(handler, "capacity", lambda: 0)
-    path = PREFIX + "/aws"
-    assert client.get(path).status_code == 401
-
-    def power(on):
-        return client.post(path+"/power", headers=AUTH, json=dict(enabled=on))
-
-    assert power(True).status_code == 409
-    monkeypatch.setattr(handler, "capacity", lambda: 1)
-    cloud.describe_processing_job.return_value = dict(ProcessingJobStatus="InProgress")
-    url = PREFIX + "/jobs/v2c-relay-aws"
-
-    def start():
-        generation = power(True).json()["generation"]
-        response = client.post(path+"/run", headers=AUTH,
-            data=dict(dataset="v2c", generation=generation),
-            files={"file": ("x.csv", b"articleId,title\naws,News\n")})
-        assert response.is_success, response.text
-        code = cloud.put_object.call_args.kwargs["Body"].decode()
-        compile(code, "main.py", "exec")
-        key = re.search(r"NEWSREC_RELAY_KEY\x22\] = '([a-f0-9]{64})'", code)[1]
-        spec = cloud.create_processing_job.call_args.kwargs
-        assert spec["StoppingCondition"]["MaxRuntimeInSeconds"] == 1800
-        assert key not in str(spec)
-        return {"X-NewsRec-Run":response.json()["job"]["id"], "X-NewsRec-Key":key}
-
-    headers = start()
-    assert dual[0]("a", "aws,Overlap\n").status_code == 409
-    assert power(False).is_success
-    cloud.stop_processing_job.assert_called_once()
-    assert client.post(url+"/claim", headers=headers).status_code == 403
-    cloud.describe_processing_job.return_value = dict(ProcessingJobStatus="Stopped")
-    assert client.get(path, headers=AUTH).json()["job"]["confirmed"]
-    cloud.describe_processing_job.return_value = dict(ProcessingJobStatus="InProgress")
-    headers = start()
-    assert client.post(PREFIX+"/jobs/v2c-ready", headers={**headers, "X-NewsRec-Route":"relay-aws"}).is_success
-    assert client.post(url+"/claim", headers=headers).is_success
-    assert client.post(url+"/tick", headers=headers, json=dict(running=True)).is_success
-    raw = serialize_row(dict(id="aws", title="News", date=datetime.now(timezone.utc),
-                             input_hash="a"*64, embedding=np.ones(384))).encode()
-    assert client.post(url+"/block", headers=headers, content=raw).is_success
-    assert client.post(url+"/publish", headers=headers, json=dict(parts=1, input=1,
-        staged=1, recipe=recipe(), digest=hashlib.sha256(raw).hexdigest())).is_success
-    with cursor(postgres) as cur:
-        cur.execute("SELECT id FROM live_pipline_v2.articles WHERE id='aws'")
-        assert cur.fetchone() == ("aws",)
+def test_manual_kaggle_url(client, monkeypatch):
+    import hmac
+    from live_pipline_v2 import ingestion
+    monkeypatch.delenv("RENDER", raising=False)
+    monkeypatch.setenv("NEWSREC_V2C_ENABLED", "1")
+    monkeypatch.setenv("NEWSREC_V2C_WORKER_URL", "prior")
+    monkeypatch.setattr(gpu, "_manual", {})
+    path = PREFIX + "/manual"
+    body = dict(role="v2c", url="https://sample.trycloudflare.com")
+    assert client.post(path, json=body).status_code == 401
+    assert client.post(path, headers=AUTH, json=dict(role="v2c", url="https://invalid.example")).status_code == 422
+    def proof(url, params, **kwargs):
+        assert kwargs["allow_redirects"] is False
+        message = "kaggle|v2c||" + body["url"] + "|" + params["challenge"]
+        return SimpleNamespace(status_code=200, json=lambda:dict(
+            proof=hmac.digest(b"secret", message.encode(), "sha256").hex()))
+    monkeypatch.setattr(gpu.requests, "get", proof)
+    monkeypatch.setattr(ingestion, "verify_worker", lambda worker: dict(v2c_version=1))
+    assert client.post(path, headers=AUTH, json=body).is_success
+    assert gpu.os.environ["NEWSREC_V2C_WORKER_URL"] == body["url"]
+    assert client.post(path, headers=AUTH, json=dict(role="v2c")).is_success
+    assert gpu.os.environ["NEWSREC_V2C_WORKER_URL"] == "prior"
+    monkeypatch.setenv("RENDER", "true")
+    assert client.post(path, headers=AUTH, json=body).status_code == 403

@@ -12,7 +12,7 @@ import requests
 from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile, Form
 from sqlalchemy.exc import SQLAlchemyError
 from api import kaggle_jobs as jobs
-from api import v2c_direct, v2c_relay, aws_jobs
+from api import v2c_direct, v2c_relay
 from db import kaggle_queue as queue
 from pydantic import BaseModel, Field
 
@@ -26,7 +26,6 @@ router = APIRouter(prefix=PREFIX)
 router.include_router(v2c_relay.router)
 router.include_router(v2c_direct.router)
 admin = [Depends(_authorize)]
-router.include_router(aws_jobs.router, dependencies=admin)
 Role = Literal["precompute", "live", "v2c"]
 TERMINAL = {"ended", "failed", "prepared", "expired"}
 _lock = RLock()
@@ -34,6 +33,7 @@ _runs = {}
 _submitting: set[str] = set()
 _quota_lock = Lock()
 _quota = {}
+_manual = {}
 
 
 class Command(BaseModel):
@@ -307,6 +307,38 @@ def header(activity: bool = False):
     return visible
 
 
+class ManualWorker(BaseModel):
+    role: Role
+    url: str | None = Field(None, pattern=r"^https://[a-z0-9-]{1,63}\.trycloudflare\.com$")
+
+
+@router.post("/manual", dependencies=admin)
+def manual_worker(body: ManualWorker):
+    """Attach a standalone Kaggle tunnel to the laptop process only."""
+    if os.getenv("RENDER"):
+        raise HTTPException(403, "Choose the local backend first.")
+    role = body.role
+    with _lock:
+        if control.busy(role) or _submitting or (_runs.get(role, {}).get("state") not in TERMINAL | {None}):
+            raise HTTPException(409, "Wait for this pipeline to finish.")
+        if not body.url:
+            if role in _manual:
+                release(_manual.pop(role))
+            return {"attached": False}
+        if role in _manual:
+            raise HTTPException(409, "Disconnect the current URL first.")
+        if not enabled(role) or not config.REMOTE_MODEL_TOKEN:
+            raise HTTPException(409, "Enable this pipeline and configure REMOTE_MODEL_TOKEN locally.")
+        worker = dict(provider="kaggle", role=role, run="", url=body.url)
+        try:
+            verify_pair(worker, body.url)
+            worker["prior"] = install(worker, body.url)
+        except Exception:
+            raise HTTPException(422, "Check the tunnel, pipeline and matching WORKER_TOKEN in Kaggle.") from None
+        _manual[role] = worker
+        return {"attached": True}
+
+
 @router.get("", dependencies=admin)
 def dashboard():
     roles = {}
@@ -316,7 +348,7 @@ def dashboard():
             info = {k: r[k] for k in ("provider", "state", "message", "metrics", "started", "seen",
                     "provider_state", "events", "ended", "startup", "version", "auto_stop", "minutes", "prepare") if k in r}
             link = "https://www.kaggle.com/code/" + kaggle.owner() + "/" + kaggle.slug(role)
-            roles[role] = dict(info, **control.snapshot(role), enabled=enabled(role),
+            roles[role] = dict(info, **control.snapshot(role), enabled=enabled(role), manual=role in _manual,
                                notebook=link if kaggle.owner() else None, name=kaggle.NOTEBOOKS[role][2])
     return dict(roles=roles, power=jobs.status(True), submitting="a" in _submitting, submitting_b="b" in _submitting,
                 kaggle=kaggle.configured(), secret=bool(config.REMOTE_MODEL_TOKEN),
@@ -345,6 +377,8 @@ def command(body: Command):
             else:
                 r.update(auto_stop=body.auto_stop)
             return {"accepted": True}
+        if action != "download" and role in _manual:
+            raise HTTPException(409, "Disconnect the manual model URL first.")
         if action != "download" and _submitting:
             raise HTTPException(409, "Wait for Kaggle CSV submission to finish.")
         if action == "start" or (action in ("prepare", "colab") and jobs.full()):

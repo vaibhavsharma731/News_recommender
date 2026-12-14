@@ -1,6 +1,6 @@
 # Project file catalog
 
-355 application, operations, research, configuration and local artifact paths.
+353 application, operations, research, configuration and local artifact paths.
 Paths are relative to the project root. The catalog omits the navigator itself. The lookup can enumerate installed dependencies, model caches, bytecode and Git internals by filename with --files and --all-files.
 
 ## Repository root
@@ -57,11 +57,10 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | --- | --- |
 | api/__init__.py | Python package initializer. |
 | api/admin_routes.py | Protected operational controls for the NewsRec deployment. |
-| api/aws_jobs.py | AWS GPU SageMaker V2-C power, quota, timed CSV submissions, stop and release checks. |
 | api/dataset_routes.py | Dataset management REST API routes. |
 | api/editor_routes.py | Editor endpoints, Live CSV ingestion, manual publication, preprocessing and entity backfill. |
-| api/gpu_routes.py | Notebook controls, explicit Start power opt-in, A/B transport selection, release checks and model-worker exclusion, verified pairing and header states. |
-| api/kaggle_bundle.py | SageMaker bootstrap and private Python 3 job notebook, reviewed sources, pre-install stop check, direct database secrets or one-job HTTPS access. |
+| api/gpu_routes.py | Local manual Kaggle URL pairing, notebook controls, explicit Start power opt-in, A/B transport selection, release checks and model-worker exclusion, verified pairing and header states. |
+| api/kaggle_bundle.py | Private Python 3 job notebook, reviewed sources, pre-install stop check, direct database secrets or one-job HTTPS access. |
 | api/kaggle_jobs.py | Kaggle A/B CSV and CPU check admission, article ID checks, managed direct and HTTPS routing, monitoring and cleanup. |
 | api/kaggle_provider.py | Kaggle SDK adapter for separate private A/B notebooks, GPU and CPU runs, quota, downloads and fixed log diagnostics. |
 | api/model_routes.py | Process-wide model controls for the NewsRec web application. |
@@ -70,7 +69,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | api/server.py | API assembly, database and V2-C availability, Reader recommendations and per-pipeline serving instrumentation. |
 | api/store_routing.py | Select the physical database before opening a session, including on worker threads. |
 | api/v2c_direct.py | NEWSREC_KAGGLE_V2C_DIRECT single-use job access, pre-install checks, independent PostgreSQL writers, checkpoint grants and shared IP cleanup. |
-| api/v2c_relay.py | AWS and A/B job-scoped V2-C HTTPS access, staged row ownership checks and serialized publication. |
+| api/v2c_relay.py | A/B job-scoped V2-C HTTPS access, staged row ownership checks and serialized publication. |
 
 ## api/recommendations
 
@@ -196,7 +195,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | db/dataset_repository.py | DatasetRepository — CRUD and schema isolation manager for NewsRec datasets. |
 | db/entities.py | Versioned entity persistence for Live datasets. |
 | db/job_cancel.py | Cached ingestion cancellation and per-job inference activity. |
-| db/kaggle_queue.py | Kaggle A/B and AWS GPU power, runs, claims, article ID reservations, temporary CSV and relay payloads and shutdown. |
+| db/kaggle_queue.py | A/B power, runs, claims, article ID reservations, temporary CSV and relay payloads and shutdown. |
 | db/live_bm25.py | Optional per-live-schema BM25 statistics. The existing GIN index nominates candidates. |
 | db/live_readiness.py | Warm live search pages without loading a corpus or model into Python. |
 | db/models.py | SQLAlchemy ORM models for news articles, precomputed recommendations, and ingestion jobs. |
@@ -209,7 +208,6 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 
 | Path | Contents |
 | --- | --- |
-| deploy/aws_gpu.py | Provision the private processing input bucket, execution role and Render IAM policy in Mumbai. |
 | deploy/build_colab.py | Generate three standalone Colab notebooks with optional dashboard workers. |
 | deploy/build_kaggle_v2c.py | Generate the authenticated Live V2-C notebook from the Live worker. |
 | deploy/install-render.sh | Serving dependencies and optional CPU model installation. |
@@ -311,7 +309,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/js/archive_navigator.js | Date, filter and pagination state within a dataset archive. |
 | frontend/js/editor.js | Data tab routing, backend pipeline and dataset selection, CSV upload, Live publication, preprocessing and job polling. |
 | frontend/js/evaluator.js | Recommendation evaluation cards and comparison interactions. |
-| frontend/js/gpu.js | AWS GPU and Kaggle A/B power, full-job panels, staging progress, saved and reused V2-C rows, independent Computation selectors, per-worker V2-C routes and checks, cancel links, release verification, controls, quota and header. |
+| frontend/js/gpu.js | Local manual Kaggle tunnel attachment, Kaggle A/B power, full-job panels, staging progress, saved and reused V2-C rows, independent Computation selectors, per-worker V2-C routes and checks, cancel links, release verification, controls, quota and header. |
 | frontend/js/hero.js | Hero panel and its data rendering. |
 | frontend/js/hybrid_lab.js | Live retrieval controls, entity defaults and overrides, coverage, timings and ranking evidence. |
 | frontend/js/monitoring.js | Visible-page polling, API resources, stale readings, history, run details, Reader latency and storage. |
@@ -487,7 +485,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | tests/test_frontend_layout_structure.py | Regression coverage includes test_editor_and_admin_controls_have_distinct_parents. |
 | tests/test_gpu_control.py | Notebook pairing, Kaggle adapter contract, controls and checkpoint tests. |
 | tests/test_industrial_live_pipeline.py | Regression coverage includes test_recommendation_cache_ttl_and_hits, test_industrial_hybrid_candidate_retrieval. |
-| tests/test_kaggle_jobs.py | AWS GPU and A/B power, CSV reservations, direct writer isolation, concurrent publication, CPU checks, stop races, packaging and release tests. |
+| tests/test_kaggle_jobs.py | Manual Kaggle URL validation, A/B power, CSV reservations, direct writer isolation, concurrent publication, CPU checks, stop races, packaging and release tests. |
 | tests/test_live_cache_invalidation.py | Regression coverage includes test_failed_partial_ingestion_invalidates_recommendation_cache, test_runtime_invalidation_clears_recommendation_cache. |
 | tests/test_live_csv_batch_validation.py | Regression coverage includes test_old_ui_batch_is_accepted_and_bounded. |
 | tests/test_live_csv_upload_e2e.py | Regression coverage includes test_live_csv_upload_and_status. |

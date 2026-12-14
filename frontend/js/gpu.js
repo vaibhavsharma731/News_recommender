@@ -89,10 +89,9 @@ window.GpuDesk = (() => {
   }
 
   async function api(path, body) {
-    const upload = typeof FormData !== 'undefined' && body instanceof FormData;
     const res = await fetch(url() + path, {method: body ? 'POST' : 'GET',
-      headers: {'X-Admin-Token': token(), ...(body && !upload ? {'Content-Type': 'application/json'} : {})},
-      body: upload ? body : body && JSON.stringify(body), cache: 'no-store', signal: AbortSignal.timeout(upload ? 300000 : 26000)});
+      headers: {'X-Admin-Token': token(), ...(body ? {'Content-Type': 'application/json'} : {})},
+      body: body && JSON.stringify(body), cache: 'no-store', signal: AbortSignal.timeout(26000)});
     if (!res.ok) {
       const message = (await res.json().catch(() => ({}))).detail;
       throw new Error(typeof message === 'string' ? message : 'Notebook controls unavailable on this backend.');
@@ -558,8 +557,48 @@ window.GpuDesk = (() => {
 
   const hostName = () => report?.render ? 'Render' : ConnectionManager.usesLaptop() ? 'Laptop' : 'Connected backend';
 
+  let manualRole, attaching = false;
+  function drawManual(id, r) {
+    el('manual').hidden = !r || report.render || !token();
+    if (el('manual').hidden) return;
+    if (manualRole !== id) {
+      manualRole = id;
+      el('manual-url').value = '';
+      text('manual-result', '');
+    }
+    text('manual-label', roles[id] + ' · Kaggle remote model URL');
+    text('manual-action', r.manual ? 'Disconnect' : 'Connect');
+    el('manual-url').disabled = r.manual || attaching;
+    el('manual-action').disabled = attaching || running(r) || !!r.jobs.length;
+    text('manual-help', r.manual ? 'URL attached for this local session. Disconnect restores the previous model. Stop the notebook in Kaggle to release the GPU.' :
+      'Run the standalone ' + roles[id] + ' Kaggle notebook with a matching WORKER_TOKEN. Paste the HTTPS tunnel URL here. Your laptop handles the CSV and database.');
+  }
+
+  el('manual-action').onclick = async () => {
+    const id = backendRole(), r = report?.roles[id];
+    if (!r || attaching) return;
+    const url = el('manual-url').value.trim().replace(/\/+$/, '');
+    if (!r.manual && !url) return text('manual-result', 'Paste the notebook tunnel URL first.');
+    attaching = true;
+    drawManual(id, r);
+    text('manual-result', r.manual ? 'Disconnecting…' : 'Verifying notebook…');
+    try {
+      await api('/manual', {role:id, url:r.manual ? null : url});
+      if (id === backendRole()) {
+        el('manual-url').value = '';
+        text('manual-result', r.manual ? 'Disconnected.' : 'Notebook verified.');
+      }
+    } catch (e) {
+      if (id === backendRole()) text('manual-result', e.message);
+    } finally {
+      attaching = false;
+      await refresh();
+    }
+  };
+
   function drawBackend() {
     const id = backendRole(), r = report?.roles[id];
+    drawManual(id, r);
     byId('backend-tab-name').textContent = hostName();
     byId('backend-host').textContent = hostName().toUpperCase();
     const dest = id === 'v2c' ? byId('backend-v2c-dataset').value : byId(id === 'live' ? 'live-active-dataset-select' : 'editor-active-dataset-select').value;
@@ -570,7 +609,7 @@ window.GpuDesk = (() => {
     const job = r?.jobs.find(item => item.dataset === dest) || r?.jobs[0];
     const sample = job || (r?.last && r.last.dataset === dest ? r.last : null);
     byId('backend-state').textContent = !r ? (token() ? disconnected ? 'Status unavailable' : 'Checking status' : 'Controls locked')
-      : job ? stateName(job.state) : running(r) && !r.prepare ? 'Worker · ' + stateName(r.state) : 'Idle';
+      : job ? stateName(job.state) : running(r) && !r.prepare ? 'Worker · ' + stateName(r.state) : r?.manual ? 'Manual URL attached' : 'Idle';
     byId('backend-progress').hidden = !sample;
     if (!sample) return;
     const {processed, total, batches, elapsed} = sample;
@@ -600,7 +639,7 @@ window.GpuDesk = (() => {
     el('pick').disabled = false;
     el('confirm').disabled = changing;
     const occupied = busyB() || busy || uploading || changing || report.submitting || alive(report.power?.job);
-    const blocked = occupied || active || job || !r.enabled || !report.secret;
+    const blocked = r.manual || occupied || active || job || !r.enabled || !report.secret;
     const stopping = Object.values(report.roles).some(item => item.state === 'stopping');
     const powerKnown = report.power?.enabled != null && !report.power.error;
     const managed = active && !r.prepare && r.state !== 'stopping';
@@ -608,7 +647,7 @@ window.GpuDesk = (() => {
     const saving = job?.state === 'saving';
     const device = r.metrics?.devices || [];
     const allowed = {download: true, colab: !blocked && report.callback, start: !blocked && report.kaggle && powerKnown && !stopping,
-      prepare: !occupied && !active && !job && (report.power?.full || !blocked) && report.kaggle, auto: managed, stop: managed && !job, pause: job && !paused && !saving,
+      prepare: !r.manual && !occupied && !active && !job && (report.power?.full || !blocked) && report.kaggle, auto: managed, stop: managed && !job, pause: job && !paused && !saving,
       resume: paused, 'save-stop': job && !saving};
     el('model-controls').querySelectorAll('[data-gpu]').forEach(b => { b.disabled = busy || !allowed[b.dataset.gpu]; });
     el('auto').disabled = busy || (active && !managed);
@@ -627,7 +666,7 @@ window.GpuDesk = (() => {
       : id === 'v2c' && report.power.v2c_relay
       ? 'For V2-C, turn on master power and open Computation → Full Kaggle job. Render handles database access. Only a separate model worker needs WORKER_TOKEN.'
       : 'For full jobs, enable NEWSREC_KAGGLE_DATABASE_URL in the private notebook’s Secrets. Split precompute also needs NEWSREC_KAGGLE_CACHED_DATABASE_URL. Only model workers need WORKER_TOKEN.');
-    text('start-hint', !powerKnown ? 'Cannot verify master power. Check the database connection.' :
+    text('start-hint', r.manual ? 'Use the CSV controls below. No managed worker start is needed.' : !powerKnown ? 'Cannot verify master power. Check the database connection.' :
       busyB() || alive(report.power.job) || report.submitting || uploading ? 'Wait for the full CSV job to close before starting a worker.' :
       active && r.prepare ? 'Saving setup only. This does not connect a worker.' :
       active && r.state === 'ready' ? 'Worker verified. Select the destination and CSV below.' :
@@ -643,7 +682,7 @@ window.GpuDesk = (() => {
       : !report.callback ? 'Standalone downloads work now. For automatic pairing, set NEWSREC_DASHBOARD_URL to this backend’s public HTTPS address.'
       : 'Pair & download connects ' + r.name + ' automatically after you run the cells with WORKER_TOKEN. No worker URL to paste.');
     text('state', roles[id] + ' · ' + (active && !r.prepare ? (providers[r.provider] || 'GPU') + ' · ' : '') +
-      (r.prepare ? 'Setup' : stateName(r.state)));
+      (r.manual ? 'Manual Kaggle URL attached' : r.prepare ? 'Setup' : stateName(r.state)));
     el('state').dataset.active = r.state === 'ready' && !r.prepare ? 'yes' : 'no';
     text('device', device.map(d => d.name + ' · ' + d.used + '/' + d.total + ' MiB' +
       (d.usage == null ? '' : ' · ' + d.usage + '%')).join(' / ') || '—');
@@ -673,84 +712,6 @@ window.GpuDesk = (() => {
   }
 
   let revision = 0;
-  const gpu = id => byId('aws-' + id);
-  let awsState, sending = false, awsRevision = 0, targetKey;
-  function awsError(message) {
-    gpu('error').textContent = gpu('alert').textContent = message;
-  }
-
-  function renderAws() {
-    const data = awsState, job = data?.job, active = job && !job.confirmed;
-    const on = data?.enabled, ready = on && data.quota > 0 && !active && !sending;
-    const quota = data?.quota == null ? 'Quota unavailable' : data.quota === 0
-      ? 'Waiting for AWS GPU quota · L-2F1EB012' : 'GPU quota ' + data.quota;
-    const phase = job?.command === 'stop' ? 'Shutdown requested' : job?.metrics.phase || 'Provisioning';
-    gpu('health').textContent = gpu('state').textContent = !data ? 'AWS status unavailable' :
-      [on ? 'On' : 'Off', quota, active ? phase + ' · ' + data.provider : 'No active job'].join(' · ');
-    gpu('power').textContent = on ? 'Turn off' : active ? 'Retry shutdown' : 'Turn on';
-    gpu('power').disabled = !data || (!on && !active && !data.quota);
-    gpu('stop').disabled = !active && !sending;
-    const targets = report?.power?.targets?.v2c || [];
-    const key = JSON.stringify(targets);
-    if (key !== targetKey) {
-      const old = gpu('target').value;
-      gpu('target').replaceChildren(new Option(targets.length ? 'Choose database' : 'No V2-C database', ''),
-        ...targets.map(t => new Option(t.name + ' · ' + t.id, t.id)));
-      if (targets.some(t => t.id === old)) gpu('target').value = old;
-      else if (targets.length === 1) gpu('target').value = targets[0].id;
-      targetKey = key;
-    }
-    for (const id of ['file','batch','minutes','target']) gpu(id).disabled = !ready;
-    gpu('run').disabled = !ready || !gpu('file').files?.length || !gpu('target').value;
-    gpu('progress').textContent = sending ? 'Uploading and requesting server…' : job ?
-      [job.dataset, new Date(job.created).toLocaleString(), job.minutes + ' min limit',
-       (job.metrics.processed || 0) + ' processed', job.result, job.provider].filter(Boolean).join(' · ') : '';
-  }
-
-  async function syncAws(path = '', body) {
-    const version = ++awsRevision, current = generation;
-    try {
-      const result = await api('/aws' + path, body);
-      if (version !== awsRevision || current !== generation) return;
-      awsState = result;
-      if (body) awsError('');
-      if (path === '/run') gpu('file').value = '';
-    } catch (error) {
-      if (version !== awsRevision || current !== generation) return;
-      if (!body) awsState = null;
-      awsError(error.message);
-    } finally {
-      if (path === '/run') sending = false;
-      if (open && current === generation) renderAws();
-    }
-  }
-
-  if (gpu('panel')) {
-    gpu('open').onclick = () => openData('aws');
-    gpu('settings').onclick = async () => {
-      await window.setAppRole('admin');
-      gpu('panel').scrollIntoView({block:'center'});
-    };
-    gpu('file').onchange = gpu('target').onchange = renderAws;
-    gpu('power').onclick = () => syncAws('/power', {enabled:!awsState.enabled &&
-      !(awsState.job && !awsState.job.confirmed)});
-    gpu('stop').onclick = () => syncAws('/power', {enabled:false});
-    gpu('run').onclick = () => {
-      const minutes = gpu('minutes').value;
-      if (!window.confirm('Start one paid AWS GPU for up to ' + minutes + ' minutes for ' +
-          gpu('target').value + '?')) return;
-      const form = new FormData();
-      form.append('file', gpu('file').files[0]);
-      form.append('dataset', gpu('target').value);
-      form.append('batch', gpu('batch').value);
-      form.append('minutes', minutes);
-      form.append('generation', awsState.generation);
-      sending = true;
-      renderAws();
-      syncAws('/run', form);
-    };
-  }
-
   async function refresh() {
     clearTimeout(timer);
     if (!open || !token()) return;
@@ -763,7 +724,6 @@ window.GpuDesk = (() => {
       disconnected = false;
       if (alive(next.power?.job) && csvRole() !== next.power.job.role) chooseCsv(next.power.job.role);
       report = next;
-      if (!sending && gpu('panel')?.tagName) syncAws();
       draw();
       quota();
     } catch (err) {
@@ -796,7 +756,7 @@ window.GpuDesk = (() => {
     } finally {
       if (current === generation && requestId === revision && open) {
         clearTimeout(timer);
-        timer = setTimeout(refresh, (awsState?.job && !awsState.job.confirmed) || busyB() || alive(report?.power?.job) || report && Object.values(report.roles).some(r => running(r) || r.jobs.length) ? 3500 : 18000);
+        timer = setTimeout(refresh, busyB() || alive(report?.power?.job) || report && Object.values(report.roles).some(r => running(r) || r.jobs.length) ? 3500 : 18000);
       }
     }
   }
@@ -836,11 +796,6 @@ window.GpuDesk = (() => {
     if (open) refresh();
     else {
       report = null;
-      awsState = null;
-      if (gpu('panel')?.tagName) {
-        gpu('file').value = '';
-        renderAws();
-      }
       hideSecondary();
       drawBackend();
       lastQuota = 0;

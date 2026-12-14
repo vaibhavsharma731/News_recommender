@@ -206,3 +206,7 @@ For a future live check, use the selected backend's read-only status, dataset an
 ## 2026-12-14 AWS GPU setup
 
 Verified the private bucket, controller permissions by IAM simulation, and a pending Mumbai processing quota request for one server. A simulated processing job exercised real disposable PostgreSQL, overlapping ID rejection, shutdown, relay claims and publication. AWS opened a support case. Render revision b666c96 served the matching dashboard HTML, scripts and styles. The AWS endpoint returned 401 without admin authorization and 200 with it, power off, no job and quota zero. No paid GPU runtime or throughput verified.
+
+## 2026-12-14 AWS GPU retirement
+
+Removed the AWS Processing integration, empty bootstrap bucket, execution role and dedicated controller policy after confirming no jobs. RDS remained available. The quota support case was still open. A quota alone does not launch compute. Standalone Kaggle attachment uses the local backend.
