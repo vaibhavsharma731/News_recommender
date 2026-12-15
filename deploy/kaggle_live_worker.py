@@ -21,8 +21,10 @@ subprocess.check_call([sys.executable, "-m", "pip", "install", "-q",
                        "fastapi", "uvicorn", "sentence-transformers"])
 try:
     import gliner  # noqa: F401
+    import sentencepiece  # noqa: F401
 except Exception:
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "gliner==0.2.30"])
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "--upgrade",
+                           "gliner==0.2.30", "sentencepiece", "protobuf"])
 import numpy as np, torch, uvicorn
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel

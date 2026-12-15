@@ -24,9 +24,12 @@ def notebook():
         ("ranking stays in PostgreSQL GIN/BM25", "ranking runs on the V2-C API"),
         ('''try:
     import gliner  # noqa: F401
+    import sentencepiece  # noqa: F401
 except Exception:
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "gliner==0.2.30"])''',
-         '''subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "gliner==0.2.30", "sentencepiece"])'''),
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "--upgrade",
+                           "gliner==0.2.30", "sentencepiece", "protobuf"])''',
+         '''subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "--upgrade",
+                       "gliner==0.2.30", "sentencepiece", "protobuf"])'''),
         ("return m.batch_predict_entities(", "return m.inference("),
         ("CUDA = torch.cuda.is_available()", '''TOKEN = TOKEN.strip()
 if not TOKEN:

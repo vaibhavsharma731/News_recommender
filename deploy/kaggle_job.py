@@ -73,11 +73,11 @@ def install(role, stop):
     packages = ["python-multipart", "fastapi>=0.115", "uvicorn", "boto3",
                 "sentence-transformers>=3.0.0"]
     if role != "precompute":
-        packages += ["gliner==0.2.30", "sentencepiece"]
+        packages += ["gliner==0.2.30", "sentencepiece", "protobuf"]
     env = {key: value for key, value in os.environ.items()
            if key in {"HOME", "PATH", "LANG", "LD_LIBRARY_PATH", "TMPDIR", "VIRTUAL_ENV"}}
     deadline = monotonic() + 240
-    with subprocess.Popen([sys.executable, "-m", "pip", "install", "-q", *packages], env=env) as proc:
+    with subprocess.Popen([sys.executable, "-m", "pip", "install", "-q", "--upgrade", *packages], env=env) as proc:
         while proc.poll() is None:
             if stop.wait(.25) or monotonic() >= deadline:
                 proc.kill()
