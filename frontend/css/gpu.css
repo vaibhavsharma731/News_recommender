@@ -110,3 +110,8 @@
 .gpu-pill::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .gpu-pill[data-active=yes] { background: color-mix(in srgb, #128369 14%, transparent); color: #0e6b55; }
 .gpu-pill[data-active=other] { background: color-mix(in srgb, #b46609 14%, transparent); color: #8c4f06; }
+.gpu-log-box { margin: 0; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border-color); background: color-mix(in srgb, var(--ink-primary) 4%, transparent); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .76rem; line-height: 1.5; max-height: 180px; overflow-y: auto; white-space: pre-wrap; }
+.gpu-log-box:empty { display: none; }
+#gpu-c-run-bar { width: 100%; height: 9px; accent-color: var(--signal); }
+.kg-colab-details { display: grid; gap: 12px; }
+.kg-colab-details summary { cursor: pointer; font-weight: 700; font-size: .85rem; color: var(--ink-secondary); }

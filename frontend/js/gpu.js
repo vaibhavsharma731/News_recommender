@@ -449,22 +449,140 @@ window.GpuDesk = (() => {
   };
 
   const colabRole = () => el('c-role').value;
+  const destSelectFor = id => byId(id === 'v2c' ? 'backend-v2c-dataset' : id === 'live' ? 'live-active-dataset-select' : 'editor-active-dataset-select');
+  const urlLogs = [];
+  let lastUrlSig = '', urlUploading = false;
+  function urlLog(msg) {
+    const stamp = new Date().toLocaleTimeString([], {hour12: false});
+    urlLogs.push(`[${stamp}] ${msg}`);
+    if (urlLogs.length > 50) urlLogs.shift();
+    if (el('c-run-log')) el('c-run-log').textContent = urlLogs.join('\n');
+  }
+  function syncUrlDest(id) {
+    const src = destSelectFor(id), dst = el('c-dest');
+    if (!src || !dst) return '';
+    const opts = Array.from(src.options || []);
+    const sig = id + ':' + opts.map(o => o.value + '=' + o.textContent).join('|');
+    if (dst.dataset.sig !== sig) {
+      dst.replaceChildren(...opts.map(o => new Option(o.textContent, o.value)));
+      dst.dataset.sig = sig;
+    }
+    if (src.value && dst.value !== src.value) dst.value = src.value;
+    dst.disabled = !opts.length || (opts.length === 1 && !opts[0].value);
+    return dst.value || '';
+  }
   function drawColabModel() {
-    const r = report?.roles[colabRole()], attached = r?.manual_provider === 'colab';
+    const id = colabRole(), r = report?.roles[id], attached = Boolean(r?.manual);
+    const provSelect = el('c-provider');
+    if (attached && provSelect) provSelect.value = r.manual_provider || 'kaggle';
+    const prov = attached ? (r.manual_provider || 'kaggle') : (provSelect?.value || 'kaggle');
     const reason = !r || !token() ? 'Unlock System Settings to connect.' : report.render ? 'Switch the backend to Laptop to attach a URL.'
-      : r.manual && !attached ? 'Disconnect the existing model in Backend processing first.'
       : running(r) || r.jobs.length ? 'Wait for this pipeline to finish.'
       : !attached && !report.secret ? 'Set REMOTE_MODEL_TOKEN on the laptop and restart the backend.'
       : !attached && !r.enabled ? 'Enable this pipeline on the laptop first.' : '';
-    text('c-state', reason || (attached ? 'Verified URL attached for ' + roles[colabRole()] + '. Disconnect the runtime in Colab when finished.'
-      : 'Laptop handles the CSV and database. The remote runtime handles inference.'));
+    if (el('c-pill')) {
+      el('c-pill').textContent = attached ? providers[prov] + ' · Connected' : 'Offline';
+      el('c-pill').dataset.active = attached ? 'yes' : 'no';
+    }
+    if (el('c-notebook')) el('c-notebook').textContent = nbPath(prov, id);
+    text('c-state', reason || (attached ? providers[prov] + ' URL connected for ' + roles[id] + '. Select database, batch & CSV below to run live.'
+      : 'Laptop handles the CSV and database. ' + providers[prov] + ' handles model inference.'));
+    if (provSelect) provSelect.disabled = attached || attaching;
     el('c-role').disabled = attaching;
-    el('c-download').disabled = !r || !token();
+    el('c-download').disabled = !r || !token() || prov !== 'colab';
     el('c-url').disabled = !!reason || attached || attaching;
     el('c-connect').disabled = !!reason || attaching;
     text('c-connect', attaching ? 'Checking...' : attached ? 'Disconnect' : 'Connect');
     el('c-use').disabled = !attached || !!reason || attaching;
+
+    const dest = syncUrlDest(id);
+    if (el('c-run-batch')) el('c-run-batch').disabled = id === 'precompute' || urlUploading || !!r?.jobs?.length;
+    if (el('c-run-file')) el('c-run-file').disabled = !r || report?.render || !token() || urlUploading || !!r?.jobs?.length;
+    if (el('c-run-btn')) el('c-run-btn').disabled = !r || report?.render || !token() || !dest || !el('c-run-file')?.files?.length || urlUploading || !!r?.jobs?.length;
+
+    const job = r?.jobs.find(item => item.dataset === dest) || r?.jobs[0];
+    const sample = job || (r?.last && r.last.dataset === dest ? r.last : null);
+    if (el('c-run-panel')) el('c-run-panel').hidden = !sample && !urlLogs.length;
+    if (sample) {
+      const {processed, total, batches, elapsed} = sample;
+      const paused = ['paused', 'pausing'].includes(sample.state);
+      const phaseText = [!job && 'Last job', roles[id], sample.dataset, stateName(sample.state), sample.phase].filter(Boolean).join(' · ');
+      if (el('c-run-phase')) el('c-run-phase').textContent = phaseText;
+      if (el('c-run-time')) el('c-run-time').textContent = [seconds(elapsed) + ' elapsed',
+        elapsed > 0 && processed > 0 && (processed / elapsed).toFixed(1) + ' articles/s',
+        sample.reused > 0 && sample.reused + ' reused'].filter(Boolean).join(' · ');
+      const bar = el('c-run-bar');
+      if (bar) {
+        bar.hidden = !job && !total;
+        bar.max = total || 1;
+        if (total) bar.value = processed || 0;
+        else bar.removeAttribute('value');
+      }
+      if (el('c-run-count')) el('c-run-count').textContent = (processed ?? 0) + (total ? ' / ' + total : '') + ' articles · ' + batches + ' batches';
+      const sig = `${sample.state}|${sample.phase}|${batches}|${processed}`;
+      if (sig !== lastUrlSig) {
+        lastUrlSig = sig;
+        urlLog(`${phaseText} (${processed ?? 0}${total ? '/' + total : ''} articles, ${batches} batches, ${seconds(elapsed)})`);
+      }
+      if (el('c-run-pause')) {
+        el('c-run-pause').hidden = !job;
+        el('c-run-pause').textContent = paused ? 'Resume' : 'Pause';
+        el('c-run-pause').disabled = busy || r.jobs.some(item => item.state === 'saving');
+      }
+      if (el('c-run-stop')) {
+        el('c-run-stop').hidden = !job;
+        el('c-run-stop').disabled = busy || r.jobs.some(item => item.state === 'saving');
+      }
+    } else {
+      if (el('c-run-pause')) el('c-run-pause').hidden = true;
+      if (el('c-run-stop')) el('c-run-stop').hidden = true;
+    }
   }
+  if (el('c-provider')) el('c-provider').onchange = () => { text('c-result', ''); drawColabModel(); };
+  if (el('c-dest')) el('c-dest').onchange = () => {
+    const src = destSelectFor(colabRole());
+    if (src) { src.value = el('c-dest').value; src.onchange?.(); }
+    drawColabModel();
+  };
+  if (el('c-run-file')) el('c-run-file').onchange = () => drawColabModel();
+  if (el('c-run-pause')) el('c-run-pause').onclick = () => api('', {role: colabRole(), action: el('c-run-pause').textContent === 'Resume' ? 'resume' : 'pause'}).then(refresh).catch(e => text('c-result', e.message));
+  if (el('c-run-stop')) el('c-run-stop').onclick = () => api('', {role: colabRole(), action: 'save-stop'}).then(refresh).catch(e => text('c-result', e.message));
+  if (el('c-run-btn')) el('c-run-btn').onclick = async () => {
+    const id = colabRole(), dest = el('c-dest')?.value, file = el('c-run-file')?.files?.[0];
+    const batch = el('c-run-batch')?.value || '64';
+    if (!dest || !file || urlUploading) return;
+    urlUploading = true;
+    text('c-result', '');
+    urlLog(`Starting ${roles[id]} on "${dest}" (batch ${batch})…`);
+    drawColabModel();
+    try {
+      const base = ConnectionManager.apiBase();
+      let res;
+      if (id === 'v2c') {
+        res = await fetch(`${base}/v2c/compute?dataset=${encodeURIComponent(dest)}&refresh_only=false&batch_size=${encodeURIComponent(batch)}`, {
+          method: 'POST', body: file, headers: {'Content-Type': 'text/csv', 'X-NewsRec-Compute': 'v2c'},
+        });
+      } else {
+        const form = new FormData();
+        form.append('file', file);
+        const ep = id === 'live' ? `/db/upload-live-csv?dataset=${encodeURIComponent(dest)}&batch_size=${encodeURIComponent(batch)}`
+          : `/db/upload-csv?dataset=${encodeURIComponent(dest)}`;
+        res = await fetch(base + ep, {method: 'POST', body: form});
+      }
+      if (!res.ok) {
+        const msg = (await res.json().catch(() => ({}))).detail;
+        throw new Error(typeof msg === 'string' ? msg : `Upload failed (${res.status})`);
+      }
+      urlLog(`Job accepted for ${roles[id]} in "${dest}".`);
+      await refresh();
+    } catch (err) {
+      text('c-result', err.message);
+      urlLog(`Error: ${err.message}`);
+    } finally {
+      urlUploading = false;
+      drawColabModel();
+    }
+  };
   el('c-role').onchange = () => { el('c-url').value = ''; text('c-result',''); drawColabModel(); };
   el('c-use').onclick = () => openData('backend', colabRole());
   el('c-download').onclick = async () => {
@@ -480,17 +598,19 @@ window.GpuDesk = (() => {
   };
   el('c-connect').onclick = async () => {
     if (el('c-connect').disabled) return;
-    const role = colabRole(), disconnect = report.roles[role].manual_provider === 'colab';
+    const role = colabRole(), r = report?.roles[role], disconnect = Boolean(r?.manual);
+    const prov = disconnect ? (r.manual_provider || 'kaggle') : (el('c-provider')?.value || 'kaggle');
     const url = el('c-url').value.trim().replace(/\/+$/, '');
     if (!disconnect && !url) return text('c-result','Paste your HTTPS model URL first.');
     attaching = true;
     text('c-result','');
     drawColabModel();
     try {
-      await api('/manual', {role, provider:'colab', url:disconnect ? null : url});
+      await api('/manual', {role, provider: prov, url: disconnect ? null : url});
       el('c-url').value = '';
+      urlLog(disconnect ? `Disconnected ${providers[prov]} URL for ${roles[role]}.` : `Connected ${providers[prov]} URL for ${roles[role]}.`);
       await refresh();
-    } catch (err) { text('c-result', err.message); }
+    } catch (err) { text('c-result', err.message); urlLog(`Connection error: ${err.message}`); }
     finally { attaching = false; drawBackend(); }
   };
 

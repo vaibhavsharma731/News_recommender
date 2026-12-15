@@ -742,62 +742,107 @@
               <span>Run a full CSV job on a Kaggle GPU.</span>
             </button>
             <button type="button" id="data-colab-tab" aria-controls="colab-data" aria-pressed="false">
-              <strong>Google Colab</strong>
-              <span>Connect a model URL to your laptop or run a V2-C notebook.</span>
+              <strong>URL</strong>
+              <span>Connect a Kaggle or Colab GPU link, pick pipeline &amp; database, and run live.</span>
             </button>
           </div>
           <section class="kg-card compute-desk" id="colab-data" hidden>
             <div class="gpu-heading">
-              <div><small>LAPTOP + REMOTE GPU</small><h2>Colab model connection</h2></div>
-              <a href="https://colab.research.google.com/" target="_blank" rel="noopener noreferrer">Open Colab &#8599;</a>
+              <div><small>LAPTOP + REMOTE GPU URL</small><h2>URL · Kaggle or Colab GPU <span id="gpu-c-pill" class="gpu-pill" data-active="no">Offline</span></h2></div>
+              <div class="gpu-actions">
+                <a href="https://www.kaggle.com/code" target="_blank" rel="noopener noreferrer">Open Kaggle &#8599;</a>
+                <a href="https://colab.research.google.com/" target="_blank" rel="noopener noreferrer">Open Colab &#8599;</a>
+              </div>
             </div>
-            <p>Use a runtime you control that permits remote serving. Free managed Colab users can run the interactive import below.</p>
-            <div class="worker-launch">
-              <label>Pipeline<select id="gpu-c-role"><option value="precompute">Precompute</option><option value="live">Live</option><option value="v2c">Live V2-C</option></select></label>
-              <button type="button" class="btn btn-sm" id="gpu-c-download" disabled>Download model notebook</button>
+            <p>1. Choose your GPU provider (Kaggle or Colab) and pipeline, run the notebook with <code>WORKER_TOKEN</code> matching local <code>REMOTE_MODEL_TOKEN</code>, then paste its <code>https://…trycloudflare.com</code> URL.</p>
+            <div class="kg-inputs">
+              <label>GPU provider
+                <select id="gpu-c-provider">
+                  <option value="kaggle">Kaggle</option>
+                  <option value="colab">Colab</option>
+                </select>
+              </label>
+              <label>Pipeline
+                <select id="gpu-c-role"><option value="precompute">Precompute</option><option value="live">Live</option><option value="v2c">Live V2-C</option></select>
+              </label>
+              <label>Remote model URL
+                <input type="url" id="gpu-c-url" placeholder="https://example.trycloudflare.com" autocomplete="off" spellcheck="false" disabled>
+              </label>
+              <div class="gpu-actions">
+                <button type="button" class="btn btn-primary btn-sm" id="gpu-c-connect" disabled>Connect</button>
+                <button type="button" class="btn btn-sm" id="gpu-c-download" disabled>Download Colab notebook</button>
+              </div>
             </div>
-            <p>Match WORKER_TOKEN to your laptop's REMOTE_MODEL_TOKEN. Enable START_WORKER in the final cell and copy the HTTPS URL.</p>
-            <div class="worker-launch">
-              <label>Colab remote model URL<input type="url" id="gpu-c-url" placeholder="https://example.trycloudflare.com" autocomplete="off" spellcheck="false" disabled></label>
-              <button type="button" class="btn btn-primary btn-sm" id="gpu-c-connect" disabled>Connect</button>
-              <button type="button" class="btn btn-sm" id="gpu-c-use" disabled>Continue to laptop CSV</button>
-            </div>
+            <p class="gpu-nb-path">Notebook: <code id="gpu-c-notebook">deploy/precomputation/kaggle_precomputation.ipynb</code></p>
             <p id="gpu-c-state" role="status">Unlock System Settings to connect.</p>
             <p id="gpu-c-result" role="alert"></p>
             <hr>
-            <div class="gpu-heading"><div><small>INTERACTIVE NOTEBOOK</small><h2>Live V2-C to RDS</h2></div></div>
-            <p id="gpu-c-hint">Checking direct access...</p>
+            <div class="gpu-heading">
+              <div><small>RUN LIVE ON CONNECTED GPU</small><h2>Select database, batch &amp; CSV</h2></div>
+              <button type="button" class="btn btn-sm" id="gpu-c-use" disabled>Open in Backend processing</button>
+            </div>
             <div class="kg-inputs">
-              <label id="gpu-c-target-label">Destination database
-                <select id="gpu-c-target" disabled><option>Choose a dataset</option></select>
+              <label>Destination database
+                <select id="gpu-c-dest" disabled><option value="">Choose a dataset</option></select>
               </label>
               <label>Batch size
-                <select id="gpu-c-batch"><option>16</option><option>32</option><option selected>64</option></select>
+                <select id="gpu-c-run-batch"><option>16</option><option>32</option><option value="64" selected>64</option><option>128</option><option>256</option><option>512</option></select>
               </label>
-              <label>CSV pickup limit<select id="gpu-c-wait"><option value="30">30 min</option><option value="60">60 min</option><option value="120" selected>120 min</option><option value="240">240 min</option></select></label>
-              <label>Session limit<select id="gpu-c-job-limit"><option value="30">30 min</option><option value="60" selected>1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select></label>
-            </div>
-            <div class="compute-upload">
-              <label>Article CSV<input type="file" accept=".csv,text/csv" id="gpu-c-file" disabled></label>
-              <button type="button" class="btn btn-primary btn-sm" id="gpu-c-submit" disabled>Prepare Colab notebook</button>
-            </div>
-            <section class="kg-colab" id="gpu-colab">
-              <strong>Google Colab &middot; V2-C to RDS</strong>
-              <ol>
-                <li>Choose a CSV and prepare the notebook. This reserves the CSV slot without starting Kaggle.</li>
-                <li>Download the notebook, then <a href="https://colab.research.google.com/" target="_blank" rel="noopener noreferrer">open Colab</a> and use File &rarr; Upload notebook.</li>
-                <li>Choose a GPU in Runtime &rarr; Change runtime type. Run all and paste the private code when prompted.</li>
-                <li>Monitor here. After completion or stop, disconnect and delete the runtime in Colab.</li>
-              </ol>
-              <div id="gpu-ticket" hidden>
-                <button type="button" class="btn btn-sm" id="gpu-download-import">Download notebook</button>
-                <button type="button" class="btn btn-sm" id="gpu-copy-key">Copy one-time code</button>
-                <span id="gpu-copy-status" role="status"></span>
-                <p>Keep this page open until pickup. Reloading loses the code. If lost, revoke the upload and prepare a new one.</p>
+              <label>Article CSV
+                <input type="file" accept=".csv,text/csv" id="gpu-c-run-file" disabled>
+              </label>
+              <div class="gpu-actions">
+                <button type="button" class="btn btn-primary btn-sm" id="gpu-c-run-btn" disabled>Run live</button>
+                <button type="button" class="btn btn-sm" id="gpu-c-run-pause" hidden>Pause</button>
+                <button type="button" class="btn btn-sm kg-stop" id="gpu-c-run-stop" hidden>Stop</button>
               </div>
-            </section>
-            <p role="alert" id="gpu-c-job-error"></p>
-            <div id="gpu-c-progress-host"></div>
+            </div>
+            <div class="gpu-run" id="gpu-c-run-panel" hidden>
+              <div class="gpu-heading">
+                <strong id="gpu-c-run-phase">Idle</strong>
+                <span id="gpu-c-run-time">0m 00s elapsed</span>
+              </div>
+              <progress id="gpu-c-run-bar" max="1" value="0" hidden></progress>
+              <p id="gpu-c-run-count"></p>
+              <pre id="gpu-c-run-log" class="gpu-log-box" aria-live="polite"></pre>
+            </div>
+            <hr>
+            <details class="kg-colab-details">
+              <summary>Interactive Colab V2-C to RDS (direct without local backend)</summary>
+              <div class="gpu-heading"><div><small>INTERACTIVE NOTEBOOK</small><h2>Live V2-C to RDS</h2></div></div>
+              <p id="gpu-c-hint">Checking direct access...</p>
+              <div class="kg-inputs">
+                <label id="gpu-c-target-label">Destination database
+                  <select id="gpu-c-target" disabled><option>Choose a dataset</option></select>
+                </label>
+                <label>Batch size
+                  <select id="gpu-c-batch"><option>16</option><option>32</option><option selected>64</option></select>
+                </label>
+                <label>CSV pickup limit<select id="gpu-c-wait"><option value="30">30 min</option><option value="60">60 min</option><option value="120" selected>120 min</option><option value="240">240 min</option></select></label>
+                <label>Session limit<select id="gpu-c-job-limit"><option value="30">30 min</option><option value="60" selected>1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select></label>
+              </div>
+              <div class="compute-upload">
+                <label>Article CSV<input type="file" accept=".csv,text/csv" id="gpu-c-file" disabled></label>
+                <button type="button" class="btn btn-primary btn-sm" id="gpu-c-submit" disabled>Prepare Colab notebook</button>
+              </div>
+              <section class="kg-colab" id="gpu-colab">
+                <strong>Google Colab &middot; V2-C to RDS</strong>
+                <ol>
+                  <li>Choose a CSV and prepare the notebook. This reserves the CSV slot without starting Kaggle.</li>
+                  <li>Download the notebook, then <a href="https://colab.research.google.com/" target="_blank" rel="noopener noreferrer">open Colab</a> and use File &rarr; Upload notebook.</li>
+                  <li>Choose a GPU in Runtime &rarr; Change runtime type. Run all and paste the private code when prompted.</li>
+                  <li>Monitor here. After completion or stop, disconnect and delete the runtime in Colab.</li>
+                </ol>
+                <div id="gpu-ticket" hidden>
+                  <button type="button" class="btn btn-sm" id="gpu-download-import">Download notebook</button>
+                  <button type="button" class="btn btn-sm" id="gpu-copy-key">Copy one-time code</button>
+                  <span id="gpu-copy-status" role="status"></span>
+                  <p>Keep this page open until pickup. Reloading loses the code. If lost, revoke the upload and prepare a new one.</p>
+                </div>
+              </section>
+              <p role="alert" id="gpu-c-job-error"></p>
+              <div id="gpu-c-progress-host"></div>
+            </details>
           </section>
           <section class="kg-card compute-desk" id="gpu-data" aria-label="Kaggle CSV jobs" hidden>
             <div class="gpu-heading">
