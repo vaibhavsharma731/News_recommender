@@ -286,6 +286,9 @@ def header(activity: bool = False):
     with _lock:
         visible = {role: dict(provider=r["provider"], state=r["state"])
                    for role, r in _runs.items() if not r.get("prepare") and r["state"] not in TERMINAL}
+        for role, w in _manual.items():
+            if role not in visible:
+                visible[role] = dict(provider=w["provider"], state="ready")
     status = jobs.status()
     secondary = status.get("secondary", {})
     if activity:
@@ -308,13 +311,14 @@ def header(activity: bool = False):
 
 
 class ManualWorker(BaseModel):
+    provider: Literal["kaggle", "colab"] = "kaggle"
     role: Role
     url: str | None = Field(None, pattern=r"^https://[a-z0-9-]{1,63}\.trycloudflare\.com$")
 
 
 @router.post("/manual", dependencies=admin)
 def manual_worker(body: ManualWorker):
-    """Attach a standalone Kaggle tunnel to the laptop process only."""
+    """Attach a standalone notebook tunnel to the laptop process only."""
     if os.getenv("RENDER"):
         raise HTTPException(403, "Choose the local backend first.")
     role = body.role
@@ -323,18 +327,20 @@ def manual_worker(body: ManualWorker):
             raise HTTPException(409, "Wait for this pipeline to finish.")
         if not body.url:
             if role in _manual:
+                if _manual[role]["provider"] != body.provider:
+                    raise HTTPException(409, "Disconnect from the attached provider.")
                 release(_manual.pop(role))
             return {"attached": False}
         if role in _manual:
             raise HTTPException(409, "Disconnect the current URL first.")
         if not enabled(role) or not config.REMOTE_MODEL_TOKEN:
             raise HTTPException(409, "Enable this pipeline and configure REMOTE_MODEL_TOKEN locally.")
-        worker = dict(provider="kaggle", role=role, run="", url=body.url)
+        worker = dict(provider=body.provider, role=role, run="", url=body.url)
         try:
             verify_pair(worker, body.url)
             worker["prior"] = install(worker, body.url)
         except Exception:
-            raise HTTPException(422, "Check the tunnel, pipeline and matching WORKER_TOKEN in Kaggle.") from None
+            raise HTTPException(422, "Check the tunnel, pipeline and matching WORKER_TOKEN in the notebook.") from None
         _manual[role] = worker
         return {"attached": True}
 
@@ -348,8 +354,11 @@ def dashboard():
             info = {k: r[k] for k in ("provider", "state", "message", "metrics", "started", "seen",
                     "provider_state", "events", "ended", "startup", "version", "auto_stop", "minutes", "prepare") if k in r}
             link = "https://www.kaggle.com/code/" + kaggle.owner() + "/" + kaggle.slug(role)
+            folder, nb_name, title = kaggle.NOTEBOOKS[role]
+            paths = {prov: f"deploy/{folder}/{prov}_{nb_name}.ipynb" for prov in ("kaggle", "colab")}
             roles[role] = dict(info, **control.snapshot(role), enabled=enabled(role), manual=role in _manual,
-                               notebook=link if kaggle.owner() else None, name=kaggle.NOTEBOOKS[role][2])
+                               manual_provider=_manual.get(role, {}).get("provider"),
+                               notebook=link if kaggle.owner() else None, notebook_paths=paths, name=title)
     return dict(roles=roles, power=jobs.status(True), submitting="a" in _submitting, submitting_b="b" in _submitting,
                 kaggle=kaggle.configured(), secret=bool(config.REMOTE_MODEL_TOKEN),
                 callback=bool(callback()), render=bool(os.getenv("RENDER")), now=time())

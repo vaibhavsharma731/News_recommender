@@ -690,7 +690,8 @@ def test_parallel_direct_writer_isolation(client, postgres, dual, monkeypatch, t
             db.exec_driver_sql("DROP FUNCTION newsrec_v2c_admin.rotate_writer_b(text,timestamptz)")
 
 
-def test_manual_kaggle_url(client, monkeypatch):
+@pytest.mark.parametrize("provider", ["kaggle", "colab"])
+def test_manual_model_url(client, monkeypatch, provider):
     import hmac
     from live_pipline_v2 import ingestion
     monkeypatch.delenv("RENDER", raising=False)
@@ -698,19 +699,28 @@ def test_manual_kaggle_url(client, monkeypatch):
     monkeypatch.setenv("NEWSREC_V2C_WORKER_URL", "prior")
     monkeypatch.setattr(gpu, "_manual", {})
     path = PREFIX + "/manual"
-    body = dict(role="v2c", url="https://sample.trycloudflare.com")
+    body = dict(provider=provider, role="v2c", url="https://sample.trycloudflare.com")
     assert client.post(path, json=body).status_code == 401
     assert client.post(path, headers=AUTH, json=dict(role="v2c", url="https://invalid.example")).status_code == 422
     def proof(url, params, **kwargs):
         assert kwargs["allow_redirects"] is False
-        message = "kaggle|v2c||" + body["url"] + "|" + params["challenge"]
+        message = provider + "|v2c||" + body["url"] + "|" + params["challenge"]
         return SimpleNamespace(status_code=200, json=lambda:dict(
             proof=hmac.digest(b"secret", message.encode(), "sha256").hex()))
     monkeypatch.setattr(gpu.requests, "get", proof)
     monkeypatch.setattr(ingestion, "verify_worker", lambda worker: dict(v2c_version=1))
+    assert client.post(path, headers=AUTH, json={**body, "provider": "colab" if provider == "kaggle" else "kaggle"}).status_code == 422
     assert client.post(path, headers=AUTH, json=body).is_success
+    assert gpu._manual["v2c"]["provider"] == provider
     assert gpu.os.environ["NEWSREC_V2C_WORKER_URL"] == body["url"]
-    assert client.post(path, headers=AUTH, json=dict(role="v2c")).is_success
+    header = client.get(PREFIX + "/header").json()
+    assert header["v2c"] == {"provider": provider, "state": "ready"}
+    dash = client.get(PREFIX, headers=AUTH).json()
+    assert dash["roles"]["v2c"]["notebook_paths"]["kaggle"] == "deploy/live_v2c/kaggle_live_v2c.ipynb"
+    assert dash["roles"]["v2c"]["notebook_paths"]["colab"] == "deploy/live_v2c/colab_live_v2c.ipynb"
+    other = "colab" if provider == "kaggle" else "kaggle"
+    assert client.post(path, headers=AUTH, json=dict(role="v2c", provider=other)).status_code == 409
+    assert client.post(path, headers=AUTH, json=dict(role="v2c", provider=provider)).is_success
     assert gpu.os.environ["NEWSREC_V2C_WORKER_URL"] == "prior"
     monkeypatch.setenv("RENDER", "true")
     assert client.post(path, headers=AUTH, json=body).status_code == 403

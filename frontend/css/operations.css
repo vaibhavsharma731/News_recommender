@@ -62,7 +62,7 @@
 #editor-view .editor-hero-title h1 { font:var(--desk-title); margin:7px 0; color:var(--ink-primary); letter-spacing:-.04em; }
 #editor-view .editor-hero-title p { margin:0; color:var(--ink-secondary); line-height:1.5; font-size:.95rem; }
 #editor-view .compute-desk[hidden], #editor-view .compute-desk [hidden], #gpu-desk [hidden] { display:none !important; }
-.compute-routes { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.compute-routes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
 .compute-routes button {
   display:grid; gap:6px; align-content:start; text-align:left; padding:16px 20px;
   color:var(--ink-primary); background:var(--surface-paper); border:1px solid var(--border-strong);
@@ -108,7 +108,7 @@
 #gpu-model-controls .worker-setup { margin-top:18px; border-top:1px solid var(--border-color); }
 .worker-setup summary { padding:16px 0; font-size:.92rem; font-weight:600; cursor:pointer; }
 @media (max-width:660px) {
-  .compute-routes { gap:6px; }
+  .compute-routes { grid-template-columns:1fr; gap:6px; }
   .compute-routes button { padding:12px; }
   .compute-routes strong { font-size:.92rem; gap:6px; }
   .compute-routes strong::before { flex:none; width:10px; height:10px; }

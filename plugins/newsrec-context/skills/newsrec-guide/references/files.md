@@ -59,7 +59,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | api/admin_routes.py | Protected operational controls for the NewsRec deployment. |
 | api/dataset_routes.py | Dataset management REST API routes. |
 | api/editor_routes.py | Editor endpoints, Live CSV ingestion, manual publication, preprocessing and entity backfill. |
-| api/gpu_routes.py | Local manual Kaggle URL pairing, notebook controls, explicit Start power opt-in, A/B transport selection, release checks and model-worker exclusion, verified pairing and header states. |
+| api/gpu_routes.py | Provider-bound local Kaggle and Colab URL pairing, notebook controls, explicit Start power opt-in, A/B transport selection, release checks and model-worker exclusion, verified pairing and header states. |
 | api/kaggle_bundle.py | Interactive Colab V2-C import and private Kaggle notebook, reviewed sources, pre-install stop check, direct database secrets or one-job HTTPS access. |
 | api/kaggle_jobs.py | Colab CSV admission and expiry, Kaggle A/B CSV and CPU check admission, article ID checks, managed direct and HTTPS routing, monitoring and cleanup. |
 | api/kaggle_provider.py | Kaggle SDK adapter for separate private A/B notebooks, GPU and CPU runs, quota, downloads and fixed log diagnostics. |
@@ -296,7 +296,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | Path | Contents |
 | --- | --- |
 | frontend/favicon.svg | Application favicon. |
-| frontend/index.html | Shared navigation, Live V2-C, Computation tabs, named V2-C forms and Kaggle power, IDs, styles and scripts. |
+| frontend/index.html | Shared navigation, Live V2-C, backend, Kaggle and Colab tabs, named V2-C forms and Kaggle power, IDs, styles and scripts. |
 
 ## frontend/js
 
@@ -307,9 +307,9 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/js/api.js | ConnectionManager, selected API origin, admin session, header and activity polling, V2-C setup and request helpers. |
 | frontend/js/app.js | Role routing, laptop compute deep links, masthead, Overview shortcuts, connection labels and dataset selection. |
 | frontend/js/archive_navigator.js | Date, filter and pagination state within a dataset archive. |
-| frontend/js/editor.js | Data tab routing, backend pipeline and dataset selection, CSV upload, Live publication, preprocessing and job polling. |
+| frontend/js/editor.js | Three Computation routes, backend pipeline and dataset selection, CSV upload, Live publication, preprocessing and job polling. |
 | frontend/js/evaluator.js | Recommendation evaluation cards and comparison interactions. |
-| frontend/js/gpu.js | Colab download and private code, local manual Kaggle tunnel attachment, Kaggle A/B power, full-job pickup limits and alerts, phase timers, GPU samples, staging progress, saved and reused V2-C rows, independent Computation selectors, per-worker V2-C routes and checks, cancel links, release verification, controls, quota and header. |
+| frontend/js/gpu.js | Separate Colab model URL and interactive import, local Kaggle tunnel attachment, single Kaggle dashboard, full-job pickup limits and alerts, phase timers, GPU samples, staging progress, saved and reused V2-C rows, independent Computation selectors, per-worker V2-C routes and checks, cancel links, release verification, controls, quota and header. |
 | frontend/js/hero.js | Hero panel and its data rendering. |
 | frontend/js/hybrid_lab.js | Live retrieval controls, entity defaults and overrides, coverage, timings and ranking evidence. |
 | frontend/js/monitoring.js | Visible-page polling, API resources, stale readings, history, run details, Reader latency and storage. |
@@ -485,7 +485,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | tests/test_frontend_layout_structure.py | Regression coverage includes test_editor_and_admin_controls_have_distinct_parents. |
 | tests/test_gpu_control.py | Notebook pairing, Kaggle adapter contract, controls and checkpoint tests. |
 | tests/test_industrial_live_pipeline.py | Regression coverage includes test_recommendation_cache_ttl_and_hits, test_industrial_hybrid_candidate_retrieval. |
-| tests/test_kaggle_jobs.py | Colab job lifecycle, manual Kaggle URL validation, A/B power, CSV reservations, direct writer isolation, concurrent publication, CPU checks, stop races, packaging and release tests. |
+| tests/test_kaggle_jobs.py | Colab job lifecycle, manual Kaggle and Colab proof and disconnect validation, A/B power, CSV reservations, direct writer isolation, concurrent publication, CPU checks, stop races, packaging and release tests. |
 | tests/test_live_cache_invalidation.py | Regression coverage includes test_failed_partial_ingestion_invalidates_recommendation_cache, test_runtime_invalidation_clears_recommendation_cache. |
 | tests/test_live_csv_batch_validation.py | Regression coverage includes test_old_ui_batch_is_accepted_and_bounded. |
 | tests/test_live_csv_upload_e2e.py | Regression coverage includes test_live_csv_upload_and_status. |

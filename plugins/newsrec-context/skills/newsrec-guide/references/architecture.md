@@ -2,6 +2,8 @@
 
 ## Interactive Colab import
 
+The three Computation tabs use Editor.route. Only the primary Kaggle form remains in the UI. Secondary routes are API compatibility paths. The Colab tab uses gpu-c-role for laptop model pairing and gpu-c-target for hosted imports. Manual pairing binds the proof and disconnect to the provider. The import shares the primary slot and moves progress and controls into the Colab tab.
+
 Worker A transport `colab` stages a V2-C CSV without a Kaggle submission. A per-upload notebook and separate in-memory pickup code use v2c-ready and v2c-direct. The notebook runs deploy/kaggle_job.py. reconcile_colab releases the slot on completion, stop, expiry or heartbeat loss. The user owns runtime shutdown.
 
 For Kaggle queue delays trace queue_minutes from frontend/js/gpu.js through api/gpu_routes.py and api/kaggle_jobs.py through db/kaggle_queue.py and CLAIM_DEADLINE_SQL in the claim, direct and relay paths. Direct writer access starts at issuance. Relay runtime starts at claim. The RDS checkpoint interval applies after inference.

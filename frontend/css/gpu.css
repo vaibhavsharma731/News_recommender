@@ -50,11 +50,11 @@
 .kg-power[data-state=on] { --signal: #117959; }
 .kg-power[data-state=pending] { --signal: #af691d; }
 .kg-power[data-state=error] { --signal: #b33838; }
-#gpu-data [hidden], #gpu-job-error:empty, #gpu-error:empty, #gpu-session:empty { display: none; }
-#gpu-data h2 { font-size: 1.22rem; margin: 5px 0 0; letter-spacing: -.03em; }
-#gpu-data small { letter-spacing: .12em; font-size: .67rem; font-weight: 750; color: var(--ink-secondary); }
-#gpu-data p, #gpu-session, #gpu-throughput { font-size: .82rem; margin: 0; color: var(--ink-secondary); line-height: 1.55; overflow-wrap: anywhere; }
-#gpu-data #gpu-job-error, #gpu-error { color: #be4444; }
+:is(#gpu-data, #colab-data) [hidden], #gpu-c-job-error:empty, #gpu-job-error:empty, #gpu-error:empty, #gpu-session:empty { display: none; }
+:is(#gpu-data, #colab-data) h2 { font-size: 1.22rem; margin: 5px 0 0; letter-spacing: -.03em; }
+:is(#gpu-data, #colab-data) small { letter-spacing: .12em; font-size: .67rem; font-weight: 750; color: var(--ink-secondary); }
+:is(#gpu-data, #colab-data) p, #gpu-session, #gpu-throughput { font-size: .82rem; margin: 0; color: var(--ink-secondary); line-height: 1.55; overflow-wrap: anywhere; }
+:is(#gpu-data, #colab-data) #gpu-job-error, #gpu-error { color: #be4444; }
 .kg-inputs, .kg-time { display: grid; grid-template-columns: 1.15fr 1.45fr .85fr .85fr; gap: 12px; align-items: end; }
 #backend-data .kg-inputs { grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr)); }
 .kg-inputs label { display: grid; gap: 6px; font-weight: 600; font-size: .79rem; min-width: 0; }
@@ -85,14 +85,14 @@
 #gpu-b-panel .kg-time { margin-bottom:12px; }
 #gpu-b-job-error, #gpu-b-diagnosis { color:#a33232; }
 
-#gpu-data .kg-inputs label[hidden] { display:none; }
+:is(#gpu-data, #colab-data) .kg-inputs label[hidden] { display:none; }
 @media (min-width:1081px) {
-  #gpu-data .kg-inputs:has(select[id$="transport"]):not(:has(label[hidden])) {
+  :is(#gpu-data, #colab-data) .kg-inputs:has(select[id$="transport"]):not(:has(label[hidden])) {
     grid-template-columns: 1fr 1.35fr minmax(210px,1.5fr) .8fr .85fr;
   }
 }
 @media (min-width:661px) and (max-width:1080px) {
-  #gpu-data .kg-inputs label[id$="transport-label"] { grid-column:1/-1; }
+  :is(#gpu-data, #colab-data) .kg-inputs label[id$="transport-label"] { grid-column:1/-1; }
 }
 
 .kg-card .kg-stop { color: #9c2c20; border-color: #df9b8d; background: #fff1ea; }
@@ -101,3 +101,12 @@
 .kg-card :is(#gpu-diagnosis, #gpu-b-diagnosis):not([hidden]) {
   padding: 10px 14px; background: #fff4df; border-left: 3px solid #c67629; color: #683711;
 }
+.gpu-link-panel { display: grid; gap: 14px; }
+.gpu-link-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr)); gap: 12px; }
+.gpu-link-card { border: 1px solid var(--border-color); border-radius: 10px; padding: 14px; display: grid; gap: 10px; background: linear-gradient(145deg, color-mix(in srgb, var(--provider, #117da7) 5%, transparent), transparent 60%), var(--surface-paper); min-width: 0; }
+.gpu-nb-path { font-size: .78rem; color: var(--ink-secondary); margin: 0; overflow-wrap: anywhere; }
+.gpu-nb-path code { font-size: .76rem; padding: 2px 6px; border-radius: 5px; background: color-mix(in srgb, var(--ink-primary) 7%, transparent); }
+.gpu-pill { display: inline-flex; align-items: center; gap: 6px; font-size: .74rem; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: color-mix(in srgb, var(--ink-secondary) 12%, transparent); color: var(--ink-secondary); }
+.gpu-pill::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.gpu-pill[data-active=yes] { background: color-mix(in srgb, #128369 14%, transparent); color: #0e6b55; }
+.gpu-pill[data-active=other] { background: color-mix(in srgb, #b46609 14%, transparent); color: #8c4f06; }

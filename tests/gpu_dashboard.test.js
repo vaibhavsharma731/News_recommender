@@ -98,7 +98,7 @@ test('pipeline selection, provider state, job controls and connection loss', asy
   const html = file('index.html');
   const nodes = {}, buttons = {};
   for (const [, id] of html.matchAll(/ id="([^"]+)"/g)) {
-    nodes[id] = {dataset: {}, style: {}, replaceChildren() {}, prepend() {}, removeAttribute() {}, setAttribute() {}, scrollIntoView() {}};
+    nodes[id] = {dataset: {}, style: {}, replaceChildren() {}, prepend() {}, append() {}, removeAttribute() {}, setAttribute() {}, scrollIntoView() {}};
   }
   for (const [, gpu] of html.matchAll(/data-gpu="([^"]+)"/g)) buttons[gpu] = {dataset: {gpu}};
   nodes['gpu-model-controls'].querySelectorAll = () => Object.values(buttons);
@@ -113,7 +113,7 @@ test('pipeline selection, provider state, job controls and connection loss', asy
   let offline = false;
   const sandbox = {
     PipelineActivity: {badge() {}}, Option: class {}, window: {}, sessionStorage: {getItem: () => 'admin'},
-    document: {getElementById: id => nodes[id], addEventListener() {}},
+    document: {getElementById: id => nodes[id], addEventListener() {}, createElement() { return {dataset: {}, style: {}, append() {}, replaceChildren() {}}; }},
     ConnectionManager: {apiBase: () => '/api', usesLaptop: () => false},
     clearTimeout() {}, setTimeout() {}, setInterval() {}, AbortSignal, Blob, FormData,
     async fetch(url, options) {
@@ -153,6 +153,28 @@ test('pipeline selection, provider state, job controls and connection loss', asy
   assert.equal(requests[0].enable_power, true);
   assert.equal(requests[0].auto_stop, true);
   report.power.enabled = true;
+
+  // System Settings Kaggle & Colab per-pipeline blocks and Backend processing auto-selected GPU
+  assert.match(nodes['gpu-link-nb-kaggle-v2c'].textContent, /deploy\/live_v2c\/kaggle_live_v2c\.ipynb/);
+  assert.match(nodes['gpu-link-nb-colab-precompute'].textContent, /deploy\/precomputation\/colab_precomputation\.ipynb/);
+  assert.equal(nodes['gpu-link-status-colab-live'].textContent, 'Offline');
+  nodes['gpu-link-url-colab-live'].value = 'https://sample.trycloudflare.com';
+  await nodes['gpu-link-btn-colab-live'].onclick();
+  const manualReq = requests.at(-1);
+  assert.equal(manualReq.role, 'live');
+  assert.equal(manualReq.provider, 'colab');
+  assert.equal(manualReq.url, 'https://sample.trycloudflare.com');
+  roles.live.manual = true;
+  roles.live.manual_provider = 'colab';
+  await refresh();
+  assert.equal(nodes['gpu-link-status-colab-live'].textContent, 'Connected');
+  assert.equal(nodes['gpu-link-status-kaggle-live'].textContent, 'Colab connected');
+  assert.equal(nodes['gpu-colab-summary'].textContent, '1 connected');
+  assert.equal(nodes['gpu-manual-provider'].value, 'colab');
+  assert.equal(nodes['gpu-manual-status'].textContent, 'Colab · Connected');
+  assert.match(nodes['gpu-manual-notebook'].textContent, /deploy\/live_pipeline\/colab_live_worker\.ipynb/);
+  roles.live.manual = false;
+  delete roles.live.manual_provider;
   Object.assign(roles.live, {state:'starting', provider:'kaggle'});
   await refresh();
   assert.equal(label(), 'Kaggle · Live · Starting');

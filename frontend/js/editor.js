@@ -181,6 +181,7 @@ const Editor = (() => {
 
   function bindEvents() {
     document.getElementById('data-backend-tab').onclick = () => route('backend');
+    document.getElementById('data-colab-tab').onclick = () => route('colab');
     document.getElementById('data-kaggle-tab').onclick = () => route('kaggle');
     document.getElementById('data-monitor').onclick = () => window.setAppRole('monitor');
     document.getElementById('backend-role').onchange = event => route('backend', event.target.value);
@@ -447,19 +448,20 @@ const Editor = (() => {
   function route(mode, id, importCsv = false) {
     const view = document.getElementById('editor-view');
     mode ||= view.dataset.compute || 'backend';
-    const kaggle = mode === 'kaggle';
+    const external = mode !== 'backend';
+    document.getElementById('colab-data').hidden = mode !== 'colab';
     view.dataset.compute = mode;
-    document.getElementById('gpu-data').hidden = !kaggle;
-    document.getElementById('backend-data').hidden = kaggle;
-    for (const name of ['backend','kaggle']) {
+    document.getElementById('gpu-data').hidden = mode !== 'kaggle';
+    document.getElementById('backend-data').hidden = external;
+    for (const name of ['backend','kaggle','colab']) {
       document.getElementById('data-' + name + '-tab').setAttribute('aria-pressed', String(mode === name));
     }
-    if (!kaggle && id) switchStudio(id === 'precompute' ? 'cached' : id);
+    if (!external && id) switchStudio(id === 'precompute' ? 'cached' : id);
     const vc = currentStudio === 'v2c';
-    document.getElementById('backend-compute').hidden = kaggle || !vc;
-    window.V2C?.embed(!kaggle && vc);
-    if (!kaggle && !vc && importCsv) document.querySelector('[data-data-tab="import"]').click();
-    if (!kaggle) window.GpuDesk?.select(document.getElementById('backend-role').value);
+    document.getElementById('backend-compute').hidden = external || !vc;
+    window.V2C?.embed(!external && vc);
+    if (!external && !vc && importCsv) document.querySelector('[data-data-tab="import"]').click();
+    if (!external) window.GpuDesk?.select(document.getElementById('backend-role').value);
     window.GpuDesk?.backend();
     window.syncNewsroomHeader?.();
   }

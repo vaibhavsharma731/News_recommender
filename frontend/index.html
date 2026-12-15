@@ -738,13 +738,70 @@
               <span>Import, publish and manage datasets. A worker can handle model inference.</span>
             </button>
             <button type="button" id="data-kaggle-tab" aria-controls="gpu-data" aria-pressed="false">
-              <strong>Full job &middot; Kaggle or Colab</strong>
-              <span>Kaggle for all pipelines or Google Colab for V2-C with direct RDS.</span>
+              <strong>Kaggle</strong>
+              <span>Run a full CSV job on a Kaggle GPU.</span>
+            </button>
+            <button type="button" id="data-colab-tab" aria-controls="colab-data" aria-pressed="false">
+              <strong>Google Colab</strong>
+              <span>Connect a model URL to your laptop or run a V2-C notebook.</span>
             </button>
           </div>
+          <section class="kg-card compute-desk" id="colab-data" hidden>
+            <div class="gpu-heading">
+              <div><small>LAPTOP + REMOTE GPU</small><h2>Colab model connection</h2></div>
+              <a href="https://colab.research.google.com/" target="_blank" rel="noopener noreferrer">Open Colab &#8599;</a>
+            </div>
+            <p>Use a runtime you control that permits remote serving. Free managed Colab users can run the interactive import below.</p>
+            <div class="worker-launch">
+              <label>Pipeline<select id="gpu-c-role"><option value="precompute">Precompute</option><option value="live">Live</option><option value="v2c">Live V2-C</option></select></label>
+              <button type="button" class="btn btn-sm" id="gpu-c-download" disabled>Download model notebook</button>
+            </div>
+            <p>Match WORKER_TOKEN to your laptop's REMOTE_MODEL_TOKEN. Enable START_WORKER in the final cell and copy the HTTPS URL.</p>
+            <div class="worker-launch">
+              <label>Colab remote model URL<input type="url" id="gpu-c-url" placeholder="https://example.trycloudflare.com" autocomplete="off" spellcheck="false" disabled></label>
+              <button type="button" class="btn btn-primary btn-sm" id="gpu-c-connect" disabled>Connect</button>
+              <button type="button" class="btn btn-sm" id="gpu-c-use" disabled>Continue to laptop CSV</button>
+            </div>
+            <p id="gpu-c-state" role="status">Unlock System Settings to connect.</p>
+            <p id="gpu-c-result" role="alert"></p>
+            <hr>
+            <div class="gpu-heading"><div><small>INTERACTIVE NOTEBOOK</small><h2>Live V2-C to RDS</h2></div></div>
+            <p id="gpu-c-hint">Checking direct access...</p>
+            <div class="kg-inputs">
+              <label id="gpu-c-target-label">Destination database
+                <select id="gpu-c-target" disabled><option>Choose a dataset</option></select>
+              </label>
+              <label>Batch size
+                <select id="gpu-c-batch"><option>16</option><option>32</option><option selected>64</option></select>
+              </label>
+              <label>CSV pickup limit<select id="gpu-c-wait"><option value="30">30 min</option><option value="60">60 min</option><option value="120" selected>120 min</option><option value="240">240 min</option></select></label>
+              <label>Session limit<select id="gpu-c-job-limit"><option value="30">30 min</option><option value="60" selected>1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select></label>
+            </div>
+            <div class="compute-upload">
+              <label>Article CSV<input type="file" accept=".csv,text/csv" id="gpu-c-file" disabled></label>
+              <button type="button" class="btn btn-primary btn-sm" id="gpu-c-submit" disabled>Prepare Colab notebook</button>
+            </div>
+            <section class="kg-colab" id="gpu-colab">
+              <strong>Google Colab &middot; V2-C to RDS</strong>
+              <ol>
+                <li>Choose a CSV and prepare the notebook. This reserves the CSV slot without starting Kaggle.</li>
+                <li>Download the notebook, then <a href="https://colab.research.google.com/" target="_blank" rel="noopener noreferrer">open Colab</a> and use File &rarr; Upload notebook.</li>
+                <li>Choose a GPU in Runtime &rarr; Change runtime type. Run all and paste the private code when prompted.</li>
+                <li>Monitor here. After completion or stop, disconnect and delete the runtime in Colab.</li>
+              </ol>
+              <div id="gpu-ticket" hidden>
+                <button type="button" class="btn btn-sm" id="gpu-download-import">Download notebook</button>
+                <button type="button" class="btn btn-sm" id="gpu-copy-key">Copy one-time code</button>
+                <span id="gpu-copy-status" role="status"></span>
+                <p>Keep this page open until pickup. Reloading loses the code. If lost, revoke the upload and prepare a new one.</p>
+              </div>
+            </section>
+            <p role="alert" id="gpu-c-job-error"></p>
+            <div id="gpu-c-progress-host"></div>
+          </section>
           <section class="kg-card compute-desk" id="gpu-data" aria-label="Kaggle CSV jobs" hidden>
             <div class="gpu-heading">
-              <div><small>WORKER A &middot; KAGGLE / COLAB</small><h2>Full CSV job <span id="gpu-data-title" role="status">Checking access</span></h2></div>
+              <div><small>KAGGLE</small><h2>Full CSV job <span id="gpu-data-title" role="status">Checking access</span></h2></div>
               <div class="gpu-actions">
                 <button class="btn btn-sm" type="button" id="gpu-create" hidden>Create dataset ↗</button>
                 <button class="btn btn-sm" type="button" id="gpu-settings">Kaggle settings ↗</button>
@@ -761,7 +818,7 @@
                 <select id="gpu-target" disabled><option>Choose a dataset</option></select>
               </label>
               <label id="gpu-transport-label" hidden>V2-C provider &amp; route
-                <select id="gpu-transport" disabled aria-label="Worker A V2-C result route"></select>
+                <select id="gpu-transport" disabled aria-label="Kaggle V2-C result route"></select>
               </label>
               <label>Batch size
                 <select id="gpu-batch"><option>16</option><option>32</option><option selected>64</option><option>128</option><option>256</option><option>512</option></select>
@@ -774,26 +831,12 @@
               <button class="btn btn-sm" type="button" id="gpu-check" hidden disabled>Check database · CPU only</button>
               <button class="btn btn-sm btn-primary" type="button" id="gpu-start-job" disabled>Run on Kaggle</button>
             </div>
-            <section class="kg-colab" id="gpu-colab" hidden>
-              <strong>Google Colab &middot; V2-C to RDS</strong>
-              <ol>
-                <li>Choose a CSV and prepare the notebook. This reserves A without starting Kaggle.</li>
-                <li>Download the notebook, then <a href="https://colab.research.google.com/" target="_blank" rel="noopener noreferrer">open Colab</a> and use File &rarr; Upload notebook.</li>
-                <li>Choose a GPU in Runtime &rarr; Change runtime type. Run all and paste the private code when prompted.</li>
-                <li>Monitor here. After completion or stop, disconnect and delete the runtime in Colab.</li>
-              </ol>
-              <div id="gpu-ticket" hidden>
-                <button type="button" class="btn btn-sm" id="gpu-download-import">Download notebook</button>
-                <button type="button" class="btn btn-sm" id="gpu-copy-key">Copy one-time code</button>
-                <span id="gpu-copy-status" role="status"></span>
-                <p>Keep this page open until pickup. Reloading loses the code. If lost, revoke the upload and prepare a new one.</p>
-              </div>
-            </section>
             <p id="gpu-data-hint">Unlock System Settings to check Kaggle power.</p>
             <div class="gpu-heading" id="gpu-db-setup" hidden>
               <span id="gpu-db-instructions">Check access before using GPU time.</span>
               <a id="gpu-db-notebook" target="_blank" rel="noopener noreferrer">Open V2-C notebook ↗</a>
             </div>
+            <div id="gpu-progress-host"></div>
             <div id="gpu-progress" hidden>
               <div class="gpu-heading"><strong id="gpu-phase" role="status"></strong><span id="gpu-count"></span></div>
               <p id="gpu-diagnosis" role="alert" hidden></p>
@@ -809,52 +852,6 @@
               </div>
             </div>
             <p role="alert" id="gpu-job-error"></p>
-            <section class="kg-secondary" id="gpu-b-desk" aria-label="Kaggle worker B" hidden>
-              <div class="gpu-heading">
-                <div><small>WORKER B &middot; CPU + GPU ON KAGGLE</small><h2>Live V2-C <span id="gpu-b-title" role="status"></span></h2></div>
-                <button class="btn btn-sm" type="button" id="gpu-b-settings">Worker settings &#8599;</button>
-              </div>
-              <p>Both workers share GPU allowance. For the same database, use different article IDs in each CSV.</p>
-              <div class="kg-inputs">
-                <label>Pipeline<select disabled><option>Live V2-C</option></select></label>
-                <label id="gpu-b-target-label">Destination database
-                  <select id="gpu-b-target" disabled><option>Choose a dataset</option></select>
-                </label>
-                <label id="gpu-b-transport-label" hidden>V2-C result route
-                  <select id="gpu-b-transport" disabled aria-label="Worker B V2-C result route"></select>
-                </label>
-                <label>Batch size
-                  <select id="gpu-b-batch"><option>16</option><option>32</option><option selected>64</option><option>128</option><option>256</option><option>512</option></select>
-                </label>
-                <label>CSV pickup limit<select id="gpu-b-wait"><option value="30" selected>30 min</option><option value="60">60 min</option><option value="120">120 min</option><option value="240">240 min</option></select></label>
-              <label>Session limit<select id="gpu-b-job-limit"><option value="30">30 min</option><option value="60" selected>1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select></label>
-              </div>
-              <div class="compute-upload">
-                <label>Article CSV<input type="file" accept=".csv,text/csv" id="gpu-b-file" disabled></label>
-                <button class="btn btn-sm" type="button" id="gpu-b-check" hidden disabled>Check database · CPU only</button>
-                <button class="btn btn-sm btn-primary" type="button" id="gpu-b-start-job" disabled>Run on Kaggle B</button>
-              </div>
-              <p id="gpu-b-data-hint">Unlock System Settings to check Kaggle power.</p>
-              <div class="gpu-heading kg-route">
-                <span id="gpu-b-db-instructions">Choose a result route before running a database check.</span>
-                <a id="gpu-b-notebook" target="_blank" rel="noopener noreferrer" hidden>Check session &#8599;</a>
-              </div>
-              <div id="gpu-b-progress" hidden>
-                <div class="gpu-heading"><strong id="gpu-b-phase" role="status"></strong><span id="gpu-b-count"></span></div>
-                <p id="gpu-b-diagnosis" role="alert" hidden></p>
-                <dl class="kg-clock" id="gpu-b-clock"></dl>
-              <progress id="gpu-b-bar" aria-label="Worker B progress"></progress>
-                <div class="gpu-heading"><span id="gpu-b-throughput"></span>
-                  <div class="gpu-actions">
-                    <button type="button" class="btn btn-sm" id="gpu-b-pause-job">Pause</button>
-                    <button type="button" class="btn btn-sm kg-stop" id="gpu-b-stop-job">Stop job</button>
-                    <a class="btn btn-sm kg-stop" id="gpu-b-cancel-link" target="_blank" rel="noopener noreferrer" hidden>Cancel on Kaggle ↗</a>
-                    <button type="button" class="btn btn-sm" id="gpu-b-release" hidden>Check release</button>
-                  </div>
-                </div>
-              </div>
-              <p role="alert" id="gpu-b-job-error"></p>
-            </section>
           </section>
 
           <section class="kg-card compute-desk" id="backend-data" aria-label="Backend computation">
@@ -873,14 +870,25 @@
             </div>
             <details id="gpu-model-controls">
               <summary>Optional model worker · Kaggle or Colab</summary>
-              <p>Use this for model inference when the backend handles the CSV. For a full run on Kaggle, use the Full Kaggle job tab.</p>
+              <p>Use this for model inference when the backend handles the CSV. For a full run on Kaggle, use the Kaggle tab.</p>
                   <div id="gpu-manual" hidden>
+                    <div class="gpu-heading">
+                      <strong id="gpu-manual-label">Remote GPU URL</strong>
+                      <span id="gpu-manual-status" class="gpu-pill" data-active="no">Offline</span>
+                    </div>
                     <div class="worker-launch">
-                      <label><span id="gpu-manual-label">Kaggle remote model URL</span>
+                      <label>GPU provider
+                        <select id="gpu-manual-provider">
+                          <option value="kaggle">Kaggle</option>
+                          <option value="colab">Colab</option>
+                        </select>
+                      </label>
+                      <label>Remote model URL
                         <input type="url" id="gpu-manual-url" placeholder="https://…trycloudflare.com" autocomplete="off" spellcheck="false" />
                       </label>
                       <button type="button" class="btn btn-sm btn-primary" id="gpu-manual-action">Connect</button>
                     </div>
+                    <p class="gpu-nb-path">Notebook: <code id="gpu-manual-notebook">deploy/precomputation/kaggle_precomputation.ipynb</code></p>
                     <p id="gpu-manual-help"></p>
                     <p id="gpu-manual-result" role="status"></p>
                   </div>
@@ -2012,16 +2020,12 @@
                   </div>
                   <div class="kg-power" id="gpu-power-panel">
                     <div class="gpu-heading">
-                      <div><small>MASTER POWER &middot; KAGGLE</small>
+                      <div><small>KAGGLE &amp; SHARED CSV POWER</small>
                         <h3 id="gpu-power-status" role="status">Checking connection</h3>
                       </div>
                       <button type="button" id="gpu-power" role="switch" aria-checked="false" aria-label="Kaggle power" disabled>Off</button>
                     </div>
                     <p id="gpu-power-detail"></p>
-                    <div class="gpu-heading kg-slot" id="gpu-a-controls" hidden>
-                      <div><strong>Worker A &middot; All pipelines</strong><p id="gpu-a-status" role="status"></p></div>
-                      <button type="button" class="kg-switch" id="gpu-a-power" role="switch" aria-checked="false" aria-label="Worker A power" disabled>Off</button>
-                    </div>
                     <div class="kg-time">
                       <div><small>SUBMITTED</small><strong id="gpu-submitted">&mdash;</strong></div>
                       <div><small>STARTUP</small><strong id="gpu-startup">&mdash;</strong></div>
@@ -2032,22 +2036,6 @@
                       <a id="gpu-session-link" target="_blank" rel="noopener noreferrer" hidden>Check session &#8599;</a>
                       <button type="button" id="gpu-confirm" class="btn btn-sm" hidden>Confirm ended manually</button>
                     </div>
-                    <div id="gpu-b-panel" hidden>
-                    <div class="gpu-heading kg-slot" id="gpu-b-controls" hidden>
-                      <div><strong>Worker B &middot; Live V2-C</strong><p id="gpu-b-status" role="status"></p></div>
-                      <button type="button" class="kg-switch" id="gpu-b-power" role="switch" aria-checked="false" aria-label="Worker B power" disabled>Off</button>
-                    </div>
-                    <div class="kg-time">
-                      <div><small>SUBMITTED</small><strong id="gpu-b-submitted">&mdash;</strong></div>
-                      <div><small>STARTUP</small><strong id="gpu-b-startup">&mdash;</strong></div>
-                      <div><small>COMPUTE</small><strong id="gpu-b-duration">&mdash;</strong></div>
-                      <div><small>TOTAL ELAPSED</small><strong id="gpu-b-elapsed">&mdash;</strong></div>
-                    </div>
-                    <div class="gpu-heading"><span id="gpu-b-session"></span>
-                      <a id="gpu-b-session-link" target="_blank" rel="noopener noreferrer" hidden>Check session &#8599;</a>
-                      <button type="button" id="gpu-b-confirm" class="btn btn-sm" hidden>Confirm ended manually</button>
-                    </div>
-                    </div>
                     <p id="gpu-error" role="alert"></p>
                   </div>
                   <div class="gpu-provider gpu-allowance">
@@ -2057,6 +2045,80 @@
                       </div>
                       <div class="gpu-track"><span id="gpu-used"></span><span id="gpu-held"></span></div>
                       <p id="gpu-quota">Account usage is unavailable until you connect Kaggle.</p>
+                  </div>
+                </section>
+
+                <section id="gpu-settings-kaggle" class="admin-panel admin-panel-wide gpu-link-panel gpu-kaggle" aria-labelledby="gpu-settings-kaggle-title">
+                  <div class="gpu-heading">
+                    <div><small>KAGGLE GPU · PER PIPELINE</small><h2 id="gpu-settings-kaggle-title">Kaggle notebook URLs</h2></div>
+                    <span class="gpu-pill" id="gpu-kaggle-summary" data-active="no">0 connected</span>
+                  </div>
+                  <p class="admin-note" id="gpu-kaggle-note">Run the matching Kaggle notebook with <code>WORKER_TOKEN</code> matching local <code>REMOTE_MODEL_TOKEN</code>, then paste its <code>https://…trycloudflare.com</code> URL below.</p>
+                  <div class="gpu-link-grid">
+                    <div class="gpu-link-card" data-link-provider="kaggle" data-link-role="precompute">
+                      <div class="gpu-heading"><strong>Precompute</strong><span class="gpu-pill" id="gpu-link-status-kaggle-precompute" data-active="no">Offline</span></div>
+                      <p class="gpu-nb-path">Notebook: <code id="gpu-link-nb-kaggle-precompute">deploy/precomputation/kaggle_precomputation.ipynb</code></p>
+                      <div class="admin-inline">
+                        <input id="gpu-link-url-kaggle-precompute" type="url" placeholder="https://example.trycloudflare.com" autocomplete="off" spellcheck="false" />
+                        <button id="gpu-link-btn-kaggle-precompute" class="btn btn-primary btn-sm" type="button">Connect</button>
+                      </div>
+                      <p class="admin-note" id="gpu-link-msg-kaggle-precompute" role="status"></p>
+                    </div>
+                    <div class="gpu-link-card" data-link-provider="kaggle" data-link-role="live">
+                      <div class="gpu-heading"><strong>Live</strong><span class="gpu-pill" id="gpu-link-status-kaggle-live" data-active="no">Offline</span></div>
+                      <p class="gpu-nb-path">Notebook: <code id="gpu-link-nb-kaggle-live">deploy/live_pipeline/kaggle_live_worker.ipynb</code></p>
+                      <div class="admin-inline">
+                        <input id="gpu-link-url-kaggle-live" type="url" placeholder="https://example.trycloudflare.com" autocomplete="off" spellcheck="false" />
+                        <button id="gpu-link-btn-kaggle-live" class="btn btn-primary btn-sm" type="button">Connect</button>
+                      </div>
+                      <p class="admin-note" id="gpu-link-msg-kaggle-live" role="status"></p>
+                    </div>
+                    <div class="gpu-link-card" data-link-provider="kaggle" data-link-role="v2c">
+                      <div class="gpu-heading"><strong>Live V2-C</strong><span class="gpu-pill" id="gpu-link-status-kaggle-v2c" data-active="no">Offline</span></div>
+                      <p class="gpu-nb-path">Notebook: <code id="gpu-link-nb-kaggle-v2c">deploy/live_v2c/kaggle_live_v2c.ipynb</code></p>
+                      <div class="admin-inline">
+                        <input id="gpu-link-url-kaggle-v2c" type="url" placeholder="https://example.trycloudflare.com" autocomplete="off" spellcheck="false" />
+                        <button id="gpu-link-btn-kaggle-v2c" class="btn btn-primary btn-sm" type="button">Connect</button>
+                      </div>
+                      <p class="admin-note" id="gpu-link-msg-kaggle-v2c" role="status"></p>
+                    </div>
+                  </div>
+                </section>
+
+                <section id="gpu-settings-colab" class="admin-panel admin-panel-wide gpu-link-panel gpu-colab" aria-labelledby="gpu-settings-colab-title">
+                  <div class="gpu-heading">
+                    <div><small>COLAB GPU · PER PIPELINE</small><h2 id="gpu-settings-colab-title">Colab notebook URLs</h2></div>
+                    <span class="gpu-pill" id="gpu-colab-summary" data-active="no">0 connected</span>
+                  </div>
+                  <p class="admin-note" id="gpu-colab-note">Run the matching Colab notebook with <code>WORKER_TOKEN</code> matching local <code>REMOTE_MODEL_TOKEN</code> and <code>START_WORKER = True</code>, then paste its <code>https://…trycloudflare.com</code> URL below.</p>
+                  <div class="gpu-link-grid">
+                    <div class="gpu-link-card" data-link-provider="colab" data-link-role="precompute">
+                      <div class="gpu-heading"><strong>Precompute</strong><span class="gpu-pill" id="gpu-link-status-colab-precompute" data-active="no">Offline</span></div>
+                      <p class="gpu-nb-path">Notebook: <code id="gpu-link-nb-colab-precompute">deploy/precomputation/colab_precomputation.ipynb</code></p>
+                      <div class="admin-inline">
+                        <input id="gpu-link-url-colab-precompute" type="url" placeholder="https://example.trycloudflare.com" autocomplete="off" spellcheck="false" />
+                        <button id="gpu-link-btn-colab-precompute" class="btn btn-primary btn-sm" type="button">Connect</button>
+                      </div>
+                      <p class="admin-note" id="gpu-link-msg-colab-precompute" role="status"></p>
+                    </div>
+                    <div class="gpu-link-card" data-link-provider="colab" data-link-role="live">
+                      <div class="gpu-heading"><strong>Live</strong><span class="gpu-pill" id="gpu-link-status-colab-live" data-active="no">Offline</span></div>
+                      <p class="gpu-nb-path">Notebook: <code id="gpu-link-nb-colab-live">deploy/live_pipeline/colab_live_worker.ipynb</code></p>
+                      <div class="admin-inline">
+                        <input id="gpu-link-url-colab-live" type="url" placeholder="https://example.trycloudflare.com" autocomplete="off" spellcheck="false" />
+                        <button id="gpu-link-btn-colab-live" class="btn btn-primary btn-sm" type="button">Connect</button>
+                      </div>
+                      <p class="admin-note" id="gpu-link-msg-colab-live" role="status"></p>
+                    </div>
+                    <div class="gpu-link-card" data-link-provider="colab" data-link-role="v2c">
+                      <div class="gpu-heading"><strong>Live V2-C</strong><span class="gpu-pill" id="gpu-link-status-colab-v2c" data-active="no">Offline</span></div>
+                      <p class="gpu-nb-path">Notebook: <code id="gpu-link-nb-colab-v2c">deploy/live_v2c/colab_live_v2c.ipynb</code></p>
+                      <div class="admin-inline">
+                        <input id="gpu-link-url-colab-v2c" type="url" placeholder="https://example.trycloudflare.com" autocomplete="off" spellcheck="false" />
+                        <button id="gpu-link-btn-colab-v2c" class="btn btn-primary btn-sm" type="button">Connect</button>
+                      </div>
+                      <p class="admin-note" id="gpu-link-msg-colab-v2c" role="status"></p>
+                    </div>
                   </div>
                 </section>
                 <details class="admin-panel">

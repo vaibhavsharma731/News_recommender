@@ -120,7 +120,7 @@ const AdminControl = (() => {
           ? 'Read-only backend. Use a writable local backend or enable full Kaggle jobs and V2-C writes on this server.'
           : !prepared ? 'Prepare the empty corpus and its search index before importing articles.'
           : localBuild ? 'Use Computation → Backend processing to import a CSV or refresh event groups.'
-            : 'In Computation → Full Kaggle job, check database access before running the V2-C CSV.');
+            : 'In Computation → Kaggle, check database access before running the V2-C CSV.');
       }
     } catch (err) {
       if (version !== setupVersion) return;
