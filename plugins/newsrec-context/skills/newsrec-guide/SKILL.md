@@ -15,9 +15,9 @@ The dashboard exposes only primary Kaggle jobs. Secondary worker fields remain f
 
 For interrupted managed direct V2-C imports, trace `NEWSREC_KAGGLE_V2C_CHECKPOINTS` from `api/kaggle_jobs.py` through `live_pipline_v2/checkpoints.py`. Check the Computation counters for confirmed saves and reused rows separately from published articles.
 
-On the laptop, Recommend opens saved matches, Live opens the registered Live dataset, and Live V2-C uses a separate database. Start at `setAppRole` in `frontend/js/app.js`. For Live ranking and timing follow `frontend/js/hybrid_lab.js`. Data imports stay in Computation.
+On the laptop and Render, Recommend opens saved matches, Live opens the registered Live dataset, and Live V2-C uses a separate database. Start at `setAppRole` in `frontend/js/app.js`. For Live ranking and timing follow `frontend/js/hybrid_lab.js`. Data imports stay in Computation.
 
-For the laptop Overview architecture maps, follow `#pipeline-walkthrough`, `PipelineGuide.mount` in `frontend/js/pipeline_guide.js` and the [operator controls](references/features.md#operator-controls). Each connected diagram explains a default article path. Use Monitoring for current job counts.
+For the Overview architecture maps on both backends, follow `#pipeline-walkthrough`, `PipelineGuide.mount` in `frontend/js/pipeline_guide.js` and the [operator controls](references/features.md#operator-controls). Each connected diagram explains a default article path. Use Monitoring for current job counts.
 
 For Monitoring activity, trace `frontend/js/activity.js` through `api/monitoring_routes.py` to `api/gpu_routes.py` and `monitoring/activity.py`. For article counts follow the active dataset to `/api/v2c/status` in `live_pipline_v2/studio.py`. Check the notebook connection, compute job and recommendation counters separately. `frontend/js/monitoring.js` handles server readings, storage, response times and execution details. For named Live V2-C databases check `frontend/js/admin.js`, `live_pipline_v2/datasets.py` and `can_initialize` in `live_pipline_v2/studio.py`. Trace the dataset ID from the picker to publication and evaluation.
 

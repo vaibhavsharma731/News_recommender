@@ -1,5 +1,11 @@
 # Runtime observations and evidence
 
+## Render Live ranking and dashboard release, 16 December 2026
+
+Render marked `fbb2085` live at 01:08:08 IST on `News_recommender` from `feature/newsrec-trays-worker`. Automatic deployment was off. Before the manual deploy, Monitoring reported no active processing across the three pipelines. The previous Live features response still included the experimental ranker.
+
+After deployment, the public HTML and all 22 changed CSS and JavaScript files matched the release byte for byte, including the Live tab, Overview diagrams, Monitoring and progress displays. `GET /api/live/features` returned entity and worker settings with entity ranking enabled. The published `RecommendRequest` schema retained the two entity controls and omitted the experimental fields. `GET /api/monitoring/activity` returned all three pipelines with known queue state. These read-only checks did not start an import or submit a recommendation. The next laptop backend startup remains unverified.
+
 ## Laptop Live article cleanup, 16 December 2026
 
 The previous process served the updated static files while reporting the old experimental model disabled and unavailable. No backend restart was performed. A later check found no listener on port 5000. The local `v2c_local` database state recorded a ready C snapshot of 200,000 articles built at 00:55:56 IST. The new Python code passed 77 targeted tests with an isolated PostgreSQL and pgvector instance. Checks covered old request fields, existing BM25 tables, typed entity adjustments, unchanged ranks under display calibration, and the worker bundles. Browser checks used sample responses for the normal Live tab, recorded timing rows, evidence drawer and Overview diagram. The next laptop process and Render still need runtime verification.
