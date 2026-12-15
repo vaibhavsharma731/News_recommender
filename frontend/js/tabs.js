@@ -30,34 +30,14 @@ const Tabs = (() => {
 
   // ─── TAB NAVIGATION ─────────────────────────────────────────────────────────
   function switchTab(tabName) {
-    const nav = document.getElementById('tabs-nav');
-    if (nav) {
-      nav.querySelectorAll('.tab-btn').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.tab === tabName);
-      });
-    }
-
     document.querySelectorAll('.tab-panel').forEach(panel => {
       panel.classList.toggle('active', panel.id === `tab-${tabName}`);
     });
 
-    const live = tabName === 'hybrid-lab';
-    const isRecommendMode = tabName === 'similar' || tabName === 'hybrid-lab';
-    State.set({activeTab: tabName, activeDataset: live ? State.get().activeLiveDataset : State.get().activePrecompDataset});
+    State.set({activeTab: tabName, activeDataset: State.get().activePrecompDataset});
     const readerViewEl = document.getElementById('reader-view');
     if (readerViewEl) readerViewEl.dataset.tab = tabName;
-
-    const slotSaved = document.getElementById('wb-browser-slot-saved');
-    const slotLive = document.getElementById('wb-browser-slot-live');
-    if (slotSaved) slotSaved.hidden = live;
-    if (slotLive) slotLive.hidden = !live;
-
-    const fwBtn = document.getElementById('wb-fullwidth-preview-btn');
-    if (fwBtn) fwBtn.classList.toggle('hidden', tabName !== 'similar');
-    const toggleBrowserBtn = document.getElementById('wb-toggle-browser-btn');
-    if (toggleBrowserBtn) toggleBrowserBtn.classList.toggle('hidden', !isRecommendMode);
-
-    window.shuffleRandomizer?.();
+    if (tabName === 'search') window.shuffleRandomizer?.();
     window.syncNewsroomHeader?.();
 
     if (tabName === 'similar') {
@@ -857,12 +837,18 @@ const Tabs = (() => {
     try {
       const response = await Api.listDatasets();
       const datasets = (response.datasets || []).filter(item => ['cached', 'live'].includes(item.pipeline_type));
-      select.replaceChildren(...datasets.map(item => new Option(`${item.name} [${item.pipeline_type}]`, item.id)));
+      select.replaceChildren(...datasets.map(item => {
+        const option = new Option(item.name + ' [' + item.pipeline_type + ']', item.id);
+        option.dataset.pipeline = item.pipeline_type;
+        return option;
+      }));
       if (!datasets.length) select.add(new Option('No datasets available', ''));
       select.disabled = !datasets.length;
       const preferred = State.get().searchDataset || State.get().activePrecompDataset;
       searchDataset = datasets.some(item => item.id === preferred) ? preferred : (datasets[0]?.id || '');
       select.value = searchDataset;
+      window.syncNewsroomHeader?.();
+      window.shuffleRandomizer?.();
       await searchControls.setDataset(searchDataset);
     } catch (error) {
       select.replaceChildren(new Option(`Datasets unavailable: ${error.message}`, ''));
@@ -870,6 +856,7 @@ const Tabs = (() => {
     }
     select.addEventListener('change', async () => {
       searchDataset = select.value;
+      window.shuffleRandomizer?.();
       ++searchVersion;
       await searchControls.setDataset(searchDataset);
       document.getElementById('search-results-container')?.classList.add('hidden');
@@ -897,14 +884,6 @@ const Tabs = (() => {
       similarControls.setDataset(State.get().activePrecompDataset || '');
     }
     initSearchDiscovery();
-
-    const nav = document.getElementById('tabs-nav');
-    if (nav) {
-      nav.addEventListener('click', (e) => {
-        const btn = e.target.closest('.tab-btn');
-        if (btn && btn.dataset.tab) switchTab(btn.dataset.tab);
-      });
-    }
 
     const searchBtn = document.getElementById('search-btn');
     const searchInput = document.getElementById('search-query-input');

@@ -201,23 +201,6 @@ def bulk_replace_entities_batch(
     return len(payload), failed_count
 
 
-def bulk_get_entity_corpus_df(db, entity_keys: Sequence[str], *, corpus_n=None) -> tuple[dict[str, int], int]:
-    """Bounded corpus document-frequency lookup for a set of entity keys."""
-    keys = sorted({str(k) for k in entity_keys if str(k)})
-    if corpus_n is None:
-        corpus_n = int(db.execute(text("SELECT COUNT(*) FROM articles")).scalar() or 0)
-    if not keys:
-        return {}, corpus_n
-    rows = db.execute(text("""
-        SELECT entity_key, COUNT(DISTINCT article_id) AS df
-        FROM article_entities e JOIN articles a ON a.id = e.article_id
-        WHERE entity_key = ANY(:keys) AND e.extraction_version = :version
-          AND a.entity_signal_version = :version AND a.entity_extraction_status = 'ok'
-        GROUP BY entity_key
-    """), {"keys": keys, "version": config.ENTITY_EXTRACTION_VERSION}).fetchall()
-    return {str(r[0]): int(r[1] or 0) for r in rows}, corpus_n
-
-
 def set_article_entity_status(db, article_id: str, status: str, *,
                               version: str | None = None, count: int = 0,
                               error: str | None = None) -> None:

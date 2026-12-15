@@ -144,12 +144,21 @@ function createArchivePicker(container, onSelect, onFilterChange = () => {}, opt
       <button type="button" class="btn btn-secondary" data-page="-1">Previous</button>
       <button type="button" class="btn btn-secondary" data-page="1">Next</button>
     </div>`;
+  const filters = container.querySelector('.archive-discovery');
+  if (options.collapsibleFilters) {
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'Filters';
+    details.className = 'vc-filter-panel';
+    filters.replaceWith(details);
+    details.append(summary, filters);
+  }
   const search = container.querySelector('.archive-search');
   const count = container.querySelector('.archive-count');
   const list = container.querySelector('.archive-list');
   const [prev, next] = container.querySelectorAll('[data-page]');
   const pageSize = 30;
-  let dataset = '', page = 1, request = 0, timer, selectedId;
+  let dataset, page = 1, request = 0, timer, selectedId;
 
   function clearList(message) {
     ++request;
@@ -222,7 +231,7 @@ function createArchivePicker(container, onSelect, onFilterChange = () => {}, opt
     }
   }
 
-  const controls = createDiscoveryFilters(container.querySelector('.archive-discovery'), () => {
+  const controls = createDiscoveryFilters(filters, () => {
     page = 1;
     selectedId = null;
     onFilterChange();
@@ -237,7 +246,10 @@ function createArchivePicker(container, onSelect, onFilterChange = () => {}, opt
     search.value = '';
     search.disabled = !dataset;
     clearList(dataset ? 'Loading discovery filters…' : 'Select a database to browse articles.');
-    await controls.setDataset(dataset);
+    // Loading the initial filters must preserve an article opened from a shortcut.
+    const token = request;
+    await controls.setDataset(dataset, {notify: false});
+    if (token === request && dataset) load();
   }
 
   search.addEventListener('input', () => {

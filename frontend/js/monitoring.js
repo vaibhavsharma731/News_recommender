@@ -21,41 +21,9 @@ const Monitoring = (() => {
     dom.refreshBtn = document.getElementById('mon-refresh-btn');
     dom.autoPollToggle = document.getElementById('mon-auto-refresh-toggle');
 
-    // Telemetry Elements
-    dom.cpuVal = document.getElementById('tele-cpu-val');
-    dom.cpuBar = document.getElementById('tele-cpu-bar');
-    dom.cpuUser = document.getElementById('tele-cpu-user');
-    dom.cpuSys = document.getElementById('tele-cpu-sys');
-
-    dom.ramVal = document.getElementById('tele-ram-val');
     dom.sample = document.getElementById('mon-sampled');
     dom.resourceAnnouncement = document.getElementById('mon-resource-announcement');
-    dom.ramVms = document.getElementById('tele-ram-vms');
-    dom.pid = document.getElementById('tele-pid');
-
-    dom.gpuVal = document.getElementById('tele-gpu-val');
-    dom.gpuUnit = document.getElementById('tele-gpu-unit');
-    dom.gpuBar = document.getElementById('tele-gpu-bar');
-    dom.gpuBadge = document.getElementById('tele-gpu-badge');
-    dom.gpuSub1 = document.getElementById('tele-gpu-sub1');
-
-    dom.diskRead = document.getElementById('tele-disk-read');
-    dom.diskWrite = document.getElementById('tele-disk-write');
-    dom.threads = document.getElementById('tele-threads');
-
-    // Storage Elements
-    dom.storageDbSize = document.getElementById('storage-db-size');
-    dom.storageArticles = document.getElementById('storage-articles-count');
-    dom.storageEmb = document.getElementById('storage-emb-count');
-    dom.storageRecs = document.getElementById('storage-recs-count');
     dom.storageTablesBody = document.getElementById('storage-tables-body');
-
-    // Live Latency Elements
-    dom.liveP50 = document.getElementById('live-p50');
-    dom.liveP90 = document.getElementById('live-p90');
-    dom.liveP95 = document.getElementById('live-p95');
-    dom.liveP99 = document.getElementById('live-p99');
-    dom.liveAvg = document.getElementById('live-avg');
     dom.liveMeta = document.getElementById('live-recs-meta');
     dom.liveStageTags = document.getElementById('live-stage-breakdown-tags');
 
@@ -152,69 +120,43 @@ const Monitoring = (() => {
 
   // ─── Telemetry Polling ──────────────────────────────────────────────────────
 
+  const el = id => document.getElementById(id);
+  const number = n => Number(n).toLocaleString('en-IN');
+  const value = (n, unit = '') => Number.isFinite(n) ? number(n) + unit : null;
+  const clock = date => date.toLocaleTimeString([], {hour12: false});
+
   async function fetchResources() {
     const request = ++resourceRequest;
     try {
       const snap = await Api.monitoringResources();
       if (request !== resourceRequest) return;
-      // CPU
-      const cpu = snap.cpu_percent;
-      if (dom.cpuVal) dom.cpuVal.textContent = Number.isFinite(cpu) ? cpu.toFixed(1) : '—';
-      if (dom.cpuBar) dom.cpuBar.style.width = `${Math.max(0, Math.min(cpu || 0, 100))}%`;
-      if (dom.cpuUser) dom.cpuUser.textContent = snap.cpu_time_user != null ? `${snap.cpu_time_user}s` : '—';
-      if (dom.cpuSys) dom.cpuSys.textContent = snap.cpu_time_sys != null ? `${snap.cpu_time_sys}s` : '—';
-
-      // RAM
-      if (dom.ramVal) dom.ramVal.textContent = Number.isFinite(snap.ram_mb) ? Math.round(snap.ram_mb) : '—';
-      if (dom.ramVms) dom.ramVms.textContent = Number.isFinite(snap.ram_vms_mb) ? `${Math.round(snap.ram_vms_mb)} MB` : '—';
-      if (dom.pid) dom.pid.textContent = snap.pid || '—';
-      // GPU (Distinguish unavailable metrics from genuine zero)
-      if (snap.gpu_available) {
-        if (dom.gpuBadge) {
-          dom.gpuBadge.textContent = 'ONLINE (CUDA)';
-          dom.gpuBadge.style.background = 'rgba(34, 197, 94, 0.15)';
-          dom.gpuBadge.style.color = '#22c55e';
-        }
-        if (dom.gpuVal) dom.gpuVal.textContent = Number.isFinite(snap.gpu_util_pct) ? snap.gpu_util_pct.toFixed(0) : '—';
-        if (dom.gpuUnit) dom.gpuUnit.textContent = '% Util';
-        if (dom.gpuBar) dom.gpuBar.style.width = `${Math.min(snap.gpu_util_pct || 0, 100)}%`;
-        if (dom.gpuSub1) {
-          const used = Number.isFinite(snap.gpu_mem_used_mb) ? `${Math.round(snap.gpu_mem_used_mb)} MB` : '—';
-          const total = Number.isFinite(snap.gpu_mem_total_mb) ? `${Math.round(snap.gpu_mem_total_mb)} MB` : '—';
-          dom.gpuSub1.textContent = `Memory: ${used} / ${total}`;
-        }
-      } else {
-        if (dom.gpuBadge) {
-          dom.gpuBadge.textContent = 'CPU only';
-          dom.gpuBadge.style.background = 'rgba(255, 255, 255, 0.05)';
-          dom.gpuBadge.style.color = 'var(--text-muted)';
-        }
-        if (dom.gpuVal) dom.gpuVal.textContent = 'N/A';
-        if (dom.gpuUnit) dom.gpuUnit.textContent = '';
-        if (dom.gpuBar) dom.gpuBar.style.width = '0%';
-        if (dom.gpuSub1) dom.gpuSub1.textContent = 'No CUDA GPU detected';
-      }
-
-      // Disk & Threads
-      if (dom.diskRead) dom.diskRead.textContent = Number.isFinite(snap.disk_read_mb) ? `${snap.disk_read_mb.toFixed(1)} MB` : '—';
-      if (dom.diskWrite) dom.diskWrite.textContent = Number.isFinite(snap.disk_write_mb) ? `${snap.disk_write_mb.toFixed(1)} MB` : '—';
-      if (dom.threads) dom.threads.textContent = snap.active_threads ?? '—';
+      if (snap.error) throw new Error(snap.error);
+      const mb = n => Number.isFinite(n) && value(Math.round(n), ' MB');
+      fillMonitoringMetrics(el('mon-host-metrics'), [
+        ['CPU', value(snap.cpu_percent, '%')], ['Memory', mb(snap.ram_mb)],
+        ['Threads', value(snap.active_threads)], ['Host GPU', snap.gpu_available && value(snap.gpu_util_pct, '%')],
+      ]);
+      fillMonitoringMetrics(el('mon-process-metrics'), [
+        ['Process ID', snap.pid], ['Virtual memory', mb(snap.ram_vms_mb)],
+        ['CPU time · user', value(snap.cpu_time_user, ' s')], ['CPU time · system', value(snap.cpu_time_sys, ' s')],
+        ['Disk reads', value(snap.disk_read_mb, ' MB')], ['Disk writes', value(snap.disk_write_mb, ' MB')],
+        ['GPU memory used', snap.gpu_available && mb(snap.gpu_mem_used_mb)],
+        ['GPU memory total', snap.gpu_available && mb(snap.gpu_mem_total_mb)],
+      ]);
+      el('mon-process').hidden = el('mon-process-metrics').hidden;
+      if (el('mon-host-metrics').hidden && el('mon-process').hidden) throw new Error('No resource readings');
       const sampled = snap.timestamp_iso ? new Date(snap.timestamp_iso) : new Date();
       if (dom.sample.dataset.state === 'stale') dom.resourceAnnouncement.textContent = 'Resource sampling resumed.';
       dom.sample.dataset.state = 'current';
-      dom.sample.textContent = 'Sampled ' + sampled.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'});
-
-    } catch (e) {
+      dom.sample.textContent = 'Sampled ' + clock(sampled);
+    } catch {
       if (request !== resourceRequest) return;
       if (dom.sample.dataset.state === 'current') dom.sample.dataset.lastSample = dom.sample.textContent;
       if (dom.sample.dataset.state !== 'stale') dom.resourceAnnouncement.textContent = 'Resource refresh failed.';
       dom.sample.dataset.state = 'stale';
       dom.sample.textContent = dom.sample.dataset.lastSample ? dom.sample.dataset.lastSample + ' · Refresh failed' : 'Resource sample unavailable';
-      console.warn('Telemetry fetch error:', e);
     }
   }
-
-  // ─── Database Storage Analytics ─────────────────────────────────────────────
 
   async function fetchStorage() {
     const request = ++storageRequest;
@@ -222,38 +164,37 @@ const Monitoring = (() => {
       const storage = await Api.monitoringStorage();
       if (request !== storageRequest) return;
       if (storage.error) throw new Error(storage.error);
-      document.getElementById('mon-storage-time').textContent =
-        'Default tables only for coverage · Checked ' + new Date().toLocaleTimeString() + ' · Refresh manually';
-
-      if (dom.storageDbSize) dom.storageDbSize.textContent = storage.database_size_pretty || '—';
-      if (dom.storageArticles) dom.storageArticles.textContent = (storage.total_articles || 0).toLocaleString();
-      if (dom.storageEmb) {
-        dom.storageEmb.textContent = `${(storage.embedded_articles || 0).toLocaleString()} (${storage.embedding_coverage_pct || 0}%)`;
+      const coverage = (n, pct) => Number.isFinite(n) && number(n) + (Number.isFinite(pct) ? ' (' + pct + '%)' : '');
+      const empty = storage.total_articles === 0 && !storage.embedded_articles && !storage.total_precomputed_recs;
+      fillMonitoringMetrics(el('mon-storage-metrics'), [
+        ['Database size', storage.database_size_pretty],
+        ['Articles', !empty && value(storage.total_articles)],
+        ['Embedded', !empty && coverage(storage.embedded_articles, storage.embedding_coverage_pct)],
+        ['Saved recommendations', !empty && coverage(storage.total_precomputed_recs, storage.recommendation_coverage_pct)],
+      ]);
+      const tables = storage.tables || [];
+      el('mon-coverage').textContent = empty ? 'No articles in the default Precompute and Live tables. V2-C is tracked separately.'
+        : 'Article counts cover the default Precompute and Live tables only.';
+      el('mon-coverage').hidden = ![storage.total_articles, storage.embedded_articles, storage.total_precomputed_recs].some(Number.isFinite);
+      el('mon-tables').hidden = !tables.length;
+      el('mon-tables-label').textContent = 'Table sizes (' + number(tables.length) + ')';
+      dom.storageTablesBody.replaceChildren();
+      for (const t of tables) {
+        const tr = document.createElement('tr');
+        for (const reading of [t.table_name, value(t.approx_rows), t.table_size, t.index_size, t.total_size]) {
+          tr.insertCell().textContent = reading ?? '—';
+        }
+        dom.storageTablesBody.appendChild(tr);
       }
-      if (dom.storageRecs) {
-        dom.storageRecs.textContent = `${(storage.total_precomputed_recs || 0).toLocaleString()} (${storage.recommendation_coverage_pct || 0}%)`;
-      }
-
-      if (dom.storageTablesBody && Array.isArray(storage.tables)) {
-        dom.storageTablesBody.innerHTML = '';
-        storage.tables.forEach(t => {
-          const tr = document.createElement('tr');
-          for (const value of [t.table_name, t.approx_rows?.toLocaleString(), t.table_size, t.index_size, t.total_size]) {
-            tr.insertCell().textContent = value ?? '—';
-          }
-          dom.storageTablesBody.appendChild(tr);
-        });
-      }
-    } catch (e) {
+      el('mon-storage-time').textContent = el('mon-storage-metrics').hidden && !tables.length && !empty
+        ? 'No storage data available' : 'Checked ' + clock(new Date()) + ' · Manual refresh';
+    } catch {
       if (request !== storageRequest) return;
-      document.getElementById('mon-storage-time').textContent = 'Storage check failed';
-      [dom.storageDbSize, dom.storageArticles, dom.storageEmb, dom.storageRecs].forEach(el => { el.textContent = '—'; });
-      dom.storageTablesBody.innerHTML = '<tr><td colspan="5">Storage metrics unavailable for this database.</td></tr>';
-      console.warn('Storage fetch warning:', e);
+      el('mon-storage-time').textContent = 'Storage check failed. Refresh to retry.';
+      el('mon-storage-metrics').hidden = el('mon-coverage').hidden = el('mon-tables').hidden = true;
+      dom.storageTablesBody.replaceChildren();
     }
   }
-
-  // ─── Live Recommendation Latency ───────────────────────────────────────────
 
   async function fetchLiveStats() {
     const request = ++latencyRequest;
@@ -261,18 +202,15 @@ const Monitoring = (() => {
       const stats = await Api.monitoringLiveStats();
       if (request !== latencyRequest) return;
       const p = stats.percentiles || {};
-      const measures = [[dom.liveP50, p.p50_ms], [dom.liveP90, p.p90_ms], [dom.liveP95, p.p95_ms], [dom.liveP99, p.p99_ms], [dom.liveAvg, p.avg_ms]];
-      const scale = Math.max(1, ...measures.map(([, value]) => value || 0));
-      for (const [node, value] of measures) {
-        node.textContent = Number.isFinite(value) ? `${value} ms` : '—';
-        node.parentElement.style.setProperty('--latency-width', `${100 * (value || 0) / scale}%`);
-      }
-      if (dom.liveMeta) {
-        dom.liveMeta.textContent = `${stats.window_size || 0} queries in active rolling window (${stats.total_requests || 0} total)`;
-      }
-
-      if (dom.liveStageTags && stats.stage_breakdown_avg_ms) {
-        dom.liveStageTags.innerHTML = '';
+      fillMonitoringMetrics(el('mon-times'), stats.window_size ? [
+        ['Median', value(p.p50_ms, ' ms')], ['P90', value(p.p90_ms, ' ms')],
+        ['P95', value(p.p95_ms, ' ms')], ['P99', value(p.p99_ms, ' ms')], ['Average', value(p.avg_ms, ' ms')],
+      ] : []);
+      dom.liveMeta.textContent = stats.window_size
+        ? number(stats.window_size) + ' recent Live queries' + (Number.isFinite(stats.total_requests) ? ' · ' + number(stats.total_requests) + ' total' : '')
+        : 'No Live response times recorded on this server yet.';
+      dom.liveStageTags.replaceChildren();
+      if (stats.window_size && stats.stage_breakdown_avg_ms) {
         const labels = {
           prep_ms: 'Query Prep',
           bm25_ms: 'BM25 Retrieval',
@@ -283,7 +221,6 @@ const Monitoring = (() => {
           mmr_ms: 'MMR Diversity',
           calibration_ms: 'Platt Calibration',
           entity_ms: 'Entity Adjustment',
-          l2_ms: 'Experimental Ranker',
         };
         for (const [k, v] of Object.entries(stats.stage_breakdown_avg_ms)) {
           if (v > 0) {
@@ -294,29 +231,18 @@ const Monitoring = (() => {
           }
         }
         const entCounts = stats.entity_mode_counts || {};
-        const l2Counts = stats.l2_mode_counts || {};
         if (Object.keys(entCounts).length) {
           const chip = document.createElement('span');
           chip.className = 'status-badge';
           chip.textContent = `Entity modes · ${Object.entries(entCounts).map(([k, c]) => `${k}×${c}`).join(', ')}`;
           dom.liveStageTags.appendChild(chip);
         }
-        if (Object.keys(l2Counts).length) {
-          const chip = document.createElement('span');
-          chip.className = 'status-badge';
-          chip.textContent = `L2 modes · ${Object.entries(l2Counts).map(([k, c]) => `${k}×${c}`).join(', ')}`;
-          dom.liveStageTags.appendChild(chip);
-        }
       }
-    } catch (e) {
+      el('mon-latency-details').hidden = el('mon-times').hidden && !dom.liveStageTags.childElementCount;
+    } catch {
       if (request !== latencyRequest) return;
-      dom.liveMeta.textContent = 'Latency samples unavailable.';
-      for (const value of [dom.liveP50, dom.liveP90, dom.liveP95, dom.liveP99, dom.liveAvg]) {
-        value.textContent = '—';
-        value.parentElement.style.setProperty('--latency-width', '0%');
-      }
-      dom.liveStageTags?.replaceChildren();
-      console.warn('Live stats fetch warning:', e);
+      dom.liveMeta.textContent = 'Live response times unavailable. Refresh to retry.';
+      el('mon-latency-details').hidden = true;
     }
   }
 
@@ -332,10 +258,9 @@ const Monitoring = (() => {
       .map(r => r.duration_ms ?? (r.duration_s == null ? null : r.duration_s * 1000))
       .filter(Number.isFinite);
 
-    svg.style.display = pts.length < 2 ? 'none' : '';
+    el('mon-chart-wrap').hidden = pts.length < 2;
     if (pts.length < 2) {
       svg.replaceChildren();
-      if (caption) caption.textContent = 'Waiting for two timed executions';
       return;
     }
 
@@ -365,6 +290,43 @@ const Monitoring = (() => {
 
   // ─── Execution History & Filters ───────────────────────────────────────────
 
+  function durationLabel(r) {
+    const ms = r.duration_ms ?? (Number.isFinite(r.duration_s) ? r.duration_s * 1000 : null);
+    if (!Number.isFinite(ms)) return null;
+    if (ms < 1000) return value(ms, ' ms');
+    if (ms < 60000) return value(+(ms / 1000).toFixed(2), ' s');
+    return Math.floor(ms / 60000) + 'm ' + Math.floor(ms % 60000 / 1000) + 's';
+  }
+
+  function articleCount(r) {
+    if (r.articles_total > 0) {
+      return Number.isFinite(r.articles_success) ? number(r.articles_success) + ' / ' + number(r.articles_total)
+        : number(r.articles_total) + ' total';
+    }
+    return value(r.articles_success);
+  }
+
+  // Columns without a single recorded value add no information, especially for short jobs.
+  function recordColumns(records, columns) {
+    const visible = columns.filter(([, read]) => records.some(r => read(r) != null));
+    return {
+      headers: visible.map(([label]) => '<th scope="col">' + label + '</th>').join(''),
+      cells: r => visible.map(([, read]) => '<td>' + escHtml(read(r) ?? '—') + '</td>').join(''),
+    };
+  }
+
+  function historyState(summary, message, paging = false) {
+    el('mon-history-summary').textContent = summary;
+    el('mon-history-message').textContent = message;
+    el('mon-history-message').hidden = !message;
+    el('mon-history-list').hidden = !!message;
+    el('mon-paging').hidden = !paging;
+    if (message) {
+      dom.historyBody.replaceChildren();
+      renderExecutionTrendChart([]);
+    }
+  }
+
   async function loadHistory() {
     if (!dom.historyBody) return;
     const request = ++historyRequest;
@@ -384,38 +346,40 @@ const Monitoring = (() => {
       const total = res.total || 0;
       const pages = res.pages || 1;
 
-      // Update pagination controls
-      if (dom.paginationInfo) {
-        const start = total === 0 ? 0 : (currentPage - 1) * perPage + 1;
-        const end = Math.min(currentPage * perPage, total);
-        dom.paginationInfo.textContent = `Showing ${start}–${end} of ${total} runs (Page ${currentPage} of ${pages})`;
+      const filtered = !!(filters.jobType || filters.status || filters.pipelineVersion || filters.startDate);
+      if (currentPage > pages) {
+        currentPage = pages;
+        return loadHistory();
       }
-      if (dom.prevBtn) dom.prevBtn.disabled = currentPage <= 1;
-      if (dom.nextBtn) dom.nextBtn.disabled = currentPage >= pages;
-
-      if (records.length === 0) {
-        renderExecutionTrendChart([]);
-        dom.historyBody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:20px;color:var(--text-muted)">No execution records found matching filters.</td></tr>';
+      if (!records.length) {
+        historyState(filtered ? 'No matches' : 'No recorded runs', filtered
+          ? 'No runs match these filters. Reset to see all runs.'
+          : 'This database has no execution records yet. Current jobs appear in Pipeline activity.');
         return;
       }
+      historyState(number(total) + (filtered ? ' matching' : '') + (total === 1 ? ' run' : ' runs'), '', pages > 1);
+      const start = (currentPage - 1) * perPage + 1;
+      dom.paginationInfo.textContent = number(start) + '–' + number(start + records.length - 1) + ' of ' + number(total) + ' runs';
+      dom.prevBtn.disabled = currentPage <= 1;
+      dom.nextBtn.disabled = currentPage >= pages;
 
       renderExecutionTrendChart(records);
-      dom.historyBody.innerHTML = '';
-      records.forEach(r => {
+      const columns = recordColumns(records, [
+        ['Version', r => r.pipeline_version || null], ['Articles', articleCount], ['Duration', durationLabel],
+        ['Throughput', r => value(r.throughput_rps, ' rps')],
+      ]);
+      el('mon-columns').innerHTML = '<th>Operation</th><th>Status</th>' + columns.headers + '<th>Details</th>';
+      dom.historyBody.replaceChildren();
+      for (const r of records) {
         const tr = document.createElement('tr');
-
-        const id = escHtml(r.id);
-        const duration = r.duration_ms == null ? '—' : r.duration_ms < 1000 ? `${r.duration_ms} ms` : `${(r.duration_ms / 1000).toFixed(2)} s`;
-        tr.innerHTML = `
-          <td><strong>${escHtml(titleCase(r.job_type))}</strong><small class="desk-record-id">${escHtml(r.dataset_id || 'default')} · ${r.started_at ? escHtml(new Date(r.started_at).toLocaleString()) : '—'}</small></td>
-          <td>${escHtml(r.pipeline_version || '—')}</td>
-          <td><span class="status-badge" data-state="${escHtml(r.status || 'unknown')}">${escHtml(r.status || 'unknown')}</span></td>
-          <td>${escHtml(r.articles_success ?? 0)} / ${escHtml(r.articles_total ?? 0)}</td>
-          <td>${escHtml(duration)}</td>
-          <td>${r.throughput_rps == null ? '—' : escHtml(r.throughput_rps) + ' rps'}</td>
-          <td><button type="button" class="btn btn-sm btn-inspect-record" data-id="${id}">Inspect</button></td>`;
+        const details = [r.dataset_id || 'default', r.started_at && new Date(r.started_at).toLocaleString()];
+        tr.innerHTML = '<td><strong>' + escHtml(titleCase(r.job_type)) + '</strong><small class="desk-record-id">' +
+          escHtml(details.filter(Boolean).join(' · ')) + '</small></td>' +
+          '<td><span class="status-badge" data-state="' + escHtml(r.status || 'unknown') + '">' +
+          escHtml(r.status || 'unknown') + '</span></td>' + columns.cells(r) +
+          '<td><button type="button" class="btn btn-sm btn-inspect-record" data-id="' + escHtml(r.id) + '">Inspect</button></td>';
         dom.historyBody.appendChild(tr);
-      });
+      }
 
       dom.historyBody.querySelectorAll('.btn-inspect-record').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -425,10 +389,7 @@ const Monitoring = (() => {
 
     } catch (e) {
       if (request !== historyRequest) return;
-      dom.historyBody.innerHTML = '<tr><td colspan="7">Execution history unavailable.</td></tr>';
-      renderExecutionTrendChart([]);
-      dom.paginationInfo.textContent = 'Page unavailable';
-      console.warn('Execution history load warning:', e);
+      historyState('History unavailable', 'Could not load the execution records. Refresh to retry.');
     }
   }
 
@@ -442,108 +403,51 @@ const Monitoring = (() => {
     try {
       const data = await Api.monitoringRecord(recordId);
       const r = data.record;
-      const stages = data.stages || [];
-
-      // Build waterfall strip if stage_timings exists
-      let waterfallHtml = '';
-      if (r.stage_timings && Object.keys(r.stage_timings).length > 0) {
-        const total = r.duration_ms || Object.values(r.stage_timings).reduce((a, b) => a + b, 0);
-        const palette = ['#20211F', '#A52228', '#41654D', '#62655F', '#946B24', '#3B5B6D', '#7A7D76'];
-        let idx = 0;
-        const segs = Object.entries(r.stage_timings).map(([stg, ms]) => {
-          const pct = Math.max((ms / total) * 100, 2);
-          const color = palette[idx++ % palette.length];
-          return `<div class="waterfall-seg" style="width:${pct}%;background:${color};" title="${stg}: ${ms}ms (${Math.round(pct)}%)">${stg} (${Math.round(ms)}ms)</div>`;
-        }).join('');
-        waterfallHtml = `
-          <div style="font-size:0.75rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-top:14px;">
-            Stage Timing Waterfall
-          </div>
-          <div class="waterfall-bar-wrap">${segs}</div>
-        `;
+      const timings = Object.entries(r.stage_timings || {}).filter(([, ms]) => Number.isFinite(ms));
+      const stages = data.stages?.length ? data.stages : timings.map(([stage_name, duration_ms]) => ({stage_name, duration_ms}));
+      const total = r.duration_ms || timings.reduce((sum, [, ms]) => sum + ms, 0);
+      const palette = ['#20211F', '#A52228', '#41654D', '#62655F', '#946B24', '#3B5B6D', '#7A7D76'];
+      const heading = [r.dataset_id, titleCase(r.status), r.started_at && 'Started ' + new Date(r.started_at).toLocaleString(),
+        r.completed_at && 'Completed ' + new Date(r.completed_at).toLocaleString()].filter(Boolean).join(' · ');
+      dom.modalContent.innerHTML = '<h2>' + escHtml(titleCase(r.job_type)) + '</h2><p class="mon-hint">' +
+        escHtml(heading) + '</p><small class="desk-record-id">Run ' + escHtml(r.id) + '</small>' +
+        (r.error_message ? '<p class="mon-alert">' + escHtml(r.error_message) + '</p>' : '');
+      const metrics = document.createElement('dl');
+      metrics.className = 'mon-metrics';
+      fillMonitoringMetrics(metrics, [
+        ['Duration', durationLabel(r)], ['Articles', articleCount(r)], ['Throughput', value(r.throughput_rps, ' rps')],
+        ['Peak RAM', value(r.ram_peak_mb, ' MB')], ['Peak CPU', value(r.cpu_peak_pct, '%')],
+      ]);
+      dom.modalContent.appendChild(metrics);
+      if (timings.length && total > 0) {
+        const bar = document.createElement('div');
+        bar.className = 'waterfall-bar-wrap';
+        timings.forEach(([name, ms], i) => {
+          const segment = document.createElement('div');
+          segment.className = 'waterfall-seg';
+          segment.style.width = Math.max(ms / total * 100, 2) + '%';
+          segment.style.background = palette[i % palette.length];
+          segment.textContent = name + ' (' + value(ms, ' ms') + ')';
+          segment.title = segment.textContent + ' · ' + Math.round(ms / total * 100) + '%';
+          bar.appendChild(segment);
+        });
+        dom.modalContent.appendChild(bar);
       }
-
-      // Stage rows
-      let stagesRows = '';
-      if (stages.length > 0) {
-        stagesRows = stages.map(s => `
-          <tr>
-            <td><strong>${s.stage_name}</strong></td>
-            <td>${s.duration_ms !== null ? `${s.duration_ms} ms` : '—'}</td>
-            <td>${s.articles_processed || 0}</td>
-            <td>${s.cpu_pct !== null ? `${s.cpu_pct}%` : '—'}</td>
-            <td>${s.ram_mb !== null ? `${Math.round(s.ram_mb)} MB` : '—'}</td>
-          </tr>
-        `).join('');
-      } else if (r.stage_timings) {
-        stagesRows = Object.entries(r.stage_timings).map(([k, v]) => `
-          <tr>
-            <td><strong>${k}</strong></td>
-            <td>${v} ms</td>
-            <td>—</td>
-            <td>—</td>
-            <td>—</td>
-          </tr>
-        `).join('');
-      } else {
-        stagesRows = '<tr><td colspan="5" style="text-align:center;color:var(--text-muted);">No stage breakdown recorded for this job.</td></tr>';
+      if (stages.length) {
+        const columns = recordColumns(stages, [
+          ['Stage', s => s.stage_name], ['Duration', durationLabel], ['Articles', s => value(s.articles_processed)],
+          ['CPU', s => value(s.cpu_pct, '%')], ['RAM', s => value(s.ram_mb, ' MB')],
+        ]);
+        if (columns.headers) {
+          const wrap = document.createElement('div');
+          wrap.className = 'rec-table-wrap';
+          wrap.innerHTML = '<table class="monitoring-table"><thead><tr>' + columns.headers + '</tr></thead><tbody>' +
+            stages.map(s => '<tr>' + columns.cells(s) + '</tr>').join('') + '</tbody></table>';
+          dom.modalContent.appendChild(wrap);
+        }
       }
-
-      const errorBanner = r.error_message
-        ? `<div style="background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.35);color:#ef4444;padding:12px;border-radius:6px;margin-bottom:16px;">
-            <strong>Error:</strong> ${r.error_message}
-           </div>`
-        : '';
-
-      dom.modalContent.innerHTML = `
-        <h2 style="font-size:1.2rem;font-weight:800;color:var(--text-primary);margin-bottom:4px;">
-          Execution Telemetry: <code>${r.id}</code>
-        </h2>
-        <div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:16px;">
-          Job Type: <strong>${r.job_type}</strong> | Started: <strong>${r.started_at || '—'}</strong> | Completed: <strong>${r.completed_at || '—'}</strong>
-        </div>
-
-        ${errorBanner}
-
-        <div class="storage-stats-row">
-          <div class="storage-stat-pill">
-            <div class="storage-pill-label">Total Duration</div>
-            <div class="storage-pill-val">${r.duration_s ? `${r.duration_s}s` : `${Math.round(r.duration_ms || 0)}ms`}</div>
-          </div>
-          <div class="storage-stat-pill">
-            <div class="storage-pill-label">Throughput</div>
-            <div class="storage-pill-val" style="color:#22c55e;">${r.throughput_rps ? `${r.throughput_rps} rps` : '—'}</div>
-          </div>
-          <div class="storage-stat-pill">
-            <div class="storage-pill-label">Peak RAM</div>
-            <div class="storage-pill-val">${r.ram_peak_mb ? `${Math.round(r.ram_peak_mb)} MB` : '—'}</div>
-          </div>
-          <div class="storage-stat-pill">
-            <div class="storage-pill-label">Peak CPU</div>
-            <div class="storage-pill-val">${r.cpu_peak_pct !== null && r.cpu_peak_pct !== undefined ? `${r.cpu_peak_pct}%` : '—'}</div>
-          </div>
-        </div>
-
-        ${waterfallHtml}
-
-        <div style="font-size:0.75rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin:18px 0 8px;">
-          Granular Stage Timings & Resource Allocation
-        </div>
-        <table class="monitoring-table">
-          <thead>
-            <tr>
-              <th>Stage</th>
-              <th>Duration</th>
-              <th>Articles Processed</th>
-              <th>CPU %</th>
-              <th>RAM</th>
-            </tr>
-          </thead>
-          <tbody>${stagesRows}</tbody>
-        </table>
-      `;
-    } catch (err) {
-      dom.modalContent.innerHTML = `<div style="color:#ef4444;padding:20px;">Failed to load details: ${err.message}</div>`;
+    } catch {
+      dom.modalContent.textContent = 'Run details unavailable. Close this window and try again.';
     }
   }
 

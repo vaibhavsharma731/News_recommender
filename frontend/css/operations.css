@@ -46,7 +46,7 @@
 #mon-sampled { padding: .28em .6em; border-radius: 4px; }
 #mon-sampled[data-state="current"] { background: #e8eee4; color: #3f5942; }
 #mon-sampled[data-state="stale"] { background: #f8e8da; color: #754024; }
-#mon-resources:has([data-state="stale"]) + .telemetry-grid .telemetry-card { border-style: dashed; }
+#mon-resources:has([data-state="stale"]) { border-style: dashed; }
 #admin-dashboard[data-stale] .admin-control-grid { border-color: #c19476; }
 #admin-view [data-online="unknown"] { color: #696758; }
 #admin-view [data-online="pending"] { color: #865221; }

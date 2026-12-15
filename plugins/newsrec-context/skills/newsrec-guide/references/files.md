@@ -1,6 +1,6 @@
 # Project file catalog
 
-353 application, operations, research, configuration and local artifact paths.
+409 application, operations, research, configuration and local artifact paths.
 Paths are relative to the project root. The catalog omits the navigator itself. The lookup can enumerate installed dependencies, model caches, bytecode and Git internals by filename with --files and --all-files.
 
 ## Repository root
@@ -27,23 +27,114 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | requirements.txt | Laptop development and ML dependencies. |
 | start_local_backend.ps1 | Start the laptop API with its virtual environment and allow the configured frontend origin. |
 
+## .pytest_tmp_check/test_cache_and_wire_format0
+
+| Path | Contents |
+| --- | --- |
+| .pytest_tmp_check/test_cache_and_wire_format0/precompute.sqlite3 | Temporary test fixture. |
+| .pytest_tmp_check/test_cache_and_wire_format0/v2c.sqlite3 | Temporary test fixture. |
+
+## .pytest_tmp_check/test_notebooks_only_contain_re0/api
+
+| Path | Contents |
+| --- | --- |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/api/__init__.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/api/editor_routes.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/api/model_routes.py | Temporary test fixture. |
+
+## .pytest_tmp_check/test_notebooks_only_contain_re0
+
+| Path | Contents |
+| --- | --- |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/config.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/model.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/run.py | Temporary test fixture. |
+
+## .pytest_tmp_check/test_notebooks_only_contain_re0/db
+
+| Path | Contents |
+| --- | --- |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/db/__init__.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/db/connection.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/db/dataset_repository.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/db/entities.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/db/job_cancel.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/db/kaggle_queue.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/db/live_bm25.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/db/live_readiness.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/db/models.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/db/monitoring_repository.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/db/pipeline.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/db/repository.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/db/runtime_settings.py | Temporary test fixture. |
+
+## .pytest_tmp_check/test_notebooks_only_contain_re0/live_pipline_v2
+
+| Path | Contents |
+| --- | --- |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/live_pipline_v2/__init__.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/live_pipline_v2/build.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/live_pipline_v2/checkpoints.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/live_pipline_v2/clustering.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/live_pipline_v2/datasets.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/live_pipline_v2/events.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/live_pipline_v2/evidence.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/live_pipline_v2/ingestion.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/live_pipline_v2/storage.py | Temporary test fixture. |
+
+## .pytest_tmp_check/test_notebooks_only_contain_re0/monitoring
+
+| Path | Contents |
+| --- | --- |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/monitoring/__init__.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/monitoring/resource_monitor.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/monitoring/stage_timer.py | Temporary test fixture. |
+
+## .pytest_tmp_check/test_notebooks_only_contain_re0/src
+
+| Path | Contents |
+| --- | --- |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/src/__init__.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/src/calibration.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/src/compute_control.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/src/data_loader.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/src/duplicates.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/src/entities.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/src/evidence.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/src/experimental_ranker.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/src/inference_cache.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/src/live_features.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/src/model_registry.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/src/recommender.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/src/reranker.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/src/retrieval.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/src/scoring.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/src/story_signals.py | Temporary test fixture. |
+| .pytest_tmp_check/test_notebooks_only_contain_re0/src/taxonomy.py | Temporary test fixture. |
+
+## .pytest_tmp_check/test_v2c_checkpoint_reuses_onl0
+
+| Path | Contents |
+| --- | --- |
+| .pytest_tmp_check/test_v2c_checkpoint_reuses_onl0/v2c.sqlite3 | Temporary test fixture. |
+
 ## .pytest_tmp_live_batch_20261209/test_old_ui_batch_is_accepted_0
 
 | Path | Contents |
 | --- | --- |
-| .pytest_tmp_live_batch_20261209/test_old_ui_batch_is_accepted_0/job_live_csv_bc161a_small.csv | Job input or temporary CSV fixture. |
+| .pytest_tmp_live_batch_20261209/test_old_ui_batch_is_accepted_0/job_live_csv_bc161a_small.csv | Temporary test fixture. |
 
 ## .pytest_tmp_live_worker_4640/test_old_ui_batch_is_accepted_0
 
 | Path | Contents |
 | --- | --- |
-| .pytest_tmp_live_worker_4640/test_old_ui_batch_is_accepted_0/job_live_csv_8c9536_small.csv | Job input or temporary CSV fixture. |
+| .pytest_tmp_live_worker_4640/test_old_ui_batch_is_accepted_0/job_live_csv_8c9536_small.csv | Temporary test fixture. |
 
 ## .pytest_tmp_worker_check/test_old_ui_batch_is_accepted_0
 
 | Path | Contents |
 | --- | --- |
-| .pytest_tmp_worker_check/test_old_ui_batch_is_accepted_0/job_live_csv_c9ccea_small.csv | Job input or temporary CSV fixture. |
+| .pytest_tmp_worker_check/test_old_ui_batch_is_accepted_0/job_live_csv_c9ccea_small.csv | Temporary test fixture. |
 
 ## .vscode
 
@@ -78,8 +169,8 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | api/recommendations/__init__.py | Python package initializer. |
 | api/recommendations/cache.py | Process-local cache for recommendation responses. |
 | api/recommendations/contracts.py | HTTP request model and effective settings shared by recommendation paths. |
-| api/recommendations/enrichment.py | Score eligible Live stories with stored entities and an optional experimental ranker. |
-| api/recommendations/live_story.py | Article-to-article retrieval, qualification, ranking and result evidence for the live pipeline. |
+| api/recommendations/enrichment.py | Score eligible Live stories using the entities saved during ingestion. |
+| api/recommendations/live_story.py | Rank Live articles with PostgreSQL retrieval, story rules, editorial and entity boosts, MMR and separate section suggestions. |
 
 ## data/articles_batches
 
@@ -100,8 +191,9 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | --- | --- |
 | data/articles_batches/large_data/article_8_pick1.csv | Local article corpus batch or selection. |
 | data/articles_batches/large_data/article_8_pick2.csv | Local article corpus batch or selection. |
+| data/articles_batches/large_data/ARTICLE_CLEAN_BATCH_01_PART_2.1.csv | Local article corpus batch or selection. |
+| data/articles_batches/large_data/ARTICLE_CLEAN_BATCH_01_PART_2.2.csv | Local article corpus batch or selection. |
 | data/articles_batches/large_data/articles_clean_batch_01_part1.csv | Local article corpus batch or selection. |
-| data/articles_batches/large_data/articles_clean_batch_01_part2.csv | Local article corpus batch or selection. |
 | data/articles_batches/large_data/articles_clean_batch_02.csv | Local article corpus batch or selection. |
 | data/articles_batches/large_data/articles_clean_batch_03.csv | Local article corpus batch or selection. |
 | data/articles_batches/large_data/articles_clean_batch_04.csv | Local article corpus batch or selection. |
@@ -122,69 +214,69 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 
 | Path | Contents |
 | --- | --- |
-| data/uploads/job_2201f4a8_batch_0_1.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_36760cce_article_6.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_6c2b36f1_batch_0_1.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_8769e615_article_8.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_88071173_article_8.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_89faefd3_articles_batch_03.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_b3d154b3_articles_batch_05.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_ddec2c46_article_7.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_ebd200d2_articles_batch_04.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_0ac582_articles_clean_batch_04.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_13590b_articles_clean_batch_01_part1.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_1e48c4_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_20fd53_articles_clean_batch_02.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_211a70_articles_clean_batch_01_part1.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_2a1180_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_2b28d3_articles_clean_batch_01_part2.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_2e274c_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_35866f_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_40cf40_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_436d8c_article_8.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_4b5ff4_smoke_live_12.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_5898c6_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_5a1c0e_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_5ecc8c_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_5fe35b_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_622d7b_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_6fd2f1_article_8_pick1.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_707a91_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_797b7f_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_7be1eb_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_820d4f_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_8400ec_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_85b7b4_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_872046_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_90b782_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_92799b_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_9394e9_articles_clean_batch_05_part_1.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_966326_articles_clean_batch_03.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_9fdbe8_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_a538d9_articles_clean_batch_01_part1.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_ac5e31_live_clean_12.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_b31ce5_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_b830b0_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_bacf65_articles_clean_batch_01_part1.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_c1d275_articles_clean_batch_01_part1.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_c46a7a_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_c76681_articles_clean_batch_02.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_c92279_articles_clean_batch_01_part1.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_ca87f4_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_cb5029_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_d73b1f_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_d9b2a7_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_dbfff5_articles_clean_batch_01_part1.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_dd0b26_probe.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_def495_articles_clean_batch_05_part_2.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_e0b1d4_articles_clean_batch_01_part1.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_e3706b_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_e875fb_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_ecec34_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_eeb336_test_articles.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_f5a447_articles_clean_batch_06.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_f79737_article_8_pick1.csv | Job input or temporary CSV fixture. |
-| data/uploads/job_live_csv_ff48e8_test_articles.csv | Job input or temporary CSV fixture. |
+| data/uploads/job_2201f4a8_batch_0_1.csv | Job input. |
+| data/uploads/job_36760cce_article_6.csv | Job input. |
+| data/uploads/job_6c2b36f1_batch_0_1.csv | Job input. |
+| data/uploads/job_8769e615_article_8.csv | Job input. |
+| data/uploads/job_88071173_article_8.csv | Job input. |
+| data/uploads/job_89faefd3_articles_batch_03.csv | Job input. |
+| data/uploads/job_b3d154b3_articles_batch_05.csv | Job input. |
+| data/uploads/job_ddec2c46_article_7.csv | Job input. |
+| data/uploads/job_ebd200d2_articles_batch_04.csv | Job input. |
+| data/uploads/job_live_csv_0ac582_articles_clean_batch_04.csv | Job input. |
+| data/uploads/job_live_csv_13590b_articles_clean_batch_01_part1.csv | Job input. |
+| data/uploads/job_live_csv_1e48c4_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_20fd53_articles_clean_batch_02.csv | Job input. |
+| data/uploads/job_live_csv_211a70_articles_clean_batch_01_part1.csv | Job input. |
+| data/uploads/job_live_csv_2a1180_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_2b28d3_articles_clean_batch_01_part2.csv | Job input. |
+| data/uploads/job_live_csv_2e274c_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_35866f_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_40cf40_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_436d8c_article_8.csv | Job input. |
+| data/uploads/job_live_csv_4b5ff4_smoke_live_12.csv | Job input. |
+| data/uploads/job_live_csv_5898c6_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_5a1c0e_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_5ecc8c_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_5fe35b_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_622d7b_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_6fd2f1_article_8_pick1.csv | Job input. |
+| data/uploads/job_live_csv_707a91_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_797b7f_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_7be1eb_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_820d4f_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_8400ec_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_85b7b4_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_872046_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_90b782_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_92799b_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_9394e9_articles_clean_batch_05_part_1.csv | Job input. |
+| data/uploads/job_live_csv_966326_articles_clean_batch_03.csv | Job input. |
+| data/uploads/job_live_csv_9fdbe8_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_a538d9_articles_clean_batch_01_part1.csv | Job input. |
+| data/uploads/job_live_csv_ac5e31_live_clean_12.csv | Job input. |
+| data/uploads/job_live_csv_b31ce5_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_b830b0_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_bacf65_articles_clean_batch_01_part1.csv | Job input. |
+| data/uploads/job_live_csv_c1d275_articles_clean_batch_01_part1.csv | Job input. |
+| data/uploads/job_live_csv_c46a7a_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_c76681_articles_clean_batch_02.csv | Job input. |
+| data/uploads/job_live_csv_c92279_articles_clean_batch_01_part1.csv | Job input. |
+| data/uploads/job_live_csv_ca87f4_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_cb5029_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_d73b1f_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_d9b2a7_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_dbfff5_articles_clean_batch_01_part1.csv | Job input. |
+| data/uploads/job_live_csv_dd0b26_probe.csv | Job input. |
+| data/uploads/job_live_csv_def495_articles_clean_batch_05_part_2.csv | Job input. |
+| data/uploads/job_live_csv_e0b1d4_articles_clean_batch_01_part1.csv | Job input. |
+| data/uploads/job_live_csv_e3706b_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_e875fb_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_ecec34_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_eeb336_test_articles.csv | Job input. |
+| data/uploads/job_live_csv_f5a447_articles_clean_batch_06.csv | Job input. |
+| data/uploads/job_live_csv_f79737_article_8_pick1.csv | Job input. |
+| data/uploads/job_live_csv_ff48e8_test_articles.csv | Job input. |
 
 ## db
 
@@ -196,7 +288,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | db/entities.py | Versioned entity persistence for Live datasets. |
 | db/job_cancel.py | Cached ingestion cancellation and per-job inference activity. |
 | db/kaggle_queue.py | A/B power, runs, claims, article ID reservations, temporary CSV and relay payloads and shutdown. |
-| db/live_bm25.py | Optional per-live-schema BM25 statistics. The existing GIN index nominates candidates. |
+| db/live_bm25.py | Offline BM25 comparison utilities for disposable research schemas. |
 | db/live_readiness.py | Warm live search pages without loading a corpus or model into Python. |
 | db/models.py | SQLAlchemy ORM models for news articles, precomputed recommendations, and ingestion jobs. |
 | db/monitoring_repository.py | MonitoringRepository — CRUD for execution_records and execution_stages. |
@@ -250,7 +342,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 
 | Path | Contents |
 | --- | --- |
-| docs/LIVE_ENTITY_L2.md | Live entity intelligence and the experimental 5-class ranker |
+| docs/LIVE_ENTITY_L2.md | Live article ranking and stored entity evidence |
 | docs/LIVE_PIPLINE_V2.md | Independent Live V2 research, runbook, scale tests and rollout gates. |
 | docs/LIVE_V2_CLUSTERING.md | V2-A through D research, quality and latency comparison, refresh and rollback. |
 | docs/LIVE_V2_TRIALS.md | V2 quality, model trials, 500 ms HTTP measurements and limitations. |
@@ -265,7 +357,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | --- | --- |
 | frontend/css/admin.css | Styles for admin. |
 | frontend/css/animations.css | Styles for animations. |
-| frontend/css/archive.css | Styles for archive. |
+| frontend/css/archive.css | Article picker, Live filters, selected story, independent match count, ranking options, timing and results. |
 | frontend/css/base.css | Styles for base. |
 | frontend/css/cards.css | Styles for cards. |
 | frontend/css/editor.css | Styles for editor. |
@@ -273,17 +365,18 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/css/gpu.css | Responsive Kaggle A/B controls, master power, CSV job fields, timings and GPU quota. |
 | frontend/css/header.css | Styles for header. |
 | frontend/css/hero.css | Styles for hero. |
-| frontend/css/layout.css | Styles for layout. |
-| frontend/css/monitoring.css | Styles for monitoring. |
-| frontend/css/operations.css | Computation tabs, matching backend and Kaggle job panels, datasets, request traffic, stages and reduced motion. |
+| frontend/css/layout.css | Workbench layout, Overview activity and shortcuts, and responsive workspace grids. |
+| frontend/css/monitoring.css | Responsive pipeline progress, measured values, server resources, storage, reader requests and expandable run history. |
+| frontend/css/operations.css | Computation tabs, matching backend and Kaggle job panels, datasets, request traffic, stages, stale server readings and reduced motion. |
+| frontend/css/pipeline_guide.css | Responsive Overview architecture diagrams, stage toolbar, compact layout, component boxes, detail dialog and animated SVG edges. |
 | frontend/css/rightpanel.css | Styles for rightpanel. |
 | frontend/css/search.css | Styles for search. |
 | frontend/css/sidebar.css | Styles for sidebar. |
-| frontend/css/tabs.css | Styles for tabs. |
+| frontend/css/tabs.css | Saved and Search panel visibility and discovery styling. |
 | frontend/css/toast.css | Styles for toast. |
-| frontend/css/v2c.css | Live V2-C three-column dashboard, anchor list, sticky review bar, inline history, mobile layout and Computation form. |
+| frontend/css/v2c.css | Shared Live and V2-C cover and panels, V2-C three-column dashboard, anchor list, sticky review bar, inline history, mobile layout and Computation form. |
 | frontend/css/variables.css | Styles for variables. |
-| frontend/css/workspace.css | Shared palette and navigation across seven views, Overview, Monitoring, Settings and reduced motion. |
+| frontend/css/workspace.css | Shared palette and navigation across eight views, Overview cover and activity panels, Monitoring badge and header, Settings and reduced motion. |
 
 ## frontend/css/media
 
@@ -296,27 +389,28 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | Path | Contents |
 | --- | --- |
 | frontend/favicon.svg | Application favicon. |
-| frontend/index.html | Shared navigation, Live V2-C, backend, Kaggle and Colab tabs, named V2-C forms and Kaggle power, IDs, styles and scripts. |
+| frontend/index.html | Overview pipeline architecture controls and detail dialog, separate Recommend, Live and Live V2-C views, backend, Kaggle and Colab tabs, named V2-C forms, Kaggle power and expandable Monitoring sections, IDs, styles and scripts. |
 
 ## frontend/js
 
 | Path | Contents |
 | --- | --- |
-| frontend/js/activity.js | Pipeline activity, worker A/B job stages, heartbeat age, worker metrics, corpus status, navigation badge and recommendation traffic. |
+| frontend/js/activity.js | Active jobs, dataset-matched V2-C article counts, average rate, heartbeat age, worker status, index publication, idle summary, traffic and navigation badge. |
 | frontend/js/admin.js | Operator settings for connections, storage, named datasets, V2-C article counts, setup and build routing, workers and AWS actions. |
 | frontend/js/api.js | ConnectionManager, selected API origin, admin session, header and activity polling, V2-C setup and request helpers. |
-| frontend/js/app.js | Role routing, laptop compute deep links, masthead, Overview shortcuts, connection labels and dataset selection. |
-| frontend/js/archive_navigator.js | Date, filter and pagination state within a dataset archive. |
-| frontend/js/editor.js | Three Computation routes, backend pipeline and dataset selection, CSV upload, Live publication, preprocessing and job polling. |
+| frontend/js/app.js | Role routing, laptop compute and Overview diagram deep links, masthead, article shortcuts, connection labels, saved and Live dataset selection and counts. |
+| frontend/js/archive_navigator.js | Shared article search, dates, filters and pagination with optional collapsible filters on Live. |
+| frontend/js/editor.js | Live dataset availability, three Computation routes, backend pipeline and dataset selection, CSV upload, Live publication, preprocessing and job polling. |
 | frontend/js/evaluator.js | Recommendation evaluation cards and comparison interactions. |
-| frontend/js/gpu.js | Separate Colab model URL and interactive import, local Kaggle tunnel attachment, single Kaggle dashboard, full-job pickup limits and alerts, phase timers, GPU samples, staging progress, saved and reused V2-C rows, independent Computation selectors, per-worker V2-C routes and checks, cancel links, release verification, controls, quota and header. |
+| frontend/js/gpu.js | Laptop model URLs, local V2-C article and batch progress across URL and backend panels, interactive Colab imports, single Kaggle dashboard, pickup limits and alerts, phase timers, GPU samples, staging, saved and reused rows, controls, quota, header and cached notebook status for Monitoring. |
 | frontend/js/hero.js | Hero panel and its data rendering. |
-| frontend/js/hybrid_lab.js | Live retrieval controls, entity defaults and overrides, coverage, timings and ranking evidence. |
-| frontend/js/monitoring.js | Visible-page polling, API resources, stale readings, history, run details, Reader latency and storage. |
-| frontend/js/overview.js | Overview registry counts, recent articles, processing history and navigation shortcuts. |
+| frontend/js/hybrid_lab.js | Standalone Live article selection, result count, retrieval controls, entity defaults and overrides, coverage, timings and ranking evidence. |
+| frontend/js/monitoring.js | Visible-page polling, measured server resources, stale samples, storage tables, reader response times, run filters, trends and recorded stage details. |
+| frontend/js/overview.js | Overview registry counts, recent articles routed to Recommend or Live, processing history, navigation, architecture map startup and initial fragment alignment. |
+| frontend/js/pipeline_guide.js | Overview pipeline-walkthrough maps for Precompute, Live and Live V2-C with connected component rows, scoring, boosts, details, responsive SVG routing and motion controls. |
 | frontend/js/request_activity.js | Show overlapping browser API calls in the shared masthead and exclude intentional cancellations from failures. |
 | frontend/js/state.js | Shared browser session state and defaults. |
-| frontend/js/tabs.js | Discovery tabs, article lists, news and search. |
+| frontend/js/tabs.js | Saved recommendations, article lists, Search and dataset selection for random stories. |
 | frontend/js/ui.js | Shared rendering and article evidence drawer. |
 | frontend/js/v2c.js | V2-C database selector, persistent article list, anchor preview, Run live, presets, evidence, ratings, timing, export and Computation-only builds. |
 
@@ -368,11 +462,11 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | research/event_entity/baseline_cost.py | Event and entity evaluation reference data. |
 | research/event_entity/challenge.py | Focused positive anchors to probe coverage in editorially rare categories. |
 | research/event_entity/collect.py | Run from the repository root with the project interpreter. |
-| research/event_entity/compare_live_bm25.py | Paired local V2 comparison using transactional, disposable PostgreSQL BM25 tables. |
+| research/event_entity/compare_live_bm25.py | Offline lexical comparison on a fixed pool. This does not replay Live ranking. |
 | research/event_entity/copy_probe.py | Find potential copies within the raw V2 candidate window, before deduplication. |
 | research/event_entity/duplicate_controls.py | Supplement the random sources with verified-copy controls from a bounded recent slice. |
 | research/event_entity/evaluate.py | Evaluate frozen, provisional headline and pair references against local outputs. |
-| research/event_entity/evaluate_live.py | Read-only Live ranking replay against judged article pairs with optional BM25 and typed entity ranking. |
+| research/event_entity/evaluate_live.py | Replay judged Live article pairs with PostgreSQL retrieval and typed entity adjustments off and on. |
 | research/event_entity/evaluate_v2_archive.py | Read archived lists, corpus features and V2 ranking diagnostics. |
 | research/event_entity/full_body.py | Stream a small additional benchmark to the isolated model worker over stdin. |
 | research/event_entity/headline_reference.json | Event and entity evaluation reference data. |
@@ -438,7 +532,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | --- | --- |
 | scripts/audit_section_taxonomy.py | Read-only audit of every registered dataset; exports counts and mapping coverage. |
 | scripts/backfill_story_metadata.py | Incrementally backfill live story metadata without re-embedding articles. |
-| scripts/benchmark_live_entity.py | Benchmark the Live entity / experimental-ranker switches honestly. |
+| scripts/benchmark_live_entity.py | Benchmark the Live article ranking with entity adjustments off, at half and at full strength. |
 | scripts/benchmark_live_latency.py | Measure real HTTP requests for distinct articles with response caching bypassed. |
 | scripts/benchmark_live_story.py | End-to-end live HTTP benchmark with honest concurrency throughput/percentiles. |
 | scripts/benchmark_precompute.py | Precompute pipeline benchmark: per-article vs cross-article rerank batching. |
@@ -458,14 +552,14 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | src/duplicates.py | Conservative result-level suppression for the experimental profile. |
 | src/entities.py | GLiNER entity extraction for the Live pipeline. |
 | src/evidence.py | Deterministic Evidence Extraction & Reason Formulation |
-| src/experimental_ranker.py | Experimental 5-class relationship ranker (research artifact, default OFF). |
+| src/experimental_ranker.py | Offline five-class research model and 47-feature schema. Live requests and worker bundles exclude it. |
 | src/inference_cache.py | Bounded local SQLite checkpoints for matching remote inference batches. |
-| src/live_features.py | Live feature construction and conservative entity adjustment. |
+| src/live_features.py | Conservative score adjustment for matching stored Live entities. |
 | src/model_registry.py | One shared copy of each neural model per process (local or remote cloud GPU). |
 | src/recommender.py | Step 4 - The recommender: puts everything together. |
 | src/reranker.py | Step 3 - The reranker (cross-encoder). |
 | src/retrieval.py | Step 2 - The search engines. |
-| src/scoring.py | The four scoring steps that decide what a recommendation is worth. |
+| src/scoring.py | Shared domain multipliers, retrieval score normalization, signal agreement for other ranking paths and MMR. |
 | src/story_signals.py | Cheap, deterministic story signals for the PostgreSQL live pipeline. |
 | src/taxonomy.py | Audited CMS taxonomy. Identity aliases do not collapse different beats. |
 
@@ -474,7 +568,9 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | Path | Contents |
 | --- | --- |
 | tests/conftest.py | Entry points include models_on. |
-| tests/gpu_dashboard.test.js | Node checks for V2-C anchor selection, recommendation requests, stopped builds, worker Start, independent pipeline selection, dual worker controls, header states and connectivity. |
+| tests/gpu_dashboard.test.js | Node checks for V2-C anchor selection, recommendations, local article and batch counters, unavailable status, pipeline and provider selection, job controls, secondary status in the header and connectivity. |
+| tests/monitoring_dashboard.test.js | Node checks for the active V2-C dataset, running and paused jobs, request samples, missing values, stale resources and conditional history columns. |
+| tests/pipeline_guide.test.js | Node tests for the three Overview architecture maps, component coverage, boost arithmetic, SVG connections and stacked mobile branches. |
 | tests/test_admin_control.py | Regression coverage includes test_admin_status_is_public, test_worker_status_available_without_aws_control. |
 | tests/test_all_sections_e2e.py | Regression coverage includes test_mmr_vectorised_equivalent, test_bm25_postings_by_pos_built. |
 | tests/test_cached_cancel_integration.py | Regression coverage includes test_device_during_remote_call_and_fallback, test_forward_and_reverse_rollback. |
@@ -482,7 +578,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | tests/test_dataset_isolation.py | Regression coverage includes test_public_schema_is_not_a_dataset, test_create_and_isolate_dataset. |
 | tests/test_deploy_notebooks.py | Check notebook pairs, generated Colab code, routes and opt-in authentication. |
 | tests/test_engine_v2.py | Regression coverage includes test_copy_filter_keeps_distinct_followup, test_bm25_matches_hand_calculation_and_updates_transactionally. |
-| tests/test_frontend_layout_structure.py | Regression coverage includes test_editor_and_admin_controls_have_distinct_parents. |
+| tests/test_frontend_layout_structure.py | DOM regression checks for separate editor and admin panels, the Live workspace and the Overview pipeline architecture maps below activity. |
 | tests/test_gpu_control.py | Notebook pairing, Kaggle adapter contract, controls and checkpoint tests. |
 | tests/test_industrial_live_pipeline.py | Regression coverage includes test_recommendation_cache_ttl_and_hits, test_industrial_hybrid_candidate_retrieval. |
 | tests/test_kaggle_jobs.py | Colab job lifecycle, manual Kaggle and Colab proof and disconnect validation, A/B power, CSV reservations, direct writer isolation, concurrent publication, CPU checks, stop races, packaging and release tests. |

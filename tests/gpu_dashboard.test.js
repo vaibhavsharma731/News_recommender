@@ -94,7 +94,7 @@ test('V2-C previews an anchor before Run live and keeps builds in Computation', 
   assert.equal(vc('results').children.length, 0);
 });
 
-test('pipeline selection, provider state, job controls and connection loss', async () => {
+function gpuDashboard(v2cStatus) {
   const html = file('index.html');
   const nodes = {}, buttons = {};
   for (const [, id] of html.matchAll(/ id="([^"]+)"/g)) {
@@ -110,23 +110,73 @@ test('pipeline selection, provider state, job controls and connection loss', asy
   for (const id of ['precompute', 'live', 'v2c']) roles[id] = {jobs: [], enabled: true, name: id};
   const report = {power: {enabled:true, full:false}, now:1, secret: true, callback: true, kaggle: true, roles};
   const requests = [];
-  let offline = false;
+  const network = {offline:false};
   const sandbox = {
+    Api: {v2cStatus},
     PipelineActivity: {badge() {}}, Option: class {}, window: {}, sessionStorage: {getItem: () => 'admin'},
     document: {getElementById: id => nodes[id], addEventListener() {}, createElement() { return {dataset: {}, style: {}, append() {}, replaceChildren() {}}; }},
     ConnectionManager: {apiBase: () => '/api', usesLaptop: () => false},
     clearTimeout() {}, setTimeout() {}, setInterval() {}, AbortSignal, Blob, FormData,
     async fetch(url, options) {
-      if (offline) throw new Error('network error');
+      if (network.offline) throw new Error('network error');
       if (options.body) requests.push(options.body instanceof FormData ? Object.fromEntries(options.body) : JSON.parse(options.body));
       const quota = {total: 7200, used: 1800, reserved: 0, available: 5400, checked: 1};
-      return {ok: true, json: async () => url.endsWith('/quota') ? quota : report};
+      return {ok: true, json: async () => url.endsWith('/quota') ? quota : structuredClone(report)};
     },
   };
   vm.runInNewContext(file('js/gpu.js'), sandbox);
   const desk = sandbox.window.GpuDesk;
   const refresh = async () => { desk.access(true); await new Promise(setImmediate); };
   const label = () => nodes['worker-live-indicator'].textContent;
+  return {nodes, buttons, roles, report, requests, network, desk, refresh, label};
+}
+
+test('local V2-C article progress follows the CSV job in both Computation panels', async () => {
+  const dataset = 'local_edition';
+  const job = {dataset, running:true, phase:'Preparing articles', processed:131};
+  let statusAvailable = true;
+  const {nodes, roles, report, refresh} = gpuDashboard(async requested => {
+    assert.equal(requested, dataset);
+    if (!statusAvailable) throw new Error('status unavailable');
+    return {job};
+  });
+  nodes['backend-role'].value = nodes['gpu-c-role'].value = 'v2c';
+  nodes['backend-v2c-dataset'].value = dataset;
+  const sample = {state:'working', dataset, batches:2, elapsed:4};
+  roles.v2c.jobs = [sample];
+  const counts = () => [nodes['backend-count'], nodes['gpu-c-run-count']].map(el => el.textContent);
+  await refresh();
+  assert.deepEqual(counts(), Array(2).fill('131 articles · 2 batches'));
+  assert.match(nodes['gpu-c-run-log'].textContent, /131 articles/);
+  assert.match(nodes['gpu-c-run-time'].textContent, /32.8 articles\/s/);
+  sample.processed = 0;
+  await refresh();
+  assert.deepEqual(counts(), Array(2).fill('0 articles · 2 batches'));
+  delete sample.processed;
+  report.render = true;
+  await refresh();
+  assert.match(counts()[1], /unavailable/);
+  report.render = false;
+  statusAvailable = false;
+  await refresh();
+  assert.deepEqual(counts(), Array(2).fill('Article count unavailable · 2 batches'));
+  assert.equal(nodes['gpu-c-run-pause'].hidden, false);
+  statusAvailable = true;
+  job.dataset = 'other';
+  await refresh();
+  assert.match(counts()[0], /unavailable/);
+  job.dataset = dataset;
+  job.running = false;
+  await refresh();
+  assert.match(counts()[0], /unavailable/);
+  roles.v2c.jobs = [];
+  roles.v2c.last = {...sample, state:'ended'};
+  await refresh();
+  assert.deepEqual(counts(), Array(2).fill('131 articles · 2 batches'));
+});
+
+test('pipeline selection, provider state, job controls and connection loss', async () => {
+  const {nodes, buttons, roles, report, requests, network, desk, refresh, label} = gpuDashboard();
   await refresh();
   assert.equal(buttons.start.disabled, false);
   assert.match(nodes['gpu-balance'].textContent, /1.5 h available/);
@@ -189,7 +239,7 @@ test('pipeline selection, provider state, job controls and connection loss', asy
   nodes['backend-role'].value = 'live';
   roles.live.jobs[0].total = 50;
   roles.live.jobs[0].processed = 30;
-  desk.backend();
+  await refresh();
   assert.equal(nodes['backend-bar'].value, 30);
   await nodes['backend-pause'].onclick();
   assert.equal(requests.at(-1).action, 'resume');
@@ -198,11 +248,11 @@ test('pipeline selection, provider state, job controls and connection loss', asy
   Object.assign(roles.v2c, {state: 'ready', provider: 'colab'});
   await refresh();
   assert.match(label(), /Colab · V2-C · Online/);
-  offline = true;
+  network.offline = true;
   await refresh();
   assert.doesNotMatch(label(), /Online/);
   assert.ok(Object.values(buttons).every(b => b.disabled));
-  offline = false;
+  network.offline = false;
   roles.v2c.state = 'ended';
   await refresh();
   assert.equal(buttons.colab.disabled, false);
@@ -304,63 +354,27 @@ test('pipeline selection, provider state, job controls and connection loss', asy
   assert.doesNotMatch(nodes['gpu-count'].textContent, /checkpointed/);
   assert.equal(nodes['gpu-diagnosis'].hidden, true);
 
-  report.power.relay_available = true;
-  report.power.secondary = {enabled:false, available:true, v2c_direct:true, generation:7, job:null};
-  await refresh();
-  assert.equal(nodes['gpu-b-desk'].hidden, false);
-  assert.equal(nodes['gpu-b-file'].disabled, true);
-  await nodes['gpu-b-power'].onclick();
-  assert.deepEqual(requests.at(-1), {worker:'b', enabled:true});
-  report.power.secondary.enabled = true;
+  // The single Kaggle form still accepts status from a backend with a second worker.
+  assert.equal(nodes['gpu-b-desk'], undefined);
+  report.power.secondary = {enabled:true, available:true, v2c_direct:true, generation:7, job:null};
   report.power.job = {role:'v2c', dataset:'edition', state:'running', batch:128, minutes:30,
     created:new Date(0).toISOString(), id:'run-a', metrics:{processed:100}};
   await refresh();
-  assert.equal(nodes['gpu-b-transport'].value, 'direct');
-  assert.equal(nodes['gpu-b-transport'].disabled, false);
-  nodes['gpu-b-transport'].value = 'relay';
-  nodes['gpu-b-transport'].onchange();
-  nodes['gpu-b-target'].value = 'edition';
-  nodes['gpu-b-target'].onchange();
-  nodes['gpu-b-file'].files = [new Blob(['other'])];
-  nodes['gpu-b-batch'].value = '512';
-  nodes['gpu-b-job-limit'].value = '60';
-  nodes['gpu-b-file'].onchange();
-  assert.equal(nodes['gpu-b-start-job'].disabled, false);
   assert.equal(nodes['gpu-start-job'].disabled, true);
-  await nodes['gpu-b-start-job'].onclick();
-  assert.equal(requests.at(-1).worker, 'b');
-  assert.equal(requests.at(-1).generation, '7');
-  assert.equal(requests.at(-1).dataset, 'edition');
-  assert.equal(requests.at(-1).batch, '512');
-  assert.equal(requests.at(-1).transport, 'relay');
   report.power.secondary.job = {...report.power.job, id:'run-b', version:8, transport:'relay',
     notebook:'https://www.kaggle.com/code/example/newsrec-live-v2c-b', metrics:{processed:55}};
   await refresh();
   assert.match(nodes['gpu-count'].textContent, /100 processed/);
-  assert.match(nodes['gpu-b-count'].textContent, /55 processed/);
+  assert.doesNotMatch(nodes['gpu-count'].textContent, /55 processed/);
   assert.match(label(), /\+1/);
-  await nodes['gpu-b-pause-job'].onclick();
-  assert.deepEqual(requests.at(-1), {worker:'b', id:'run-b', action:'pause'});
-  await nodes['gpu-a-power'].onclick();
-  assert.deepEqual(requests.at(-1), {worker:'a', enabled:false});
   report.power.enabled = false;
   report.power.job = null;
   await refresh();
   assert.match(label(), /V2-C B/);
-  assert.equal(nodes['gpu-b-transport'].disabled, true);
-  await nodes['gpu-b-stop-job'].onclick();
-  assert.deepEqual(requests.at(-1), {worker:'b', id:'run-b', action:'stop'});
-  Object.assign(report.power.secondary.job, {command:'stop',state:'stopping',provider:'QUEUED'});
-  await refresh();
-  assert.match(nodes['gpu-b-cancel-link'].textContent, /Cancel v8 on Kaggle/);
-  assert.equal(nodes['gpu-b-cancel-link'].href, report.power.secondary.job.notebook);
-  assert.match(nodes['gpu-b-diagnosis'].textContent, /Active Events/);
-  assert.equal(nodes['gpu-b-release'].hidden, false);
-  await nodes['gpu-b-release'].onclick();
-  assert.deepEqual(requests.at(-1), {worker:'b', id:'run-b', action:'refresh'});
+  assert.equal(nodes['gpu-progress'].hidden, true);
   await nodes['gpu-power'].onclick();
   assert.deepEqual(requests.at(-1), {enabled:false});
-  offline = true;
+  network.offline = true;
   await refresh();
-  assert.equal(nodes['gpu-b-desk'].hidden, true);
+  assert.doesNotMatch(label(), /V2-C B/);
 });

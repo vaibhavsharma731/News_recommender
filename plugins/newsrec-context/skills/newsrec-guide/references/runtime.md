@@ -1,5 +1,29 @@
 # Runtime observations and evidence
 
+## Laptop Live article cleanup, 16 December 2026
+
+The previous process served the updated static files while reporting the old experimental model disabled and unavailable. No backend restart was performed. A later check found no listener on port 5000. The local `v2c_local` database state recorded a ready C snapshot of 200,000 articles built at 00:55:56 IST. The new Python code passed 77 targeted tests with an isolated PostgreSQL and pgvector instance. Checks covered old request fields, existing BM25 tables, typed entity adjustments, unchanged ranks under display calibration, and the worker bundles. Browser checks used sample responses for the normal Live tab, recorded timing rows, evidence drawer and Overview diagram. The next laptop process and Render still need runtime verification.
+
+## Laptop Overview architecture diagrams, 15 December 2026
+
+The local server served the updated HTML, CSS and scripts from the checkout without a restart. A read-only V2-C status check showed 61,696 articles processed during embedding and entity extraction. In an isolated Chrome preview with sample API responses, all 92 component dialogs opened. Both display densities kept every box connected at 14 widths between 320 and 1366 pixels. Checks covered the initial Overview link, stage navigation, motion controls, offscreen pause and reduced motion. The preview made no writes. Node and layout tests passed. Render was outside this laptop check.
+
+## Laptop Overview walkthrough, 15 December 2026
+
+The local server served the updated Overview HTML, scripts and walkthrough CSS byte-for-byte from the checkout without a restart. A read-only V2-C status check showed 42,496 articles processed during embedding and entity extraction. An isolated Chrome preview used sample API responses and checked all 50 steps at 12 widths from 320 to 1366 pixels. Advancing the playback clock verified one pass across all three pipelines, replay, manual navigation, offscreen pause and reduced motion. The preview submitted no writes. Node and layout tests passed. This update was neither deployed to Render nor verified there.
+
+## Laptop Live tab, 15 December 2026
+
+The laptop server returned the new Live navigation button without a backend restart. Read-only V2-C status checks showed the active job advancing from 17,408 to 18,688 articles during embedding and entity extraction. An isolated Chrome session used sample API data at widths from 320 to 1366 pixels. Checks covered tab switching, independent result counts, a simulated Live request, Overview and Search shortcuts, a second Live dataset, no datasets and a failed dataset lookup. No Live imports or real recommendation runs were submitted. Render was unchanged and unverified for this update.
+
+## Laptop Monitoring, 15 December 2026
+
+Chrome opened the local Monitoring page with read-only requests while the same Colab-backed V2-C import continued. Monitoring followed the running dataset even when the picker default differed. The page showed 23,936 processed articles in 187 batches, then 24,064 in 188 after one automatic check. Publication was pending. Browser checks covered expanding process and table details, opening a run, filtering to no results, resetting filters, and widths from 320 to 1440 pixels. Node tests simulated paused jobs, missing counts and stale samples. The page changes were local. Render was not updated or checked for this change.
+
+## Laptop V2-C progress, 15 December 2026
+
+The laptop reported a running V2-C CSV job with a Colab worker on a shared T4. The controller supplied batches and the dataset status supplied processed and staged articles. After the local dashboard change, a Node test using the served JavaScript and live activity and status responses showed 12,160 articles across 95 batches, then 12,416 across 97 in both panels. The same import continued without a server restart. Publication was pending at those checks. This change was local to the checkout.
+
 ## Local Kaggle monitoring, 14 December 2026
 
 Local validation uses simulated jobs and test uploads. No GPU allocation or Colab write verified. RDS ingress was limited to Render at inspection. Interactive V2-C CSV import now reuses managed direct access. Before deployment Render reported direct access configured, both workers off and both previous jobs cancelled.

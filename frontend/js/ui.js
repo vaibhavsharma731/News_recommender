@@ -115,6 +115,7 @@ const EvidenceDrawer = (() => {
   }
 
   function formatSignals(rec, ev, mode) {
+    const liveStory = mode === 'live' && !!ev.qualification;
     const sb = ev.score_breakdown || {};
     const mr = ev.method_ranks || {};
     const comp = sb.components || {};
@@ -158,6 +159,7 @@ const EvidenceDrawer = (() => {
       }
     };
     const pushMult = (label, mult, sub = '') => {
+      if (liveStory && (mult === null || mult === 1)) return;
       if (mult === null) {
         rows.push({ label, sub, text: 'Not applied', na: true });
       } else {
@@ -191,7 +193,7 @@ const EvidenceDrawer = (() => {
       rows.push({
         label: 'Raw Lexical Score',
         sub: ev.lexical_method ? `Method: ${ev.lexical_method}` : 'PostgreSQL cover-density score (ts_rank_cd)',
-        text: ev.focused_query_run === false ? 'Skipped' : bm25Abs.toFixed(4),
+        text: ev.lexical_method === 'none' ? 'Skipped' : bm25Abs.toFixed(4),
         na: ev.focused_query_run === false,
       });
       const lexNorm = asNum(sb.lexical_normalized);
@@ -205,11 +207,6 @@ const EvidenceDrawer = (() => {
           sub: 'Net lexical contribution to story relevance',
           text: `${lexContrib >= 0 ? '+' : ''}${lexContrib.toFixed(4)}`,
         });
-      }
-      const rawBm25 = asNum(ev.bm25_raw);
-      if (rawBm25 !== null) {
-        rows.push({ label: 'Candidate BM25', sub: 'Raw corpus BM25 score',
-          text: rawBm25.toFixed(4) });
       }
     } else {
       rows.push({ label: 'Lexical / BM25', sub: '', text: 'Not recorded', na: true });
@@ -232,7 +229,7 @@ const EvidenceDrawer = (() => {
     // Cross-Encoder (only when actually used)
     if (ceUsed && ceProb !== null) {
       push01('Cross-Encoder Score', ceProb, mr.reranker_rank != null ? `Reranker rank #${Math.round(mr.reranker_rank)}` : 'Neural pair score');
-    } else {
+    } else if (!liveStory) {
       rows.push({
         label: 'Cross-Encoder Score',
         sub: mode === 'live' ? 'Zero-model live retrieval path' : 'Not used for this method',
@@ -242,13 +239,18 @@ const EvidenceDrawer = (() => {
     }
 
     // Boosts
+    if (liveStory && asNum(db.editorial) > 1) pushMult('Editorial Link', db.editorial);
     pushMult('Section Boost', secMult, ev.context_facts?.same_section ? 'Same primary section' : '');
     if (subMult !== null) pushMult('Subsection Boost', subMult);
     pushMult('Recency Boost', recencyMult, ev.freshness_reference_date ? `Relative to ${formatEditorialDate(ev.freshness_reference_date)}` : '');
     pushMult('Popularity Boost', popMult);
 
     // Signal agreement
-    if (agreeAdj !== null || agreeCount !== null) {
+    if (liveStory) {
+      if (agreeCount !== null && calBand && calBand !== 'RAW') {
+        rows.push({ label: 'Retrieval agreement', sub: 'Confidence only, capped at two branches', text: String(agreeCount) });
+      }
+    } else if (agreeAdj !== null || agreeCount !== null) {
       const parts = [];
       if (agreeCount !== null) parts.push(`${Math.round(agreeCount)} signal${Math.round(agreeCount) === 1 ? '' : 's'} agreed`);
       if (agreeAdj !== null) parts.push(`${agreeAdj >= 0 ? '+' : ''}${agreeAdj.toFixed(4)} adj`);
@@ -260,35 +262,35 @@ const EvidenceDrawer = (() => {
     // Calibration
     if (calProb !== null && calBand && calBand !== 'RAW') {
       push01('Calibration', calProb, `Confidence band: ${calBand}`);
-    } else {
+    } else if (!liveStory) {
       rows.push({ label: 'Calibration', sub: calBand === 'RAW' ? 'Uncalibrated score mode' : '', text: 'Not applied', na: true });
     }
 
-    // Original Hybrid Relevance (before experimental adjustments)
+    // Score after editorial boosts, before entity matching
     const baseScore = asNum(ev.baseline_score);
     if (baseScore !== null) {
-      rows.push({ label: 'Baseline Hybrid Score', sub: 'Pre-experimental score', text: baseScore.toFixed(4) });
+      rows.push({ label: 'Baseline score', sub: 'Before the entity bonus', text: baseScore.toFixed(4) });
     }
 
-    // Level 1 Entity Intelligence
+    // Stored entity matches
     const entAdj = ev.entity_adjustment;
     if (entAdj && typeof entAdj === 'object') {
       const sharedEnts = Array.isArray(ev.shared_entities) ? ev.shared_entities : (Array.isArray(entAdj.shared) ? entAdj.shared : []);
       const conflictLabels = Array.isArray(ev.conflicting_entity_labels) ? ev.conflicting_entity_labels : (Array.isArray(entAdj.conflicting_labels) ? entAdj.conflicting_labels : []);
       if (sharedEnts.length) {
-        rows.push({ label: 'Shared Entities (L1)', sub: sharedEnts.join(', '), text: String(sharedEnts.length) });
+        rows.push({ label: 'Shared Entities', sub: sharedEnts.map(item => item.surface || item.key || item).join(', '), text: String(sharedEnts.length) });
       }
       if (conflictLabels.length) {
-        rows.push({ label: 'Conflicting Entity Labels (L1)', sub: conflictLabels.join(', '), text: String(conflictLabels.length) });
+        rows.push({ label: 'Conflicting Entity Labels', sub: conflictLabels.join(', '), text: String(conflictLabels.length) });
       }
       const entMult = asNum(entAdj.multiplier);
       if (entAdj.applied && entMult !== null) {
         rows.push({
-          label: 'Level 1 Entity Adjustment',
+          label: 'Entity adjustment',
           sub: `${sharedEnts.length} shared · ${conflictLabels.length} conflicting`,
           text: `×${entMult.toFixed(4)}`,
         });
-      } else {
+      } else if (!liveStory) {
         const statusMap = {
           disabled: 'Disabled',
           unavailable: 'Unavailable',
@@ -298,57 +300,23 @@ const EvidenceDrawer = (() => {
           active: 'Skipped (no entity delta)',
         };
         const reasonText = statusMap[entAdj.reason] || (entAdj.reason ? `Skipped (${entAdj.reason})` : 'Disabled');
-        rows.push({ label: 'Level 1 Entity Adjustment', sub: entAdj.reason || '', text: reasonText, na: true });
+        rows.push({ label: 'Entity adjustment', sub: entAdj.reason || '', text: reasonText, na: true });
       }
     }
 
-    // Level 2 Experimental Ranker (XGBoost)
-    const l2 = ev.experimental_ranker;
-    if (l2 && typeof l2 === 'object') {
-      const statusTextMap = {
-        disabled: 'Disabled',
-        off: 'Disabled',
-        not_ready: 'Unavailable',
-        incompatible_features: 'Unavailable (feature parity)',
-        unavailable: 'Unavailable',
-        no_source_entities: 'Skipped (no source entities)',
-        no_candidates: 'Skipped',
-        shadow: 'Shadow mode (no reorder)',
-        active: `Active (${Math.round((l2.influence || 0) * 100)}% blend)`,
-      };
-      if (l2.probabilities && typeof l2.probabilities === 'object') {
-        const probSummary = Object.entries(l2.probabilities)
-          .map(([k, v]) => `${k}: ${(Number(v) * 100).toFixed(1)}%`)
-          .join(' · ');
-        const utilText = l2.utility != null ? `utility ${Number(l2.utility).toFixed(4)}` : (l2.predicted_class || 'Scored');
-        rows.push({
-          label: l2.mode === 'shadow' ? 'Level 2 Shadow Prediction' : 'Level 2 Relationship Ranker',
-          sub: `${probSummary} (Uncalibrated research output)`,
-          text: `${statusTextMap[l2.mode] || l2.status} · ${utilText}`,
-        });
-      } else {
-        rows.push({
-          label: 'Level 2 Relationship Ranker',
-          sub: l2.reason || '',
-          text: statusTextMap[l2.status] || statusTextMap[l2.mode] || 'Disabled',
-          na: true,
-        });
-      }
-    }
-
-    // Rank before & after experimental adjustments + MMR & diversity
+    // Entity adjustments can change rank before MMR selects the final set.
     if (finalRank != null) {
-      const expBaseRank = ev.baseline_rank ?? l2?.baseline_rank ?? null;
+      const baselineRank = ev.baseline_rank;
       const parts = [];
-      if (expBaseRank != null && rawRank != null && expBaseRank !== rawRank) {
-        parts.push(`Baseline #${expBaseRank} → Adjusted #${rawRank}`);
+      if (baselineRank != null && rawRank != null && baselineRank !== rawRank) {
+        parts.push(`Baseline #${baselineRank} → Adjusted #${rawRank}`);
       }
       if (rawRank != null && rawRank !== finalRank) {
         parts.push(`MMR #${rawRank} → Final #${finalRank} (${finalRank < rawRank ? `promoted +${rawRank - finalRank}` : `shifted -${finalRank - rawRank}`})`);
       }
       const mmrSub = parts.length ? parts.join(' · ') : 'Matches baseline relevance order';
       const mmrText = mmrPenalty !== null ? `Penalty ${mmrPenalty.toFixed(4)}` : `#${finalRank}`;
-      rows.push({ label: 'Rank & MMR Diversity', sub: mmrSub, text: mmrText });
+      rows.push({ label: liveStory ? 'Final rank' : 'Rank & MMR Diversity', sub: mmrSub, text: mmrText });
     }
 
     // Final ranking score
@@ -457,9 +425,15 @@ const EvidenceDrawer = (() => {
       method: item.method || null,
       score: scoreVal,
       boosted_score: boostedVal,
-      rerank_score: asNum(item.rerank_score),
-      entities: ev.entities || null,
-      bm25_terms: ev.bm25_terms || null,
+      ...(state.mode === 'live' && ev.qualification ? {
+        entity_adjustment: ev.entity_adjustment,
+        lexical_method: ev.lexical_method,
+        domain_boosts: ev.domain_boosts,
+      } : {
+        rerank_score: asNum(item.rerank_score),
+        entities: ev.entities || null,
+        bm25_terms: ev.bm25_terms || null,
+      }),
       taxonomy: ev.taxonomy || null,
       freshness_reference_date: ev.freshness_reference_date || null,
       popularity_reference: ev.popularity_reference || null,
@@ -475,7 +449,7 @@ const EvidenceDrawer = (() => {
     body.innerHTML = `
       <section class="ev-level-card">
         <div class="ev-level-head">
-          <span class="ev-level-label">Level 1 · Summary</span>
+          <span class="ev-level-label">Summary</span>
           <span class="ev-level-tag">${state.mode === 'precomputed' ? 'Precomputed' : 'Live Retrieval'}</span>
         </div>
         <div class="ev-level-body">
@@ -502,7 +476,7 @@ const EvidenceDrawer = (() => {
 
       <section class="ev-level-card">
         <div class="ev-level-head">
-          <span class="ev-level-label">Level 2 · Ranking Signals</span>
+          <span class="ev-level-label">Ranking Signals</span>
           <span class="ev-level-tag">Recorded components only</span>
         </div>
         <div class="ev-level-body" style="padding:8px 14px;">
@@ -516,7 +490,7 @@ const EvidenceDrawer = (() => {
       </section>
 
       <details class="ev-tech-details">
-        <summary>Level 3 · Technical Details &amp; Diagnostics</summary>
+        <summary>Technical Details &amp; Diagnostics</summary>
         <div class="ev-tech-body">
           <div style="font-size:0.78rem;color:var(--ink-secondary);">
             Source ID: <code>${escHtml(state.sourceArticle?.id || '—')}</code> · Candidate ID: <code>${escHtml(art.id || '—')}</code>

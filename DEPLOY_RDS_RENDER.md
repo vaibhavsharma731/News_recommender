@@ -78,9 +78,8 @@ psql -h localhost -p 5432 -U postgres -d news_recommender -f deploy/rds/prefligh
 
 The default Live article pipeline uses stored GLiNER entities. Run the
 stricter check below for this configuration. Backfill incomplete rows before
-export. The serving defaults are `NEWSREC_LIVE_ENTITY_RANK=1`,
-`NEWSREC_LIVE_BM25=0` and `NEWSREC_L2_ENABLED=0`. Check the target service
-for existing environment overrides.
+export. Live article ranking uses PostgreSQL text search and defaults to
+`NEWSREC_LIVE_ENTITY_RANK=1`. Verify the effective entity switch on the target.
 Use the version configured on the laptop for the new import. Every Live
 dataset must have that version, successful extraction states and matching
 entity counts. A successful extraction with zero entities is valid.

@@ -22,9 +22,9 @@ this repository.
 - Label quality: **AI drafts only** (not verified editorial labels).
 - Model selection was on a validation split (NDCG@5 `0.9670` vs baseline
   `0.9326`). The earlier held-out test was **worse** than baseline
-  (`0.7539` vs `0.8519`), so the ranker is disabled by default and every
-  probability it emits is labelled *uncalibrated, not verified*.
-- The model is never executed on Kaggle and never trained at request time.
+  (`0.7539` vs `0.8519`), so the artifact is retained only for offline research.
+  Its probabilities are uncalibrated and unverified. The Live API and GPU
+  workers have no code path to this model.
 
 ## Verification
 
@@ -36,5 +36,4 @@ this repository.
 4. `model.classes_ == [0, 1, 2, 3, 4]`,
 5. `model.n_features_in_ == 47`.
 
-If any check fails the API reports the ranker as **Not Ready** and serves the
-unchanged live baseline.
+A failed check prevents the offline helper from using the artifact.

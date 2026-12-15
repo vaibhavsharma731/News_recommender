@@ -1,17 +1,18 @@
-"""Paired local V2 comparison using transactional, disposable PostgreSQL BM25 tables."""
-import csv
+"""Offline lexical comparison on a fixed pool. This does not replay Live ranking."""
 import json
-import statistics
-import time
 import uuid
-from pathlib import Path
-from unittest.mock import patch
+from datetime import datetime, timezone
 
 from sqlalchemy import text
-from collect import ROOT, WORK, engine, SessionLocal, Article
-import config
-from api.server import RecommendRequest, _compute_live_article_recommendations
-from db.live_bm25 import ensure_live_bm25
+from collect import WORK, engine, SessionLocal, Article
+from db.live_bm25 import ensure_live_bm25, score_live_pool
+from db.repository import ArticleRepository
+
+
+def top_matches(scores):
+    return sorted((aid for aid in scores if scores[aid] > 0),
+                  key=lambda aid: (-scores[aid], aid))[:4]
+
 
 archive = "ds_live_render_demo_120k_d45470"
 assert engine.url.host in {"localhost", "::1", "127.0.0.1"}
@@ -31,17 +32,25 @@ with SessionLocal() as db:
     db.execute(text(f"SET LOCAL search_path TO {schema},{archive},public"))
     for table in ["bm25_doc","bm25_df","bm25_corpus"]:
         db.execute(text(f"ANALYZE {schema}.{table}"))
-    for idx,key in enumerate(sources):
-        article=db.get(Article,key)
-        request=RecommendRequest(algorithm="v2",top_k=4,as_of="2026-12-07T00:00:00Z")
-        for enabled in ([False,True] if idx%2==0 else [True,False]):
-            with patch.object(config,"BUILD_LIVE_BM25",enabled):
-                result=_compute_live_article_recommendations(db,request,article,time.perf_counter())
-            recs=result["recommendations"]
-            observations.append(dict(source=key, enabled=enabled, ids=[r["article"]["id"] for r in recs],
-                candidates=result["retrieval_diagnostics"]["candidate_ids"],
-                ms=result["timings"]["total_ms"],lex_ms=result["timings"]["stages_ms"]["lexical"],
-                bm25_scored=sum(r["evidence"]["bm25_raw"] is not None for r in recs)))
+    for key in sources:
+        article = db.get(Article, key)
+        if article is None or not article.story_terms:
+            continue
+        rows = ArticleRepository.retrieve_live_story_candidates(
+            db, embedding=article.embedding, story_terms=article.story_terms,
+            story_identifiers=article.story_identifiers or [], source_id=str(article.id),
+            focus_lexical=True, as_of=datetime(2026, 12, 7, tzinfo=timezone.utc),
+        )
+        postgres = {row["id"]: row["lexical_score"] for row in rows}
+        scores, status = score_live_pool(db, list(postgres), " ".join(article.story_terms))
+        if status == "no_terms_or_candidates":
+            continue
+        if scores is None:
+            raise RuntimeError(f"BM25 scoring failed for {key} ({status})")
+        observations.append({
+            "source": key, "candidates": list(postgres),
+            "postgres": top_matches(postgres), "bm25": top_matches(scores),
+        })
     db.rollback()
-(WORK/"bm25_ab.json").write_text(json.dumps(observations))
-print("Corpus", corpus_size, "Paired sources", len(sources))
+(WORK / "bm25_lexical_ab.json").write_text(json.dumps(observations))
+print("Corpus", corpus_size, "Paired sources", len(observations))

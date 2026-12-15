@@ -77,4 +77,4 @@ The header animates outstanding API calls. Data reads processing progress from t
 | Saved Reader | Story list and saved recommendations. | [113–116](operator-ui-captures.pdf#page=113) |
 | Reader ranking explanation | The Inspect Evidence action opens the recommendation evidence drawer. | [117–120](operator-ui-captures.pdf#page=117) |
 | Live Reader | Live retrieval controls, source article and dataset selection. | [121–122](operator-ui-captures.pdf#page=121) |
-| Live ranking switches | Advanced retrieval, entity strength, experimental influence and shadow-mode controls. | [123–124](operator-ui-captures.pdf#page=123) |
+| Live ranking switches | Historical capture of retrieval and entity controls. The experimental influence and shadow controls have since been removed. | [123–124](operator-ui-captures.pdf#page=123) |

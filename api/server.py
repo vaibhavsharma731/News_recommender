@@ -533,11 +533,9 @@ def status(pipeline: str = Query("384d"), dataset: str = Query("default")):
 
 @app.get("/api/live/features")
 def live_features(dataset: str = Query("default")):
-    """Capabilities for the Live Lab: entity switches, ranker readiness, extraction stats."""
-    from src.experimental_ranker import get_ranker
+    """Report Live entity settings, extraction coverage and worker availability."""
     from src.entities import get_entity_extractor
 
-    ranker = get_ranker()
     payload = {
         "entity": {
             "extraction_enabled": config.LIVE_ENTITY_EXTRACTION_ENABLED,
@@ -551,7 +549,6 @@ def live_features(dataset: str = Query("default")):
             "max_penalty": config.LIVE_ENTITY_MAX_PENALTY,
             "client": get_entity_extractor().status(),
         },
-        "experimental_ranker": {**ranker.status(), "enabled": config.LIVE_L2_ENABLED},
         "workers": {
             "live_configured": bool(config.LIVE_MODEL_URL),
             "precompute_configured": bool(config.PRECOMPUTE_MODEL_URL),
@@ -1012,10 +1009,8 @@ def _recommend_for_dataset(body, ds_info):
             "dense_scan_ms": 0.0, "dense_ms": 0.0, "retrieval_ms": 0.0,
             "rerank_ms": 0.0, "blend_ms": 0.0, "boosts_ms": 0.0,
             "mmr_ms": 0.0, "calibration_ms": 0.0,
-            "entity_ms": 0.0, "l2_ms": 0.0,
+            "entity_ms": 0.0,
             "entity_status": prev_timings.get("entity_status"),
-            "l2_status": prev_timings.get("l2_status"),
-            "l2_mode": prev_timings.get("l2_mode"),
             "entity_adjustments": prev_timings.get("entity_adjustments"),
         }
         record_live_query(effective_method, 'search' if body.query else 'similar', cached_copy['timings'],

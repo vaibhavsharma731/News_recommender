@@ -7,7 +7,6 @@ with the same deterministic scoring function.
 from unittest.mock import Mock
 
 import numpy as np
-import pytest
 
 import config
 from db.pipeline import _finalize_article, _prepare_article, _precompute_for_article
@@ -52,11 +51,6 @@ class BatchedReranker:
     def score_pair_batch(self, pairs, batch_size=32):
         self.calls.append(len(pairs))
         return np.asarray([_score(a, b) for a, b in pairs], dtype=np.float32)
-
-
-@pytest.fixture(autouse=True)
-def _deterministic(monkeypatch):
-    monkeypatch.setattr(config, "BUILD_LIVE_BM25", False)
 
 
 def _strip(rows):

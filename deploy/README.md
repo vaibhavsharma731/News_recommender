@@ -135,9 +135,9 @@ to one replica. See [Precompute performance](../docs/PRECOMPUTE_PERFORMANCE.md) 
 
 ## Live pipeline
 
-The live worker serves BGE embeddings and GLiNER entity extraction. Live
-ranking itself stays in PostgreSQL (GIN/BM25 + bounded vector retrieval), so
-the worker never ranks and never loads the experimental XGBoost artifact.
+The live worker serves BGE embeddings and GLiNER entity extraction. The
+API retrieves candidates with PostgreSQL text search and vector similarity,
+then ranks them with story evidence, editorial boosts and stored entities.
 
 ### T4x2 setup
 
@@ -195,7 +195,7 @@ with backoff, and never logs credentials or full request bodies.
 - `NEWSREC_LIVE_HTTP_BATCH` (default `64`): Articles per HTTP `/process` or `/extract_entities` request (benchmark `32`, `64`, `128`, `256`).
 - `NEWSREC_ENTITY_MICROBATCH` (default `32`): GLiNER GPU microbatch inside the worker.
 - `NEWSREC_LIVE_ENTITY_CPU_FALLBACK` (default `0`): Keep `0` in production so worker downtime pauses/marks batches for resumption instead of moving thousands of articles onto Render CPU.
-- `NEWSREC_LIVE_BM25` (default `0`): Set `1` if testing Level 2 experimental ranker (required for corpus BM25/IDF parity).
+- `NEWSREC_LIVE_ENTITY_RANK` defaults to `1` for typed entity adjustments on Live article requests.
 
 ### Render CPU for live inference
 

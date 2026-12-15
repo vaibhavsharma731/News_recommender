@@ -9,10 +9,10 @@ from api.kaggle_provider import DEPLOY, notebook
 
 MODULES = {
     "api": "__init__ editor_routes model_routes",
-    "db": ("__init__ connection dataset_repository entities job_cancel kaggle_queue live_bm25 "
+    "db": ("__init__ connection dataset_repository entities job_cancel kaggle_queue "
            "live_readiness models monitoring_repository pipeline repository runtime_settings"),
     "src": ("__init__ calibration compute_control data_loader duplicates entities evidence "
-            "experimental_ranker inference_cache live_features model_registry recommender reranker "
+            "inference_cache model_registry recommender reranker "
             "retrieval scoring story_signals taxonomy"),
     "monitoring": "__init__ resource_monitor stage_timer",
     "live_pipline_v2": "__init__ build checkpoints clustering datasets ingestion storage events evidence",

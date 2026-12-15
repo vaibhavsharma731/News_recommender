@@ -1,13 +1,19 @@
 /** Overview dataset totals, recent stories, activity and navigation shortcuts. */
 const Overview = (() => {
   let overviewRequest = 0;
+  let guideScrollY = null;
   async function refresh() {
     const request = ++overviewRequest;
     const view = document.getElementById('overview-view');
     view.setAttribute('aria-busy', 'true');
     document.getElementById('ov-active-dataset-name').textContent = 'Checking registered datasets…';
     try {
-      const activeDataset = State.get().activePrecompDataset || State.get().activeLiveDataset || '';
+      const {activePrecompDataset, activeLiveDataset} = State.get();
+      const activeDataset = activePrecompDataset || activeLiveDataset || '';
+      const liveOnly = !activePrecompDataset && !!activeLiveDataset;
+      const openRecent = document.getElementById('ov-goto-discover');
+      openRecent.querySelector('span').textContent = liveOnly ? 'Open Live' : 'Open Recommend';
+      openRecent.onclick = () => setAppRole(liveOnly ? 'live' : 'reader');
       const [registry, history, articleResponse] = await Promise.all([
         Api.listDatasets().catch(() => null),
         Api.monitoringRecords({ page: 1, perPage: 5 }).catch(() => null),
@@ -21,7 +27,6 @@ const Overview = (() => {
       const countsComplete = registry && !unavailable.length && datasets.every(d => !d.error && Number.isFinite(d.article_count));
       view.dataset.registry = countsComplete ? 'complete' : registry ? 'partial' : 'unavailable';
       const totalArticles = datasets.reduce((sum, d) => sum + (Number(d.article_count) || 0), 0);
-      const datasetId = activeDataset || datasets[0]?.id || 'None';
 
       const setEl = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
       setEl('ov-cached-count', registry && !unavailable.includes('cached') ? String(cached.length) : '—');
@@ -29,13 +34,25 @@ const Overview = (() => {
       setEl('ov-total-articles', countsComplete ? totalArticles.toLocaleString() : '—');
       setEl('ov-active-dataset-name', !registry ? 'Dataset registry unavailable' : countsComplete ? 'Across registered datasets' : 'Some dataset counts unavailable');
 
-      const liveOnly = live.some(d => d.id === datasetId) && !cached.some(d => d.id === datasetId);
       renderRecentArticles(articleResponse, activeDataset, liveOnly);
       renderActivity(history);
     } catch (error) {
       console.warn('Overview refresh failed', error);
     } finally {
-      if (request === overviewRequest) view.removeAttribute('aria-busy');
+      if (request === overviewRequest) {
+        view.removeAttribute('aria-busy');
+        // Startup can refresh again when the dataset registry arrives.
+        // Keep the fragment in place only until the reader scrolls away.
+        if (guideScrollY !== null) {
+          const guide = document.getElementById('pipeline-walkthrough');
+          if (window.scrollY === guideScrollY && guide.offsetWidth && location.hash === '#' + guide.id) {
+            guide.scrollIntoView({ block: 'start' });
+            guideScrollY = window.scrollY;
+          } else {
+            guideScrollY = null;
+          }
+        }
+      }
     }
   }
 
@@ -60,13 +77,7 @@ const Overview = (() => {
           meta.textContent = [art.section, formatEditorialDate(art.date)].filter(Boolean).join(' · ');
           btn.append(title, meta);
           btn.addEventListener('click', () => {
-            window.setAppRole?.('reader');
-            if (liveOnly) {
-              Tabs.switchTab('hybrid-lab');
-              HybridLab.selectArticle(art);
-            } else {
-              Tabs.selectArticle(art);
-            }
+            window.openArticleRecommendations(activeDataset, liveOnly, art);
           });
           recentBox.append(btn);
         });
@@ -94,6 +105,10 @@ const Overview = (() => {
   }
 
   function bindNavigation(setAppRole) {
+    const guide = document.getElementById('pipeline-walkthrough');
+    if (location.hash === '#' + guide.id) guideScrollY = window.scrollY;
+    PipelineGuide.mount(guide);
+
     // Home Search Bar & Task Launcher Shortcuts
     document.getElementById('home-search-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -105,16 +120,9 @@ const Overview = (() => {
       if (q) Tabs.performSearch(q);
     });
 
-    document.getElementById('ov-btn-precomp')?.addEventListener('click', () => {
-      Tabs.switchTab('similar');
-      setAppRole('reader');
-    });
-    document.getElementById('ov-btn-live')?.addEventListener('click', () => {
-      setAppRole('reader');
-      Tabs.switchTab('hybrid-lab');
-    });
+    document.getElementById('ov-btn-precomp')?.addEventListener('click', () => setAppRole('reader'));
+    document.getElementById('ov-btn-live')?.addEventListener('click', () => setAppRole('live'));
     document.getElementById('ov-btn-data')?.addEventListener('click', () => setAppRole('editor'));
-    document.getElementById('ov-goto-discover')?.addEventListener('click', () => setAppRole('reader'));
     document.getElementById('ov-goto-perf')?.addEventListener('click', () => setAppRole('monitor'));
   }
 

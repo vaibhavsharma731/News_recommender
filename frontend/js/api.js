@@ -309,9 +309,6 @@ const Api = (() => {
     retrievalMode = null,
     useEntityRanking = null,
     entityStrength = 1.0,
-    useExperimentalRanker = null,
-    experimentalInfluence = null,
-    experimentalShadow = null,
   } = {}) {
     const ds = dataset || (typeof State !== 'undefined' ? State.get().activeDataset : 'default') || 'default';
     return _fetch('/recommend', {
@@ -337,9 +334,6 @@ const Api = (() => {
         retrieval_mode: retrievalMode || null,
         use_entity_ranking: useEntityRanking,
         entity_strength: entityStrength,
-        use_experimental_ranker: useExperimentalRanker,
-        experimental_influence: experimentalInfluence,
-        experimental_shadow: experimentalShadow,
       }),
     });
   }
@@ -431,7 +425,7 @@ const Api = (() => {
     });
   }
 
-  /** Live feature capabilities: entity switches, experimental ranker readiness, extraction stats */
+  /** Live feature capabilities: entity settings, extraction coverage and workers */
   async function liveFeatures(dataset = 'default') {
     const ds = dataset || (typeof State !== 'undefined' ? State.get().activeDataset : 'default') || 'default';
     return _fetch(`/live/features?dataset=${encodeURIComponent(ds)}`);

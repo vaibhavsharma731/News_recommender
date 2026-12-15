@@ -597,6 +597,7 @@ const Editor = (() => {
       window.setReaderDatasets('live', datasets);
     } catch (err) {
       console.warn('Load live datasets warning:', err);
+      if (!State.get().activeLiveDataset) window.setReaderDatasets('live', [], true);
     }
   }
 

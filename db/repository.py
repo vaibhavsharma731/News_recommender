@@ -458,8 +458,6 @@ class ArticleRepository:
             relaxed_q = ""
         identifiers = [str(x) for x in (story_identifiers or []) if str(x)]
         merged: Dict[str, Dict[str, Any]] = {}
-        bm25_scores = None
-        self_bm25 = None
         relaxed_fallback_used = False
 
         def add(rows, branch, score_key):
@@ -597,26 +595,9 @@ class ArticleRepository:
         if source_id and mark_stage:
             mark_stage("editorial_links")
 
-        # BM25 is a scorer, never a second keyword vote in reciprocal rank fusion.
-        bm25_status = "disabled" if not config.BUILD_LIVE_BM25 else "no_query"
-        if config.BUILD_LIVE_BM25 and lex_q:
-            from db.live_bm25 import score_live_pool
-            pool = set(merged)
-            for branch in (lexical_rows, identifier_rows, link_rows):
-                pool.update(str(r.id) for r in branch)
-            if source_id:
-                pool.add(source_id)
-            terms = " ".join(str(t) for t in (story_terms or [])) or lex_q
-            bm25_scores, bm25_status = score_live_pool(db, pool, terms)
-            if bm25_scores is not None:
-                self_bm25 = bm25_scores.get(source_id)
-                lexical_rows.sort(key=lambda r: -bm25_scores[str(r.id)])
-            if mark_stage:
-                mark_stage("bm25")
+        lexical_method = "ts_rank_cd" if lex_q else "none"
         if diagnostics is not None:
-            diagnostics["bm25_status"] = bm25_status
-            diagnostics["lexical_method"] = ("candidate_bm25" if bm25_scores is not None
-                                              else "ts_rank_cd" if lex_q else "none")
+            diagnostics["lexical_method"] = lexical_method
         add(lexical_rows, "distinctive_lexical", "lexical_score")
         add(identifier_rows, "story_identifier", "identifier_score")
         add(link_rows, "editorial_link", "identifier_score")
@@ -667,12 +648,9 @@ class ArticleRepository:
             r = article_map.get(item["id"])
             if not r:
                 continue
-            item["lexical_method"] = ("candidate_bm25" if bm25_scores is not None
-                                      else "ts_rank_cd" if lex_q else "none")
+            item["lexical_method"] = lexical_method
             item["focused_query_run"] = bool(lex_q and focus_lexical)
             item["relaxed_fallback_used"] = relaxed_fallback_used
-            item["self_bm25"] = self_bm25
-            item["bm25_raw"] = bm25_scores[item["id"]] if bm25_scores is not None else None
             item["lexical_score"] = max(item["lexical_score"], float(r.exact_lexical))
             item.update({
                 "title": r.title or "", "description": r.description or "",
@@ -716,7 +694,6 @@ class ArticleRepository:
     ) -> int:
         """Versioned, resumable live metadata backfill; embeddings and HNSW are untouched."""
         from src.story_signals import STORY_SIGNAL_VERSION, extract_story_signals
-        from db.live_bm25 import load_idf_lookup
 
         version = target_version or STORY_SIGNAL_VERSION
         query = db.query(Article)
@@ -729,15 +706,12 @@ class ArticleRepository:
         rows = query.order_by(Article.id).limit(batch_size).with_for_update(skip_locked=True).all()
         if not rows:
             return 0
-        idf_lookup, corpus_n = load_idf_lookup(db)
         payload = []
         for article in rows:
             signals = extract_story_signals(
                 article.title,
                 article.description or "",
                 article.body or "",
-                idf_lookup=idf_lookup,
-                corpus_n=corpus_n,
             )
             payload.append({
                 "id": article.id, "story_identifiers": signals["identifiers"],

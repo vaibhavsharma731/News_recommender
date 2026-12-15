@@ -46,9 +46,6 @@ RERANKER_REVISION = os.getenv("NEWSREC_RERANK_REVISION", "777b2f369bc1c2f850df8b
 EMBED_MAX_SEQ_LEN = 256   # same for ingestion AND live search, so vectors are consistent
 ENGINE_PROFILE = "v2"
 V2_FUSION_WEIGHTS = (1.0, 1.0)  # lexical, dense
-BUILD_LIVE_BM25 = os.getenv('NEWSREC_LIVE_BM25', '0') == '1'
-LIVE_BM25_K1 = 1.2
-LIVE_BM25_B = 0.75
 LIVE_V2_EF_SEARCH = 120
 LIVE_V2_RRF_WEIGHTS = {'dense': 1.0, 'distinctive_lexical': 1.0}
 RERANK_MAX_LEN = 256      # total cross-encoder token limit (query + candidate combined)
@@ -109,24 +106,6 @@ LIVE_ENTITY_CPU_FALLBACK = os.getenv("NEWSREC_LIVE_ENTITY_CPU_FALLBACK", "0") ==
 LIVE_ENTITY_MAX_BOOST = float(os.getenv("NEWSREC_LIVE_ENTITY_MAX_BOOST", "0.08"))
 LIVE_ENTITY_MAX_PENALTY = float(os.getenv("NEWSREC_LIVE_ENTITY_MAX_PENALTY", "0.05"))
 LIVE_ENTITY_MIN_SHARED = 1
-
-# ─── Experimental 5-class relationship ranker (research-only, default OFF) ──
-# The artifact is imported verbatim from level2_ranking_v3_results.zip.  It is
-# never retrained here and is never executed on Kaggle.  Influence is a bounded
-# blend with the existing live score; 0.0 is exactly OFF.
-LIVE_L2_ENABLED = os.getenv("NEWSREC_L2_ENABLED", "0") == "1"
-LIVE_L2_ARTIFACT = os.getenv(
-    "NEWSREC_L2_ARTIFACT",
-    str(ROOT / "models" / "experimental_ranker" / "experimental_ranker.joblib"),
-)
-LIVE_L2_MANIFEST = os.getenv(
-    "NEWSREC_L2_MANIFEST",
-    str(ROOT / "models" / "experimental_ranker" / "manifest.json"),
-)
-LIVE_L2_DEFAULT_INFLUENCE = 0.10
-LIVE_L2_MAX_INFLUENCE = 0.30
-LIVE_L2_DEFAULT_SHADOW = True
-LIVE_L2_CLASS_WEIGHTS = (1.0, 1.0, 3.0 / 7.0, 0.0, 0.0)
 
 # --- Ingestion / precompute ---
 PRECOMPUTE_CANDIDATES = 40  # fused candidates sent to the reranker during ingestion (matches live N_CANDIDATES)

@@ -21,7 +21,7 @@ def notebook():
     replacements = [
         ('DASH_ROLE = "live"', 'DASH_ROLE = "v2c"'),
         ("NewsRec live worker notebook source.", "NewsRec Live V2-C worker."),
-        ("ranking stays in PostgreSQL GIN/BM25", "ranking runs on the V2-C API"),
+        ("ranking runs on the API using PostgreSQL search", "ranking runs on the V2-C API"),
         ('''try:
     import gliner  # noqa: F401
     import sentencepiece  # noqa: F401

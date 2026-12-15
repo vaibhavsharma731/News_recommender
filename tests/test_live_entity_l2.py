@@ -1,4 +1,4 @@
-"""Live entity intelligence and experimental 5-class ranker behaviour.
+"""Live entity ranking, retired feature isolation and offline model parity.
 
 These tests exercise the real DB-backed live path with *synthetic* entities
 inserted directly, so they do not need the GLiNER runtime.  The neural model is
@@ -54,14 +54,6 @@ def _entities(*pairs):
             for label, key in pairs]
 
 
-@pytest.fixture(autouse=True)
-def _reset_ranker():
-    from src.experimental_ranker import reset_ranker
-    reset_ranker()
-    yield
-    reset_ranker()
-
-
 @pytest.fixture
 def entity_dataset():
     dataset_id = f"live_entity_{uuid.uuid4().hex[:8]}"
@@ -106,12 +98,13 @@ def _ids(payload):
 def test_live_defaults_and_rollback(monkeypatch):
     import runpy
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
-    for name in ("NEWSREC_LIVE_ENTITY_EXTRACT", "NEWSREC_LIVE_ENTITY_RANK",
-                 "NEWSREC_LIVE_BM25", "NEWSREC_L2_ENABLED"):
+    for name in ("NEWSREC_LIVE_ENTITY_EXTRACT", "NEWSREC_LIVE_ENTITY_RANK"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("NEWSREC_LIVE_BM25", "1")
+    monkeypatch.setenv("NEWSREC_L2_ENABLED", "1")
     defaults = runpy.run_path(config.__file__)
     assert defaults["LIVE_ENTITY_EXTRACTION_ENABLED"] and defaults["LIVE_ENTITY_RANKING_ENABLED"]
-    assert not defaults["BUILD_LIVE_BM25"] and not defaults["LIVE_L2_ENABLED"]
+    assert "BUILD_LIVE_BM25" not in defaults and "LIVE_L2_ENABLED" not in defaults
     monkeypatch.setenv("NEWSREC_LIVE_ENTITY_RANK", "0")
     rollback = runpy.run_path(config.__file__)
     assert rollback["LIVE_ENTITY_EXTRACTION_ENABLED"] and not rollback["LIVE_ENTITY_RANKING_ENABLED"]
@@ -120,26 +113,24 @@ def test_live_defaults_and_rollback(monkeypatch):
 def test_default_live_article_uses_stored_entities_and_respects_cache_overrides(entity_dataset, monkeypatch):
     monkeypatch.setattr(config, "LIVE_ENTITY_RANKING_ENABLED", True)
     monkeypatch.setattr(config, "LIVE_ENTITY_EXTRACTION_ENABLED", False)
-    monkeypatch.setattr(config, "LIVE_L2_ENABLED", False)
-    monkeypatch.setattr(config, "BUILD_LIVE_BM25", False)
     features = client.get("/api/live/features", params={"dataset": entity_dataset}).json()
     assert features["entity"]["ranking_enabled"]
     assert not features["entity"]["extraction_enabled"]
-    assert not features["experimental_ranker"]["enabled"]
+    assert "experimental_ranker" not in features
     assert features["entity_stats"]["current_with_entities"] == 4
 
     def forbidden(*args, **kwargs):
         pytest.fail("Live article ranking must only read stored signals")
     monkeypatch.setattr("src.entities.get_entity_extractor", forbidden)
-    monkeypatch.setattr("src.experimental_ranker.get_ranker", forbidden)
     monkeypatch.setattr("src.model_registry.get_embedder", forbidden)
     implicit = _request(entity_dataset, fresh_live_run=False).json()
     assert implicit["requested_settings"]["use_entity_ranking"] is None
     assert implicit["effective_settings"]["entity_status"] == "active"
     assert implicit["entity_diagnostics"]["adjustments"] > 0
-    assert implicit["effective_settings"]["l2_mode"] == "off"
+    assert implicit["timings"]["entity_status"] == "active"
+    assert implicit["timings"]["entity_adjustments"] == implicit["entity_diagnostics"]["adjustments"]
     assert implicit["retrieval_diagnostics"]["lexical_method"] == "ts_rank_cd"
-    assert implicit["retrieval_diagnostics"]["bm25_status"] == "disabled"
+    assert "bm25_status" not in implicit["retrieval_diagnostics"]
     explicit = _request(entity_dataset, fresh_live_run=False, use_entity_ranking=True).json()
     assert explicit["timings"]["cache_hit"]
     assert explicit["requested_settings"]["use_entity_ranking"] is True
@@ -154,14 +145,11 @@ def test_default_live_article_uses_stored_entities_and_respects_cache_overrides(
 
 def test_flags_off_match_deployment_rollback(entity_dataset, monkeypatch):
     monkeypatch.setattr(config, "LIVE_ENTITY_RANKING_ENABLED", False)
-    monkeypatch.setattr(config, "LIVE_L2_ENABLED", False)
     implicit = _request(entity_dataset)
-    explicit = _request(entity_dataset, use_entity_ranking=False,
-                        use_experimental_ranker=False)
+    explicit = _request(entity_dataset, use_entity_ranking=False)
     assert implicit.status_code == explicit.status_code == 200
     assert _ids(implicit.json()) == _ids(explicit.json())
     assert implicit.json()["effective_settings"]["entity_status"] == "disabled"
-    assert implicit.json()["effective_settings"]["l2_mode"] == "off"
     assert all("entity_adjustment" not in r for r in implicit.json()["recommendations"])
 
 
@@ -329,29 +317,19 @@ def test_manual_live_publishes_entity_state_with_vector(entity_dataset, monkeypa
         assert 0 <= timings["entity_ms"] <= timings["total_ms"]
 
 
-def test_bm25_all_branches_zero_match_and_incomplete_index(entity_dataset, monkeypatch):
-    _enable_bm25(entity_dataset, monkeypatch)
+def test_offline_bm25_distinguishes_missing_data_from_zero_matches(entity_dataset):
+    from db.live_bm25 import ensure_live_bm25, score_live_pool
     with SessionLocal() as db:
-        set_search_path(db, DatasetRepository.get_dataset_identity(db, entity_dataset)["schema_name"])
-        def retrieve():
-            diag = {}
-            rows = ArticleRepository.retrieve_live_story_candidates(
-                db, source_id="source", embedding=_vec(1), story_terms=["alpha"],
-                focus_lexical=True, diagnostics=diag)
-            return {r["id"]: r for r in rows}, diag
-        rows, diag = retrieve()
-        assert diag["bm25_status"] == "active"
-        assert rows["weak"]["branches"] == ["dense"]
-        assert rows["weak"]["bm25_raw"] == 0
-        assert rows["same_2015"]["bm25_raw"] > 0
-        assert all(r["self_bm25"] > 0 for r in rows.values())
+        schema = DatasetRepository.get_dataset_identity(db, entity_dataset)["schema_name"]
+        set_search_path(db, schema)
+        ids = ["source", "weak", "same_2015"]
+        assert score_live_pool(db, ids, "alpha")[1] == "missing_tables"
+        ensure_live_bm25(db, schema)
+        scores, status = score_live_pool(db, ids, "alpha")
+        assert status == "active"
+        assert scores["weak"] == 0 < scores["same_2015"]
         db.execute(text("DELETE FROM bm25_doc WHERE id='weak'"))
-        rows, diag = retrieve()
-        assert diag["bm25_status"] == "incomplete_statistics"
-        assert all(r["bm25_raw"] is None and r["lexical_method"] == "ts_rank_cd" for r in rows.values())
-        db.execute(text("DROP TABLE bm25_df"))
-        assert retrieve()[1]["bm25_status"] == "missing_tables"
-        assert db.scalar(text("SELECT 1")) == 1
+        assert score_live_pool(db, ids, "alpha")[1] == "incomplete_statistics"
 
 
 def test_as_of_precedes_each_branch_limit(entity_dataset):
@@ -377,22 +355,28 @@ def test_optional_entity_failure_keeps_transaction_and_ranking_usable(entity_dat
     monkeypatch.setattr(db.entities, "bulk_get_entities", missing_table)
     result = _request(entity_dataset, use_entity_ranking=True).json()
     assert result["entity_diagnostics"]["status"] == "unavailable"
-    assert result["l2_diagnostics"]["status"] == "disabled"
+    assert "l2_diagnostics" not in result
     assert _ids(result) == _ids(baseline)
 
 
-def test_invalid_ranker_output_leaves_all_baseline_scores(entity_dataset, monkeypatch):
-    import src.experimental_ranker as model
-    _enable_bm25(entity_dataset, monkeypatch)
-    monkeypatch.setattr(config, "LIVE_L2_ENABLED", True)
-    monkeypatch.setattr(model, "predict_proba", lambda rows, state: np.full((len(rows), 5), np.nan))
-    base = _request(entity_dataset, use_experimental_ranker=False).json()
-    result = _request(entity_dataset, use_experimental_ranker=True, experimental_shadow=False).json()
-    assert result["l2_diagnostics"]["status"] == "not_ready"
-    assert result["l2_diagnostics"]["mode"] == "off"
-    assert _ids(result) == _ids(base)
-    assert [r["boosted_score"] for r in result["recommendations"]] == [
-        r["boosted_score"] for r in base["recommendations"]]
+def test_retired_options_are_ignored_and_absent_from_live_results(entity_dataset):
+    from api.recommendations.contracts import RecommendRequest
+    old_options = {"use_experimental_ranker": True, "experimental_influence": 0.3,
+                   "experimental_shadow": False}
+    assert old_options.keys().isdisjoint(RecommendRequest.model_json_schema()["properties"])
+    baseline = _request(entity_dataset).json()
+    result = _request(entity_dataset, **old_options).json()
+    assert result["recommendations"] == baseline["recommendations"]
+    assert result["recommendations"]
+    encoded = json.dumps(result)
+    for name in (*old_options, "experimental_ranker", "l2_", '"l2"', "bm25_raw",
+                 "bm25_enabled", "bm25_status", "candidate_bm25"):
+        assert name not in encoded
+    raw = _request(entity_dataset, calibrate=False).json()
+    assert _ids(raw) == _ids(result)
+    assert [r["boosted_score"] for r in raw["recommendations"]] == [
+        r["boosted_score"] for r in result["recommendations"]]
+    assert all(r["confidence_band"] == "RAW" for r in raw["recommendations"])
 
 
 def test_missing_entities_do_not_guess(entity_dataset, monkeypatch):
@@ -413,104 +397,16 @@ def test_missing_entities_do_not_guess(entity_dataset, monkeypatch):
         r["boosted_score"] for r in baseline["recommendations"]]
 
 
-def test_l2_not_ready_uses_baseline(entity_dataset, monkeypatch):
-    monkeypatch.setattr(config, "LIVE_L2_ENABLED", True)
-    monkeypatch.setattr(config, "LIVE_L2_ARTIFACT", "models/does_not_exist.joblib")
-    from src.experimental_ranker import reset_ranker
-    reset_ranker()
-
-    baseline = _request(entity_dataset, use_experimental_ranker=False).json()
-    data = _request(entity_dataset, use_experimental_ranker=True,
-                    experimental_influence=0.10, experimental_shadow=False).json()
-    assert data["effective_settings"]["l2_status"] == "not_ready"
-    assert data["effective_settings"]["l2_mode"] == "off"
-    assert _ids(data) == _ids(baseline)
-
-
-def _enable_bm25(dataset_id: str, monkeypatch):
-    from db.live_bm25 import ensure_live_bm25
-    monkeypatch.setattr(config, "BUILD_LIVE_BM25", True)
-    with SessionLocal() as db:
-        ds = DatasetRepository.get_dataset(db, dataset_id)
-        ensure_live_bm25(db, ds["schema_name"])
-        db.commit()
-
-
-def test_l2_refuses_incompatible_features_without_bm25(entity_dataset, monkeypatch):
-    monkeypatch.setattr(config, "LIVE_L2_ENABLED", True)
-    monkeypatch.setattr(config, "BUILD_LIVE_BM25", False)
-    from src.experimental_ranker import reset_ranker
-    reset_ranker()
-
-    baseline = _request(entity_dataset, use_experimental_ranker=False).json()
-    data = _request(entity_dataset, use_experimental_ranker=True,
-                    experimental_influence=0.10, experimental_shadow=True).json()
-    assert data["effective_settings"]["l2_mode"] == "off"
-    assert data["effective_settings"]["l2_status"] == "incompatible_features"
-    assert _ids(data) == _ids(baseline)
-
-
-def test_l2_shadow_never_reorders(entity_dataset, monkeypatch):
-    _enable_bm25(entity_dataset, monkeypatch)
-    monkeypatch.setattr(config, "LIVE_L2_ENABLED", True)
-    from src.experimental_ranker import reset_ranker
-    reset_ranker()
-
-    baseline = _request(entity_dataset, use_experimental_ranker=False).json()
-    shadow = _request(entity_dataset, use_experimental_ranker=True,
-                      experimental_influence=0.10, experimental_shadow=True).json()
-    assert shadow["effective_settings"]["l2_mode"] == "shadow"
-    assert _ids(shadow) == _ids(baseline)
-    assert shadow["l2_diagnostics"]["status"] == "shadow"
-
-
-def test_l2_zero_influence_is_off(entity_dataset, monkeypatch):
-    _enable_bm25(entity_dataset, monkeypatch)
-    monkeypatch.setattr(config, "LIVE_L2_ENABLED", True)
-    from src.experimental_ranker import reset_ranker
-    reset_ranker()
-
-    baseline = _request(entity_dataset, use_experimental_ranker=False).json()
-    zero = _request(entity_dataset, use_experimental_ranker=True,
-                    experimental_influence=0.0, experimental_shadow=False).json()
-    assert zero["effective_settings"]["l2_mode"] == "off"
-    assert _ids(zero) == _ids(baseline)
-
-
-def test_l2_active_is_bounded(entity_dataset, monkeypatch):
-    _enable_bm25(entity_dataset, monkeypatch)
-    monkeypatch.setattr(config, "LIVE_L2_ENABLED", True)
-    from src.experimental_ranker import reset_ranker
-    reset_ranker()
-
-    data = _request(entity_dataset, use_experimental_ranker=True,
-                    experimental_influence=0.10, experimental_shadow=False).json()
-    assert data["effective_settings"]["l2_mode"] == "active"
-    assert data["l2_diagnostics"]["mode"] == "active"
-    influence = data["effective_settings"]["l2_influence"]
-    assert 0.0 < influence <= config.LIVE_L2_MAX_INFLUENCE
-    for rec in data["recommendations"]:
-        if rec.get("l2_applied"):
-            assert 0.0 <= rec["l2_utility"] <= 1.0
-            assert len(rec["l2_probabilities"]) == 5
-
-
 def test_cache_token_covers_every_feature_switch(monkeypatch):
     from api.server import _live_cache_feature_token, _live_feature_settings, RecommendRequest
     monkeypatch.setattr(config, "LIVE_ENTITY_RANKING_ENABLED", True)
-    monkeypatch.setattr(config, "LIVE_L2_ENABLED", False)
     base = _live_cache_feature_token(_live_feature_settings(RecommendRequest(article_id="a")))
     tokens = {
         _live_cache_feature_token(_live_feature_settings(RecommendRequest(article_id="a", use_entity_ranking=False))),
         _live_cache_feature_token(_live_feature_settings(RecommendRequest(article_id="a", entity_strength=0.5))),
-        _live_cache_feature_token(_live_feature_settings(RecommendRequest(article_id="a", use_experimental_ranker=True))),
-        _live_cache_feature_token(_live_feature_settings(RecommendRequest(
-            article_id="a", use_experimental_ranker=True, experimental_influence=0.2))),
-        _live_cache_feature_token(_live_feature_settings(RecommendRequest(
-            article_id="a", use_experimental_ranker=True, experimental_shadow=False))),
     }
     assert base not in tokens
-    assert len(tokens) == 5
+    assert len(tokens) == 2
     # retrieval_mode is part of the outer cache key, not the feature token.
     from api.server import _live_feature_settings as _settings
     assert _settings(RecommendRequest(article_id="a", retrieval_mode="dense_only"))["entity_requested"] == \
@@ -601,13 +497,15 @@ def test_gliner_client_partial_batch_failure_and_cancellation(monkeypatch):
         fb_client.extract(["a", "b"], batch_size=2)
 
 
-def test_l2_feature_parity_against_research_definitions(monkeypatch):
+def test_offline_feature_parity_against_research_definitions():
     import math
     from datetime import datetime, timezone
-    from src.experimental_ranker import EXPECTED_COLUMNS, get_ranker, predict_proba, reset_ranker
-    from src.live_features import build_feature_rows, tokens
 
-    monkeypatch.setattr(config, "LIVE_L2_ENABLED", True)
+    pytest.importorskip("xgboost")
+    from src.experimental_ranker import (
+        EXPECTED_COLUMNS, build_feature_rows, get_ranker, predict_proba, reset_ranker, tokens,
+    )
+
     reset_ranker()
     ranker = get_ranker()
     assert ranker.ready

@@ -36,6 +36,7 @@
   <link rel="stylesheet" href="/css/workspace.css" />
   <link rel="stylesheet" href="/css/operations.css" />
   <link rel="stylesheet" href="/css/v2c.css" />
+  <link rel="stylesheet" href="/css/pipeline_guide.css" />
 </head>
 
 <body>
@@ -108,6 +109,7 @@
         <div class="wb-subnav-links">
           <button type="button" class="wb-nav-tab active" id="nav-btn-overview" data-wb-section="overview"><svg class="desk-icon" aria-hidden="true"><use href="#desk-overview"/></svg>Overview</button>
           <button type="button" class="wb-nav-tab" id="role-btn-reader" data-wb-section="reader"><svg class="desk-icon" aria-hidden="true"><use href="#desk-book"/></svg>Recommend</button>
+          <button type="button" class="wb-nav-tab" id="role-btn-live" data-wb-section="live" aria-controls="live-view"><svg class="desk-icon" aria-hidden="true"><use href="#desk-radio"/></svg>Live</button>
           <button type="button" class="wb-nav-tab" id="role-btn-v2c" data-wb-section="v2c"><svg class="desk-icon" aria-hidden="true"><use href="#desk-network"/></svg>Live V2-C</button>
           <button type="button" class="wb-nav-tab" id="nav-btn-search" data-wb-section="search"><svg class="desk-icon" aria-hidden="true"><use href="#desk-search"/></svg>Search</button>
           <button type="button" class="wb-nav-tab" id="role-btn-editor" data-wb-section="editor"><svg class="desk-icon" aria-hidden="true"><use href="#desk-data"/></svg>Computation</button>
@@ -181,7 +183,7 @@
             <section class="home-panel" aria-label="Recent articles">
               <div class="home-panel-head">
                 <h2>Recent articles</h2>
-                <button type="button" class="btn btn-sm" id="ov-goto-discover">Open Reader <svg class="desk-icon" aria-hidden="true"><use href="#desk-arrow"/></svg></button>
+                <button type="button" class="btn btn-sm" id="ov-goto-discover"><span>Open Recommend</span> <svg class="desk-icon" aria-hidden="true"><use href="#desk-arrow"/></svg></button>
               </div>
               <div id="home-recent-articles-list" class="home-recent-list">
                 <div class="home-recent-empty">Loading recent articles…</div>
@@ -214,16 +216,39 @@
             </section>
           </div>
 
-          <details class="home-arch-details">
-            <summary>Pipeline &amp; retrieval architecture notes</summary>
-            <div class="home-arch-body">
-              <p><strong>Saved recommendations:</strong> Articles undergo deduplication, dense embedding, BM25 + vector
-                shortlisting, cross-encoder reranking, calibration, and MMR diversity during batch import. PostgreSQL serves the saved recommendation shelves.</p>
-              <p><strong>Live recommendations:</strong> Zero-model PostgreSQL runtime blends HNSW/exact dense vectors,
-                compact GIN lexical text, identifier overlap, and editorial links inside bounded candidate pools,
-                applying boosts, calibration, and MMR without loading corpora into Python memory.</p>
+          <section id="pipeline-walkthrough" class="pipeline-guide" aria-labelledby="guide-title">
+            <div class="guide-head">
+              <div>
+                <p class="desk-overline"><i></i>Pipeline architecture</p>
+                <h2 id="guide-title">How recommendations work</h2>
+              </div>
+              <p>Follow the arrows from import to results. Select any box for details and scoring examples.</p>
             </div>
-          </details>
+            <div class="guide-toolbar">
+              <div class="guide-switch" role="group" aria-label="Choose a pipeline">
+                <button type="button" data-pipeline="saved" aria-pressed="true"><svg class="desk-icon" aria-hidden="true"><use href="#desk-layers"/></svg>Precompute</button>
+                <button type="button" data-pipeline="live" aria-pressed="false"><svg class="desk-icon" aria-hidden="true"><use href="#desk-radio"/></svg>Live</button>
+                <button type="button" data-pipeline="v2c" aria-pressed="false"><svg class="desk-icon" aria-hidden="true"><use href="#desk-network"/></svg>Live V2-C</button>
+              </div>
+              <div class="guide-tools">
+                <select aria-label="Jump to a stage" class="guide-jump"></select>
+                <button type="button" data-action="density" aria-pressed="false">
+                  <svg class="desk-icon" aria-hidden="true"><path d="M4 8V4h4m8 0h4v4m0 8v4h-4M8 20H4v-4M8 12h8"/></svg>Compact
+                </button>
+                <button type="button" data-action="motion"></button>
+              </div>
+            </div>
+            <div class="guide-frame">
+              <div class="guide-summary" aria-live="polite"></div>
+              <div class="guide-map"></div>
+            </div>
+            <dialog class="guide-detail" aria-labelledby="guide-detail-title">
+              <form method="dialog">
+                <button type="submit" aria-label="Close details"><svg class="desk-icon" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6"/></svg></button>
+              </form>
+              <div class="guide-explanation"></div>
+            </dialog>
+          </section>
         </div>
       </section>
 
@@ -245,33 +270,14 @@
             </div>
 
             <div class="wb-browser-body">
-              <!-- Saved mode picker -->
-              <div id="wb-browser-slot-saved">
-                <div id="precomp-picker"></div>
-              </div>
-              <!-- Live mode picker -->
-              <div id="wb-browser-slot-live" hidden>
-                <div id="live-picker"></div>
-              </div>
+              <div id="precomp-picker"></div>
             </div>
           </aside>
 
           <!-- Main Work Area -->
           <div class="wb-main-workarea">
-            <!-- Mode Switcher & Work Area Utilities -->
             <div class="wb-recommend-header-bar" id="wb-recommend-header-bar">
-              <div class="tabs-nav" id="tabs-nav" role="tablist">
-                <button id="tab-btn-similar" class="tab-btn active" data-tab="similar" role="tab" type="button">
-                  Saved recommendations
-                </button>
-                <button id="tab-btn-hybrid-lab" class="tab-btn" data-tab="hybrid-lab" role="tab" type="button">
-                  Live recommendations
-                </button>
-                <button id="tab-btn-search" class="tab-btn" data-tab="search" role="tab" type="button" hidden>
-                  Search
-                </button>
-              </div>
-
+              <h2>Saved recommendations</h2>
               <div class="wb-recommend-actions">
                 <button type="button" id="wb-toggle-browser-btn" class="btn btn-sm"
                   title="Show or hide Article Browser">
@@ -296,8 +302,8 @@
                   </label>
                   <label class="wb-inline-field" for="top-k-slider">
                     <span>Count</span>
-                    <input id="top-k-slider" type="range" min="3" max="10" value="6" />
-                    <strong id="top-k-value">6</strong>
+                    <input id="top-k-slider" type="range" min="3" max="10" value="10" />
+                    <strong id="top-k-value">10</strong>
                   </label>
                   <span id="similar-precomp-stats-badge" class="precomp-status-tag">Precomputed</span>
                 </div>
@@ -378,135 +384,6 @@
               </div>
             </div>
 
-            <!-- ── Tab 2: Live Recommendations ── -->
-            <div class="tab-panel" id="tab-hybrid-lab">
-              <div class="live-heading">
-                <div>
-                  <h2>Live recommendations</h2>
-                  <p>Find stories by meaning, keywords, identifiers and editorial links. After story checks,
-                    shared GLiNER entities can raise a match’s score.</p>
-                </div>
-              </div>
-
-              <div class="live-dataset-row">
-                <label for="hybrid-lab-dataset-select">Live dataset</label>
-                <select id="hybrid-lab-dataset-select" class="select-input">
-                  <option value="">Select live dataset…</option>
-                </select>
-                <span id="hybrid-lab-stats-badge">Select an article from the Article Browser to inspect live
-                  links</span>
-              </div>
-
-              <section class="live-source" id="live-source-box">
-                <div class="live-source-card no-article" id="live-source-card">
-                  <div class="live-source-media hidden" id="live-source-media"></div>
-                  <div class="live-source-copy">
-                    <span class="source-label">Selected article</span>
-                    <div id="live-source-meta">Pick any article from the Article Browser on the left</div>
-                    <h3 id="live-source-title">No article selected</h3>
-                    <p id="live-source-description"></p>
-                    <a id="live-source-link" class="live-source-link hidden" href="#" target="_blank"
-                      rel="noopener noreferrer">Open original article ↗</a>
-                  </div>
-                </div>
-
-                <div class="live-controls-bar">
-                  <label class="live-count-control" for="live-top-k">
-                    <span>Related count</span>
-                    <input id="live-top-k" type="range" min="3" max="15" value="8" />
-                    <output id="live-top-k-value">8</output>
-                  </label>
-                  <button type="button" id="live-run" class="btn btn-primary" disabled>Find Related Articles</button>
-                </div>
-
-                <details class="live-advanced-settings">
-                  <summary>Advanced ranking settings (MMR diversity, signal boosts, confidence calibration, entity &amp; experimental ranker)</summary>
-                  <fieldset class="live-options">
-                    <legend>Live scoring flags</legend>
-                    <label><input type="checkbox" id="live-boosts" checked /> Taxonomy &amp; freshness boosts</label>
-                    <label><input type="checkbox" id="live-mmr" checked /> MMR diversity</label>
-                    <label><input type="checkbox" id="live-calibration" checked /> Confidence calibration</label>
-                    <label class="live-inline-field">Retrieval mode
-                      <select id="live-retrieval-mode" class="select-input select-input-sm">
-                        <option value="hybrid" selected>Hybrid (dense + GIN)</option>
-                        <option value="dense_only">Dense only</option>
-                        <option value="lexical_only">Lexical only</option>
-                      </select>
-                    </label>
-                  </fieldset>
-                  <fieldset class="live-options">
-                    <legend>Entity intelligence (GLiNER, Live only)</legend>
-                    <label class="live-inline-field">Rank with shared entities
-                      <select id="live-entity-ranking" class="select-input select-input-sm">
-                        <option value="default" selected>Pipeline default</option>
-                        <option value="on">On</option>
-                        <option value="off">Off</option>
-                      </select>
-                    </label>
-                    <label class="live-count-control" for="live-entity-strength">
-                      <span>Entity bonus strength</span>
-                      <input id="live-entity-strength" type="range" min="0" max="100" value="100" />
-                      <output id="live-entity-strength-value">100%</output>
-                    </label>
-                    <p id="live-entity-status" class="live-feature-note">Ranking reads entities saved during ingestion. Missing matches leave scores unchanged.</p>
-                  </fieldset>
-                  <fieldset class="live-options">
-                    <legend>Experimental 5-class ranker (research only)</legend>
-                    <label><input type="checkbox" id="live-l2-enabled" /> Enable experimental ranker</label>
-                    <label class="live-count-control" for="live-l2-influence">
-                      <span>Model influence</span>
-                      <input id="live-l2-influence" type="range" min="0" max="30" value="10" />
-                      <output id="live-l2-influence-value">10%</output>
-                    </label>
-                    <label><input type="checkbox" id="live-l2-shadow" checked /> Shadow mode (evaluate, never reorder)</label>
-                    <p id="live-l2-status" class="live-feature-note">Uncalibrated research output; not verified editorial labels.</p>
-                  </fieldset>
-                  <div class="live-entity-admin">
-                    <button type="button" id="live-entity-backfill" class="btn btn-secondary btn-sm">Backfill entities</button>
-                    <span id="live-entity-backfill-status" class="live-feature-note">Backfill reuses stored embeddings and indexes.</span>
-                  </div>
-                </details>
-              </section>
-
-              <div class="live-exec-summary hidden" id="live-exec-summary">
-                <span class="live-exec-summary-item">Dataset: <strong id="live-summary-dataset">—</strong></span>
-                <span class="live-exec-summary-item">Mode: <strong id="live-summary-mode">Live hybrid</strong></span>
-              </div>
-
-              <div class="live-feature-summary hidden" id="live-feature-summary"></div>
-
-              <details class="live-timing-details" id="live-timing-details" hidden>
-                <summary>Query time <strong id="live-duration">—</strong><span>Stage details</span></summary>
-                <div class="live-timing-details-body" id="live-timing"></div>
-              </details>
-
-              <section class="live-report">
-                <div class="live-report-head">
-                  <div>
-                    <h3 id="live-results-title">Related articles</h3>
-                    <span id="live-result-count" style="font-size:0.8rem;color:var(--ink-secondary);">Run retrieval to
-                      see candidate rankings</span>
-                  </div>
-                  <div class="live-results-toolbar">
-                    <label class="wb-inline-field" for="live-result-sort">
-                      <span>Sort</span>
-                      <select id="live-result-sort" class="select-input">
-                        <option value="rank">Best match (rank)</option>
-                        <option value="score">Highest score</option>
-                        <option value="recent">Most recent</option>
-                      </select>
-                    </label>
-                  </div>
-                </div>
-
-                <div id="live-results" class="live-results-list">
-                  <div class="empty-state" style="padding:28px;">Select an article in the Article Browser and click Find
-                    Related Articles.</div>
-                </div>
-              </section>
-
-
-            </div>
           </div>
         </div>
 
@@ -597,8 +474,7 @@
                   <span>Sample stories across the active archive</span>
                   <span id="randomizer-count" class="randomizer-count">—</span>
                 </div>
-                <p id="randomizer-context" class="rp-card-sub">Draw random stories to jump into Recommend or inspect
-                  metadata.</p>
+                <p id="randomizer-context" class="rp-card-sub">Choose a story to open its recommendations.</p>
                 <div class="randomizer-controls-row">
                   <label class="randomizer-search" for="randomizer-search">
                     <span>Keyword filter (optional)</span>
@@ -614,6 +490,141 @@
               <div id="randomizer-feed" class="randomizer-feed"></div>
             </div>
           </details>
+        </div>
+      </section>
+
+      <section id="live-view" class="role-view hidden" aria-label="Live recommendations">
+        <header class="vc-cover">
+          <svg class="vc-art" viewBox="0 0 470 180" fill="none" aria-hidden="true">
+            <g stroke="currentColor">
+              <circle cx="240" cy="90" r="38"/><circle cx="240" cy="90" r="72"/>
+              <circle cx="240" cy="90" r="106"/><circle cx="240" cy="90" r="140"/>
+              <path d="M0 90h470 M0 126C120 126 124 90 240 90S360 34 470 34 M0 20C130 20 143 90 240 90S354 140 470 140"/>
+              <path class="vc-pulse" d="M0 126C120 126 124 90 240 90S360 34 470 34"/>
+            </g>
+            <g fill="currentColor">
+              <circle cx="168" cy="90" r="4"/><circle cx="312" cy="90" r="4"/>
+              <circle cx="140" cy="55" r="5"/><circle cx="339" cy="128" r="5"/>
+              <circle cx="240" cy="90" r="8" fill="#ff9c79"/><circle cx="240" cy="90" r="17" stroke="#ff9c79" fill="none"/>
+            </g>
+          </svg>
+          <div class="vc-brand">
+            <div class="vc-kicker">Live</div>
+            <h1>Story recommendations</h1>
+            <div class="vc-status" id="hybrid-lab-stats-badge" role="status">Checking Live datasets&hellip;</div>
+          </div>
+          <div class="vc-database">
+            <label class="vc-destination">Live dataset
+              <select id="hybrid-lab-dataset-select" disabled><option value="">Loading datasets&hellip;</option></select>
+            </label>
+          </div>
+          <div class="vc-stats">
+            <div><strong id="live-article-count">&mdash;</strong>Articles</div>
+            <div><strong id="live-embedded-count">&mdash;</strong>Embedded</div>
+          </div>
+        </header>
+        <div class="vc-grid" id="live-lab">
+          <aside class="vc-box vc-picker" aria-labelledby="live-picker-title">
+            <h2 id="live-picker-title">Articles</h2>
+            <div id="live-picker"></div>
+          </aside>
+          <div class="vc-stage">
+            <section class="live-source vc-box" id="live-source-box" aria-labelledby="live-anchor-label">
+              <div class="vc-row">
+                <h2 class="vc-kicker" id="live-anchor-label">Anchor article</h2>
+                <button type="button" class="vc-link" id="live-change">Choose article &uarr;</button>
+              </div>
+              <div class="live-source-card no-article" id="live-source-card" aria-live="polite">
+                <div class="live-source-media hidden" id="live-source-media"></div>
+                <div class="live-source-copy">
+                  <div id="live-source-meta"></div>
+                  <h3 id="live-source-title">Choose an article</h3>
+                  <p id="live-source-description"></p>
+                  <a id="live-source-link" class="live-source-link hidden" href="#" target="_blank"
+                    rel="noopener noreferrer">Open original article ↗</a>
+                </div>
+              </div>
+
+              <div class="live-controls-bar">
+                <label class="live-count-control" for="live-top-k">
+                  <span>Number of matches</span>
+                  <input id="live-top-k" type="range" min="3" max="15" value="10" />
+                  <output id="live-top-k-value">10</output>
+                </label>
+                <button type="button" id="live-run" class="vc-primary" disabled>Find related articles</button>
+              </div>
+
+              <details class="live-advanced-settings">
+                <summary>Ranking settings</summary>
+                <fieldset class="live-options">
+                  <legend>Ranking and display</legend>
+                  <label><input type="checkbox" id="live-boosts" checked /> Editorial, popularity and freshness boosts</label>
+                  <label><input type="checkbox" id="live-mmr" checked /> MMR diversity</label>
+                  <label><input type="checkbox" id="live-calibration" checked /> Show calibrated confidence</label>
+                  <label class="live-inline-field">Retrieval mode
+                    <select id="live-retrieval-mode" class="select-input select-input-sm">
+                      <option value="hybrid" selected>Hybrid (dense + GIN)</option>
+                      <option value="dense_only">Dense only</option>
+                      <option value="lexical_only">Lexical only</option>
+                    </select>
+                  </label>
+                </fieldset>
+                <fieldset class="live-options">
+                  <legend>Entity intelligence (GLiNER, Live only)</legend>
+                  <label class="live-inline-field">Rank with shared entities
+                    <select id="live-entity-ranking" class="select-input select-input-sm">
+                      <option value="default" selected>Pipeline default</option>
+                      <option value="on">On</option>
+                      <option value="off">Off</option>
+                    </select>
+                  </label>
+                  <label class="live-count-control" for="live-entity-strength">
+                    <span>Entity bonus strength</span>
+                    <input id="live-entity-strength" type="range" min="0" max="100" value="100" />
+                    <output id="live-entity-strength-value">100%</output>
+                  </label>
+                  <p id="live-entity-status" class="live-feature-note">Ranking reads entities saved during ingestion. Missing matches leave scores unchanged.</p>
+                </fieldset>
+                <div class="live-entity-admin">
+                  <button type="button" id="live-entity-backfill" class="btn btn-secondary btn-sm">Backfill entities</button>
+                  <span id="live-entity-backfill-status" class="live-feature-note">Backfill reuses stored embeddings and indexes.</span>
+                </div>
+              </details>
+            </section>
+
+            <div class="live-exec-summary hidden" id="live-exec-summary">
+              <span class="live-exec-summary-item">Dataset: <strong id="live-summary-dataset">—</strong></span>
+              <span class="live-exec-summary-item">Mode: <strong id="live-summary-mode">Live hybrid</strong></span>
+            </div>
+
+            <div class="live-feature-summary hidden" id="live-feature-summary"></div>
+
+            <details class="live-timing-details" id="live-timing-details" hidden>
+              <summary>Query time <strong id="live-duration">—</strong><span>Stage details</span></summary>
+              <div class="live-timing-details-body" id="live-timing"></div>
+            </details>
+
+            <section class="live-report vc-box" aria-labelledby="live-results-title">
+              <div class="live-report-head">
+                <div>
+                  <h2 id="live-results-title">Related articles</h2>
+                  <span id="live-result-count" role="status"></span>
+                </div>
+                <div class="live-results-toolbar" hidden>
+                  <label class="wb-inline-field" for="live-result-sort">
+                    <span>Sort</span>
+                    <select id="live-result-sort" class="select-input">
+                      <option value="rank">Best match (rank)</option>
+                      <option value="score">Highest score</option>
+                      <option value="recent">Most recent</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              <div id="live-results" aria-live="polite"></div>
+            </section>
+          </div>
         </div>
       </section>
 
@@ -1033,7 +1044,7 @@
                     <li><b>Group events</b><p>V2-C links articles about the same event using text, entities and time.</p></li>
                     <li><b>Publish locally</b><p>After index checks pass, run recommendations without a GPU.</p></li>
                   </ol>
-                  <button type="button" id="vc-back" class="vc-link">Go to live recommendations →</button>
+                  <button type="button" id="vc-back" class="vc-link">Go to Live V2-C →</button>
                 </aside>
               </div>
             </div>
@@ -1651,168 +1662,68 @@
         <div class="monitoring-container">
           <header class="desk-page-head monitoring-header">
             <div><p class="desk-overline"><i></i> System operations</p><h1>Monitoring<span>.</span></h1>
-              <p>Follow computation, worker sessions and recommendation requests across all three pipelines.</p></div>
+              <p>Jobs on this API server and the shared Kaggle queue.</p></div>
             <div class="monitor-actions">
               <label class="desk-switch"><input type="checkbox" id="mon-auto-refresh-toggle" checked /><span aria-hidden="true"></span> Auto-refresh · 5s</label>
               <label id="mon-store-field" hidden>Logs &amp; storage <select id="mon-store" class="select-input"><option value="live">Primary database</option><option value="cached">Precompute database</option></select></label>
               <button id="mon-refresh-btn" class="btn btn-sm" type="button"><svg class="desk-icon" aria-hidden="true"><use href="#desk-refresh"/></svg> Refresh</button>
             </div>
           </header>
-          <nav class="desk-section-nav" aria-label="Monitoring sections"><a href="#mon-activity">Pipeline activity</a><a href="#mon-resources">API host</a><a href="#mon-latency">Reader latency</a><a href="#mon-storage">Storage</a><a href="#mon-history">Executions</a></nav>
-          <div class="desk-section-title" id="mon-activity"><h2>Pipeline activity</h2><span class="desk-rule"></span><span class="desk-sample" id="mon-feed" role="status">Connecting…</span></div>
+          <div class="desk-section-title" id="mon-activity"><h2>Pipeline activity</h2><span class="desk-rule"></span><span class="desk-sample" id="mon-feed" role="status">Checking jobs…</span></div>
           <div id="mon-pipelines" class="mon-pipelines"></div>
-          <div class="mon-notes"><p>Job progress comes from this API process and the shared Kaggle queue. Request metrics cover the last 150 calls per pipeline on this process. P95 excludes errors.</p>
+          <div class="mon-notes">
+            <p id="mon-idle"></p>
             <div><button type="button" class="btn btn-sm" data-wb-section="editor">Open Computation</button><button type="button" class="btn btn-sm" data-wb-section="admin">Kaggle power</button></div>
           </div>
-          <div class="desk-section-title" id="mon-resources"><h2>API host resources</h2><span class="desk-rule"></span><span class="desk-sample" id="mon-sampled">Awaiting sample</span><span class="sr-only" id="mon-resource-announcement" role="status"></span></div>
-          <!-- 1. System Resources -->
-          <div class="telemetry-grid">
-            <div class="telemetry-card">
-              <div class="telemetry-card-hdr">
-                <span class="telemetry-card-label">CPU Usage</span>
-              </div>
-              <div class="telemetry-value-wrap">
-                <span id="tele-cpu-val" class="telemetry-val">—</span>
-                <span class="telemetry-unit">%</span>
-              </div>
-              <div class="telemetry-progress-track">
-                <div id="tele-cpu-bar" class="telemetry-progress-bar bar-cpu" style="width:0%;"></div>
-              </div>
-              <div class="telemetry-sub">
-                <span>User: <strong id="tele-cpu-user">—</strong></span>
-                <span>Sys: <strong id="tele-cpu-sys">—</strong></span>
-              </div>
-            </div>
 
-            <div class="telemetry-card">
-              <div class="telemetry-card-hdr">
-                <span class="telemetry-card-label">Memory (RSS)</span>
+          <div class="mon-overview">
+            <section id="mon-resources" class="monitoring-card">
+              <div class="monitoring-card-hdr">
+                <h2 class="monitoring-card-title">API server</h2>
+                <span class="desk-sample" id="mon-sampled">Checking resources…</span>
+                <span class="sr-only" id="mon-resource-announcement" role="status"></span>
               </div>
-              <div class="telemetry-value-wrap">
-                <span id="tele-ram-val" class="telemetry-val">—</span>
-                <span class="telemetry-unit">MB</span>
+              <dl class="mon-metrics" id="mon-host-metrics"></dl>
+              <details id="mon-process" hidden>
+                <summary>Process details</summary>
+                <dl id="mon-process-metrics" class="mon-metrics"></dl>
+              </details>
+            </section>
+            <section class="monitoring-card" id="mon-storage">
+              <div class="monitoring-card-hdr">
+                <h2 class="monitoring-card-title">Database storage</h2>
+                <span class="desk-sample" id="mon-storage-time">Checking storage…</span>
               </div>
-              <div class="telemetry-sub">
-                <span>VMS: <strong id="tele-ram-vms">—</strong></span>
-                <span>Threads: <strong id="tele-threads">—</strong></span>
-              </div>
-            </div>
-
-            <div class="telemetry-card">
-              <div class="telemetry-card-hdr">
-                <span class="telemetry-card-label">Host GPU</span>
-                <span id="tele-gpu-badge" class="stat-badge">—</span>
-              </div>
-              <div class="telemetry-value-wrap">
-                <span id="tele-gpu-val" class="telemetry-val">—</span>
-                <span id="tele-gpu-unit" class="telemetry-unit">MB</span>
-              </div>
-              <div class="telemetry-progress-track">
-                <div id="tele-gpu-bar" class="telemetry-progress-bar bar-gpu" style="width:0%;"></div>
-              </div>
-              <div class="telemetry-sub">
-                <span id="tele-gpu-sub1">—</span>
-
-              </div>
-            </div>
-
-            <div class="telemetry-card">
-              <div class="telemetry-card-hdr">
-                <span class="telemetry-card-label">Disk I/O &amp; Process</span>
-              </div>
-              <div class="telemetry-value-wrap">
-                <span id="tele-pid" class="telemetry-val">—</span>
-                <span class="telemetry-unit">PID</span>
-              </div>
-              <div class="telemetry-sub">
-                <span>Read: <strong id="tele-disk-read">—</strong></span>
-                <span>Write: <strong id="tele-disk-write">—</strong></span>
-              </div>
-            </div>
+              <dl class="mon-metrics" id="mon-storage-metrics"></dl>
+              <p class="mon-hint" id="mon-coverage" hidden></p>
+              <details id="mon-tables" hidden>
+                <summary id="mon-tables-label">Table sizes</summary>
+                <div class="rec-table-wrap">
+                  <table id="storage-tables-table" class="monitoring-table">
+                    <thead><tr><th>Table</th><th>Est. rows</th><th>Data</th><th>Indexes</th><th>Total</th></tr></thead>
+                    <tbody id="storage-tables-body"></tbody>
+                  </table>
+                </div>
+              </details>
+            </section>
           </div>
 
-          <!-- 2. Query Latency -->
           <section class="monitoring-card" id="mon-latency">
             <div class="monitoring-card-hdr">
-              <h2 class="monitoring-card-title">Reader latency</h2>
-              <span class="desk-sample">Precompute &amp; Live · search and similar articles</span>
+              <h2 class="monitoring-card-title">Reader requests</h2>
+              <span class="mon-hint" id="live-recs-meta">Checking response times…</span>
             </div>
-            <div class="storage-stats-row">
-              <div class="storage-stat-pill">
-                <div class="storage-pill-label">p50 Median</div>
-                <div id="live-p50" class="storage-pill-val">—</div>
-              </div>
-              <div class="storage-stat-pill">
-                <div class="storage-pill-label">p90</div>
-                <div id="live-p90" class="storage-pill-val">—</div>
-              </div>
-              <div class="storage-stat-pill">
-                <div class="storage-pill-label">p95</div>
-                <div id="live-p95" class="storage-pill-val">—</div>
-              </div>
-              <div class="storage-stat-pill">
-                <div class="storage-pill-label">p99</div>
-                <div id="live-p99" class="storage-pill-val">—</div>
-              </div>
-              <div class="storage-stat-pill">
-                <div class="storage-pill-label">Mean</div>
-                <div id="live-avg" class="storage-pill-val">—</div>
-              </div>
-            </div>
-            <div id="live-recs-meta" style="font-size:0.78rem;color:var(--ink-secondary);margin-bottom:8px;"></div>
-            <div id="live-stage-breakdown-tags" class="desk-stage-tags"></div>
+            <div id="mon-traffic"></div>
+            <details id="mon-latency-details" hidden>
+              <summary>Live recommendation response times</summary>
+              <dl class="mon-metrics" id="mon-times"></dl>
+              <div id="live-stage-breakdown-tags"></div>
+            </details>
           </section>
 
-          <!-- 3. Database Storage -->
-          <section class="monitoring-card" id="mon-storage">
-            <div class="monitoring-card-hdr">
-              <h2 class="monitoring-card-title">Database storage</h2>
-              <span class="desk-sample" id="mon-storage-time">Article coverage counts Precompute and Live only</span>
-            </div>
-            <div class="storage-stats-row">
-              <div class="storage-stat-pill">
-                <div class="storage-pill-label">Total DB Size</div>
-                <div id="storage-db-size" class="storage-pill-val">—</div>
-              </div>
-              <div class="storage-stat-pill">
-                <div class="storage-pill-label">Total Articles</div>
-                <div id="storage-articles-count" class="storage-pill-val">—</div>
-              </div>
-              <div class="storage-stat-pill">
-                <div class="storage-pill-label">Stored Embeddings</div>
-                <div id="storage-emb-count" class="storage-pill-val">—</div>
-              </div>
-              <div class="storage-stat-pill">
-                <div class="storage-pill-label">Saved Rec Edges</div>
-                <div id="storage-recs-count" class="storage-pill-val">—</div>
-              </div>
-            </div>
-            <div class="rec-table-wrap">
-              <table id="storage-tables-table" class="rec-table">
-                <thead>
-                  <tr>
-                    <th>Table</th>
-                    <th>Row Estimate</th>
-                    <th>Data Size</th>
-                    <th>Index Size</th>
-                    <th>Total Size</th>
-                  </tr>
-                </thead>
-                <tbody id="storage-tables-body">
-                  <tr>
-                    <td colspan="5" style="text-align:center;color:var(--ink-muted);padding:14px;">Loading PostgreSQL
-                      storage metrics…</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          <!-- 4. Execution History -->
-          <section class="monitoring-card" id="mon-history">
-            <div class="monitoring-card-hdr">
-              <h2 class="monitoring-card-title">Execution history</h2>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <details class="monitoring-card" id="mon-history">
+            <summary>Execution history <span id="mon-history-summary" class="desk-sample">Checking records…</span></summary>
+            <div id="mon-filters">
                 <select id="filter-job-type" class="select-input" aria-label="Job type filter">
                   <option value="">All operations</option>
                   <option value="ingestion">Precompute CSV</option>
@@ -1830,15 +1741,14 @@
                   <option value="cancelled">Cancelled</option>
                   <option value="failed">Failed</option>
                 </select>
-                <input id="filter-version" class="select-input" type="text" placeholder="Pipeline version…"
+                <input id="filter-version" class="select-input" type="text" aria-label="Pipeline version" placeholder="Pipeline version…"
                   style="width:130px;" />
                 <input id="filter-date" class="select-input" type="date" aria-label="Date filter" />
                 <button id="filter-reset-btn" class="btn btn-sm" type="button">Reset</button>
                 <button id="btn-cleanup-modal-trigger" class="btn btn-sm" type="button">Clean old logs</button>
-              </div>
             </div>
-
-            <div id="mon-chart-wrap" class="mon-chart-wrap">
+            <p id="mon-history-message" class="mon-hint" hidden></p>
+            <div id="mon-chart-wrap" class="mon-chart-wrap" hidden>
               <div
                 style="display:flex;justify-content:space-between;font-size:0.78rem;color:var(--ink-secondary);margin-bottom:6px;">
                 <span>Recent execution duration trend</span>
@@ -1846,29 +1756,13 @@
               </div>
               <svg id="mon-exec-chart" width="100%" height="120" viewBox="0 0 640 120" preserveAspectRatio="none" role="img" aria-label="Recorded execution durations"></svg>
             </div>
-            <div class="rec-table-wrap">
+            <div class="rec-table-wrap" id="mon-history-list" hidden>
               <table id="execution-history-table" class="rec-table">
-                <thead>
-                  <tr>
-                    <th>Job / Action</th>
-                    <th>Version</th>
-                    <th>Status</th>
-                    <th>Rows / Items</th>
-                    <th>Duration</th>
-                    <th>Throughput</th>
-                    <th>Inspect</th>
-                  </tr>
-                </thead>
-                <tbody id="execution-history-body">
-                  <tr>
-                    <td colspan="7" style="text-align:center;color:var(--ink-muted);padding:14px;">Loading execution
-                      history…</td>
-                  </tr>
-                </tbody>
+                <thead><tr id="mon-columns"></tr></thead>
+                <tbody id="execution-history-body"></tbody>
               </table>
             </div>
-
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-top:12px;">
+            <div id="mon-paging" hidden>
               <span id="exec-pagination-info"
                 style="font-family:var(--font-mono);font-size:0.78rem;color:var(--ink-secondary);">Page 1</span>
               <div style="display:flex;gap:8px;">
@@ -1876,7 +1770,7 @@
                 <button id="exec-next-btn" class="btn btn-sm" type="button" disabled>Next</button>
               </div>
             </div>
-          </section>
+          </details>
 
         </div>
       </section>
@@ -2312,6 +2206,7 @@
   <script src="/js/admin.js"></script>
   <script src="/js/gpu.js"></script>
   <script src="/js/archive_navigator.js"></script>
+  <script src="/js/pipeline_guide.js"></script>
   <script src="/js/overview.js"></script>
   <script src="/js/v2c.js"></script>
   <script src="/js/app.js"></script>

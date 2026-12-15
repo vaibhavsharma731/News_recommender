@@ -1,10 +1,11 @@
-"""Optional per-live-schema BM25 statistics. The existing GIN index nominates candidates."""
+"""Offline BM25 comparison utilities for disposable research schemas."""
 import re
 
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-import config
+BM25_K1 = 1.2
+BM25_B = 0.75
 
 
 def ensure_live_bm25(db, schema):
@@ -88,8 +89,8 @@ def rank_candidates(db, ids, terms, *, include_zero=False):
         LEFT JOIN bm25_df f ON f.term=w.term AND f.df BETWEEN 1 AND c.n
         WHERE d.id=ANY(:ids) AND c.n > 0 GROUP BY d.id
         HAVING count(w.term) = count(f.term)
-    """), {"ids": ids, "terms": clean_terms, "k1": config.LIVE_BM25_K1,
-           "b": config.LIVE_BM25_B})
+    """), {"ids": ids, "terms": clean_terms, "k1": BM25_K1,
+           "b": BM25_B})
     return {aid: float(score) for aid, score in rows if include_zero or score}
 
 

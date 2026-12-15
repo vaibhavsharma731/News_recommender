@@ -5,7 +5,7 @@ window.V2C = (() => {
   const chrome = document.querySelector('.wb-chrome');
   const updateOffset = () => {
     const height = getComputedStyle(chrome).position === 'sticky' ? chrome.offsetHeight : 0;
-    root.style.setProperty('--vc-offset', height + 'px');
+    document.querySelector('.workbench-main').style.setProperty('--vc-offset', height + 'px');
   };
   new ResizeObserver(updateOffset).observe(chrome);
   const controls = [

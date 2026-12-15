@@ -11,11 +11,9 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from statistics import mean, median
-from unittest.mock import patch
 
 from sqlalchemy import text
 
-import config
 from api.recommendations.contracts import RecommendRequest
 from api.recommendations.live_story import compute_live_article_recommendations
 from db.connection import SessionLocal, reset_search_path, set_search_path
@@ -69,11 +67,9 @@ def summarize(runs):
                 p95_ms=round(sorted(latency)[math.ceil(len(latency)*0.95)-1], 2))
 
 
-def evaluate(dataset, labels, as_of, include_bm25=False):
-    """Do not call from the server. This standalone experiment varies process configuration."""
-    variants = [(False, False), (False, True)]
-    if include_bm25:
-        variants += [(True, False), (True, True)]
+def evaluate(dataset, labels, as_of):
+    """Compare the deployed scoring rules with and without stored entities."""
+    variants = [False, True]
     runs = defaultdict(list)
     try:
         with SessionLocal() as db:
@@ -90,19 +86,14 @@ def evaluate(dataset, labels, as_of, include_bm25=False):
             for pos, (source_id, pairs) in enumerate(sorted(labels.items())):
                 source = ArticleRepository.get_article(db, source_id)
                 offset = pos % len(variants)  # rotate first run to distribute cache warming
-                for bm25, entities in variants[offset:] + variants[:offset]:
-                    name = ("bm25" if bm25 else "postgres") + ("+entities" if entities else "")
+                for entities in variants[offset:] + variants[:offset]:
+                    name = "postgres+entities" if entities else "postgres"
                     request = RecommendRequest(article_id=source_id, dataset=dataset, method="hybrid",
-                                               top_k=5, as_of=as_of, use_entity_ranking=entities,
-                                               use_experimental_ranker=False)
-                    with patch.object(config, "BUILD_LIVE_BM25", bm25):
-                        start = time.perf_counter()
-                        result = compute_live_article_recommendations(
-                            db, request, source, start, database_cache="evaluation")
-                        duration = (time.perf_counter() - start) * 1000
-                    status = result["retrieval_diagnostics"]["bm25_status"]
-                    if bm25 and status != "active":
-                        raise ValueError(f"BM25 unavailable for {source_id} ({status})")
+                                               top_k=5, as_of=as_of, use_entity_ranking=entities)
+                    start = time.perf_counter()
+                    result = compute_live_article_recommendations(
+                        db, request, source, start, database_cache="evaluation")
+                    duration = (time.perf_counter() - start) * 1000
                     runs[name].append((pairs, result, duration))
     finally:
         reset_search_path()
@@ -114,11 +105,10 @@ def main():
     parser.add_argument("--dataset", required=True)
     parser.add_argument("--pairs", type=Path, default=Path(__file__).with_name("pair_reference.csv"))
     parser.add_argument("--as-of", type=datetime.fromisoformat, default=datetime.now(timezone.utc))
-    parser.add_argument("--bm25", action="store_true", help="Requires previously built Live BM25 tables")
     args = parser.parse_args()
     if args.as_of.tzinfo is None:
         parser.error("Include a UTC offset in --as-of")
-    results = evaluate(args.dataset, judgments(args.pairs), args.as_of, args.bm25)
+    results = evaluate(args.dataset, judgments(args.pairs), args.as_of)
     print(json.dumps({"as_of": args.as_of.isoformat(), "results": results}, indent=2))
 
 

@@ -1,16 +1,16 @@
-/* Live V2-C evaluation and compute tools. */
-#app[data-desk="v2c"] .wb-subnav-meta { display: none; }
-:is(#v2c-view,#backend-compute) {
+/* Shared Live workspaces, V2-C evaluation and compute tools. */
+#app:is([data-desk="live"],[data-desk="v2c"]) .wb-subnav-meta { display: none; }
+:is(#live-view,#v2c-view,#backend-compute) {
   --vc-ink:#1a302b; --vc-green:#185846; --vc-line:#dedfd6; --vc-muted:#58665f;
   color:var(--vc-ink); font: 400 15px/1.48 'Public Sans',system-ui,sans-serif;
   overflow-wrap:anywhere;
 }
-:is(#v2c-view,#backend-compute) [hidden] { display:none !important; }
-:is(#v2c-view,#backend-compute) :is(h1,h2,p) { margin:0; }
-:is(#v2c-view,#backend-compute) h2 { font: 600 1.55rem/1.15 var(--font-serif); letter-spacing:-.03em; }
+:is(#live-view,#v2c-view,#backend-compute) [hidden] { display:none !important; }
+:is(#live-view,#v2c-view,#backend-compute) :is(h1,h2,p) { margin:0; }
+:is(#live-view,#v2c-view,#backend-compute) h2 { font: 600 1.55rem/1.15 var(--font-serif); letter-spacing:-.03em; }
 :is(#v2c-view,#backend-compute) p { color:var(--vc-muted); font-size:.88rem; margin:.7rem 0; }
-:is(#v2c-view,#backend-compute) button { font:600 .88rem/1.25 "Public Sans",system-ui,sans-serif; cursor:pointer; }
-:is(#v2c-view,#backend-compute) button:disabled { opacity:.5; cursor:default; }
+:is(#live-view,#v2c-view,#backend-compute) button { font:600 .88rem/1.25 "Public Sans",system-ui,sans-serif; cursor:pointer; }
+:is(#live-view,#v2c-view,#backend-compute) button:disabled { opacity:.5; cursor:default; }
 :is(#v2c-view,#backend-compute) .vc-error { color:#aa3326; }
 .vc-cover {
   display:flex; isolation:isolate; overflow:hidden; position:relative; align-items:center;
@@ -27,7 +27,7 @@
 .vc-kicker,.vc-meta { color:#8c3e2b; font:600 .72rem/1.5 var(--font-mono); letter-spacing:.045em; }
 .vc-kicker { text-transform:uppercase; letter-spacing:.12em; }
 .vc-cover .vc-kicker { color:#faa887; }
-#v2c-view h1 { font:500 clamp(1.8rem,2.55vw,2.65rem)/1.08 var(--font-serif); letter-spacing:-.052em; margin:4px 0 8px; color:inherit; }
+:is(#live-view,#v2c-view) h1 { font:500 clamp(1.8rem,2.55vw,2.65rem)/1.08 var(--font-serif); letter-spacing:-.052em; margin:4px 0 8px; color:inherit; }
 .vc-status { display:flex; gap:12px; align-items:center; color:#d5e3d7; font-size:.85rem; }
 #vc-ready::before { content:''; display:inline-block; width:8px; height:8px; margin-right:9px; border-radius:50%; background:#ffa27a; }
 #vc-ready[data-ok=true]::before { background:#9edf96; box-shadow:0 0 0 4px #9edf9616; }
@@ -61,8 +61,8 @@
 .vc-box { padding:clamp(16px,2vw,26px); background:#fffefa; border:1px solid var(--vc-line); border-radius:10px; box-shadow:0 3px 6px #2b382a04; }
 .vc-row,.vc-actions,#v2c-view summary,.vc-story,#vc-source,.vc-search,#vc-switches label { display:flex; align-items:center; gap:14px; }
 .vc-row,#v2c-view summary,#vc-switches label { justify-content:space-between; }
-:is(#v2c-view,#backend-compute) .vc-link { background:none; color:var(--vc-green); font-weight:650; border:0; padding:5px 0; text-align:left; }
-:is(#v2c-view,#backend-compute) .vc-link:hover,:is(#v2c-view,#backend-compute) a:hover { text-decoration:underline; text-underline-offset:4px; }
+:is(#live-view,#v2c-view,#backend-compute) .vc-link { background:none; color:var(--vc-green); font-weight:650; border:0; padding:5px 0; text-align:left; }
+:is(#live-view,#v2c-view,#backend-compute) .vc-link:hover,:is(#v2c-view,#backend-compute) a:hover { text-decoration:underline; text-underline-offset:4px; }
 .vc-search { margin:14px 0 0; border:1px solid #b2bdb3; background:#fff; border-radius:7px; padding:4px 4px 4px 10px; gap:6px; font-size:.87rem; }
 .vc-search:focus-within { border-color:var(--vc-green); box-shadow:0 0 0 3px #1a523911; }
 #app #vc-q { appearance:none; background:none; outline:none; flex:1; min-width:0; border:none; padding:0; color:var(--vc-ink); font:inherit; }
@@ -81,15 +81,15 @@
 #vc-list .vc-meta { font-size:.66rem; letter-spacing:0; }
 #vc-source { margin-top:14px; min-height:92px; scroll-margin-top:calc(var(--vc-offset,0px) + 30px); }
 #vc-source .vc-title { font-size:clamp(1.32rem,1.85vw,1.7rem); }
-#v2c-view #vc-anchor-label { font:650 .74rem/1.5 var(--font-mono); letter-spacing:.12em; }
+:is(#live-view #live-anchor-label,#v2c-view #vc-anchor-label) { font:650 .74rem/1.5 var(--font-mono); letter-spacing:.12em; }
 .vc-empty { width:100%; padding:20px; background:linear-gradient(115deg,#edf3ed,#f6f7ef); border-radius:8px; }
 .vc-empty h3 { margin:0; font:600 1.55rem/1.18 var(--font-serif); letter-spacing:-.03em; }
 #v2c-view .vc-empty p { margin:8px 0 0; max-width:48ch; line-height:1.58; }
 .vc-actions { margin-top:18px; border-top:1px solid var(--vc-line); padding-top:16px; }
 .vc-actions label { font-size:.9rem; }
 .vc-actions select { border:1px solid #c6cfc5; border-radius:6px; padding:8px 10px; background:white; color:var(--vc-ink); font-size:1rem; }
-:is(#v2c-view,#backend-compute) .vc-primary { margin-left:auto; background:var(--vc-green); font-weight:650; color:#fff; padding:13px 24px; border-radius:6px; border:none; transition:background .2s; }
-:is(#v2c-view,#backend-compute) .vc-primary:enabled:hover { background:#0c4033; }
+:is(#live-view,#v2c-view,#backend-compute) .vc-primary { margin-left:auto; background:var(--vc-green); font-weight:650; color:#fff; padding:13px 24px; border-radius:6px; border:none; transition:background .2s; }
+:is(#live-view,#v2c-view,#backend-compute) .vc-primary:enabled:hover { background:#0c4033; }
 #vc-run span { margin-left:16px; }
 #v2c-view[data-running] #vc-run { background:linear-gradient(100deg,#164c3c,#397f69,#164c3c); background-size:200%; animation:vc-busy 1s linear infinite; }
 @keyframes vc-busy { to { background-position:-200% 0; } }
@@ -245,7 +245,7 @@
   .vc-image>span { font-size:1.6rem; }
   .vc-meta { font-size:.66rem; }
   .vc-search button { padding:9px; }
-  :is(#v2c-view,#backend-compute) .vc-primary { padding:12px 14px; }
+  :is(#live-view,#v2c-view,#backend-compute) .vc-primary { padding:12px 14px; }
   #vc-run span { margin-left:4px; }
   #vc-time { margin-bottom:12px; }
   #vc-q { font-size:16px; }

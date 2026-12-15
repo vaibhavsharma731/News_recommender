@@ -118,20 +118,20 @@ def test_legacy_live_request_invokes_zero_models(live_dataset, monkeypatch):
     assert response.json()["timings"].get("rerank_ms", 0) == 0
 
 
-def test_v2_bm25_requires_opt_in_even_with_existing_tables(live_dataset, monkeypatch):
-    import config
+def test_live_uses_postgres_even_with_legacy_statistics(live_dataset, monkeypatch):
     from db.live_bm25 import ensure_live_bm25
 
+    monkeypatch.setenv("NEWSREC_LIVE_BM25", "1")
     with SessionLocal() as db:
         schema = DatasetRepository.get_dataset(db, live_dataset)["schema_name"]
         set_search_path(db, schema)
         ensure_live_bm25(db, schema)
-        for enabled in (False, True):
-            monkeypatch.setattr(config, "BUILD_LIVE_BM25", enabled)
-            rows = ArticleRepository.retrieve_live_story_candidates(
-                db, story_terms=["mumbai"], focus_lexical=True)
-            assert rows
-            assert all((r["bm25_raw"] is not None) == enabled for r in rows)
+        diagnostics = {}
+        rows = ArticleRepository.retrieve_live_story_candidates(
+            db, story_terms=["mumbai"], focus_lexical=True, diagnostics=diagnostics)
+        assert rows and diagnostics["lexical_method"] == "ts_rank_cd"
+        assert all(r["lexical_method"] == "ts_rank_cd" for r in rows)
+        assert all("bm25_raw" not in r and "self_bm25" not in r for r in rows)
 
 
 def test_live_lab_measures_each_run_and_skips_disabled_work(live_dataset, monkeypatch):
@@ -356,7 +356,9 @@ def test_live_uses_canonical_section_and_recency_boosts(live_dataset):
             assert parts["recency"] == config.RECENCY_MAX_BOOST_MULT
         else:
             assert 1 < parts["recency"] < config.RECENCY_MAX_BOOST_MULT
-        assert parts["agreement_adjustment"] == 0
+        assert set(parts) == {"section", "subsection", "editorial", "popularity", "recency", "domain_multiplier"}
+        assert "rerank_score" not in result
+        assert not {"query_embed_ms", "dense_scan_ms", "rerank_ms"}.intersection(data["timings"])
         assert result["evidence"]["taxonomy"]["canonical"] == "india"
         assert result["evidence"]["taxonomy_version"] == config.taxonomy_fingerprint()
 

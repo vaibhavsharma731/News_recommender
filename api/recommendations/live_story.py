@@ -12,7 +12,7 @@ from api.recommendations.enrichment import apply_live_enrichment
 from db.repository import ArticleRepository, LIVE_PUBLICATION_ZONE
 from src.calibration import ConfidenceCalibrator
 from src.duplicates import distinct_candidates
-from src.scoring import boost_parts, mmr
+from src.scoring import domain_boost_parts, mmr
 from src.story_signals import classify_story_match, independent_story_terms
 
 
@@ -71,12 +71,7 @@ def _score_candidates(eligible, source, source_views, as_of, lexical_only, use_b
         direct = match["class"] == "direct_development"
         dense = max(0.0, float(cand.get("dense_score") or 0.0))
         lexical = max(0.0, float(cand.get("lexical_score") or 0.0))
-        bm25_raw = cand.get("bm25_raw")
-        self_bm25 = cand.get("self_bm25")
-        if bm25_raw is not None:
-            lex_norm = min(1.0, float(bm25_raw) / max(float(self_bm25), 1e-6)) if self_bm25 else (float(bm25_raw) / (float(bm25_raw) + 4.0))
-        else:
-            lex_norm = lexical / (lexical + 0.10) if lexical > 0.0 else 0.0
+        lex_norm = lexical / (lexical + 0.10) if lexical > 0.0 else 0.0
         cand["lexical_norm"] = lex_norm
         if direct:
             lex_contrib = 0.04 * lex_norm
@@ -108,10 +103,10 @@ def _score_candidates(eligible, source, source_views, as_of, lexical_only, use_b
             if cand.get("date"):
                 age_days = (max_date - cand["date"]).total_seconds() / 86400
                 freshness += (config.RECENCY_MAX_BOOST_MULT - 1) * 0.5 ** (age_days / config.LIVE_ARCHIVE_HALF_LIFE_DAYS)
-            parts = boost_parts(source, cand, max_views, max_date, recency_multiplier=freshness)
+            parts = domain_boost_parts(source, cand, max_views, max_date, recency_multiplier=freshness)
             cand["domain_boosts"] = parts
             cand["freshness"] = parts["recency"]
-            cand["final_score"] = cand["final_score"] * parts["domain_multiplier"] + parts["agreement_adjustment"]
+            cand["final_score"] *= parts["domain_multiplier"]
         mark_stage("metadata_boosts")
 
     return max_views, max_date
@@ -178,17 +173,17 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
         cand = eligible[i]
         return cand["qualification"]["class"] == "broader_topic", -cand["final_score"], cand["id"]
 
-    # Keep the baseline for evidence before applying optional adjustments.
+    # Keep pre-entity scores and ranks for the evidence drawer.
     baseline_order = sorted(range(len(eligible)), key=presentation_order)
     baseline_rank = {int(i): r + 1 for r, i in enumerate(baseline_order)}
     baseline_scores = {str(c["id"]): round(float(c["final_score"]), 6) for c in eligible}
 
     feature_settings = live_feature_settings(body)
-    entity_runtime, l2_runtime, entity_ms, l2_ms = apply_live_enrichment(
-        db, source, str(source_art.id), eligible, feature_settings, mark_stage
+    entity_runtime, entity_ms = apply_live_enrichment(
+        db, str(source_art.id), eligible, feature_settings, mark_stage
     )
 
-    if entity_runtime["adjustments"] or l2_runtime["mode"] == "active":
+    if entity_runtime["adjustments"]:
         raw_order = sorted(baseline_order, key=presentation_order)
         raw_rank = {i: rank + 1 for rank, i in enumerate(raw_order)}
     else:
@@ -216,7 +211,7 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
         for idx in order:
             cand = eligible[idx]
             relevance_in = cand["relevance"]
-            if cand.get("entity_adjustment", {}).get("applied") or cand.get("l2_applied"):
+            if cand.get("entity_adjustment", {}).get("applied"):
                 relevance_in = min(0.99, float(cand["final_score"]))
             confidences[idx] = calibrator.calibrate(
                 relevance_in, agreement_count=min(2, len(cand["branches"])), max_signals=2)
@@ -224,9 +219,6 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
 
     recs = []
     taxonomy_version = config.taxonomy_fingerprint()
-    l2_probs = l2_runtime.get("probs")
-    l2_utils = l2_runtime.get("utilities")
-    from src.experimental_ranker import CLASS_LABELS as L2_LABELS
     for rank, idx in enumerate(order, start=1):
         idx = int(idx)
         cand = eligible[idx]
@@ -236,29 +228,6 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
             "applied": False, "multiplier": 1.0, "shared": [], "shared_count": 0,
             "conflicting_labels": [], "reason": entity_runtime["status"],
         }
-        l2_evidence = {
-            "requested": l2_runtime["requested"],
-            "ready": l2_runtime["ready"],
-            "status": l2_runtime["status"],
-            "mode": l2_runtime["mode"],
-            "influence": l2_runtime["influence"],
-            "shadow": l2_runtime["shadow"],
-            "reason": l2_runtime["reason"],
-            "artifact_sha256": l2_runtime["artifact_sha256"],
-            "features_ms": l2_runtime["features_ms"],
-            "predict_ms": l2_runtime["predict_ms"],
-        }
-        if l2_probs is not None and idx < len(l2_probs):
-            row_probs = [round(float(x), 6) for x in l2_probs[idx]]
-            l2_evidence.update({
-                "probabilities": dict(zip(L2_LABELS, row_probs)),
-                "probabilities_note": "Uncalibrated research output; not verified editorial labels.",
-                "utility": round(float(l2_utils[idx]), 6) if l2_utils is not None else None,
-                "predicted_class": L2_LABELS[int(np.argmax(l2_probs[idx]))],
-                "baseline_score": baseline_scores.get(str(cand["id"])),
-                "baseline_rank": baseline_rank.get(idx),
-                "adjusted_rank": raw_rank[idx],
-            })
         evidence = {
             "summary": cand["qualification"]["reason"],
             "qualification": cand["qualification"]["class"],
@@ -268,7 +237,6 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
             "popularity_reference": {"scope": "bounded_candidate_pool_and_source", "max_views": max_views},
             "algorithm": body.algorithm,
             "lexical_method": cand.get("lexical_method", "ts_rank_cd"),
-            "bm25_raw": cand.get("bm25_raw"),
             "shared_story_terms": sorted(source_terms.intersection(cand.get("story_terms_list") or [])),
             "qualification_keywords": cand["qualification"].get("shared_words", []),
             "focused_query_run": cand.get("focused_query_run"),
@@ -280,7 +248,6 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
             "entity_adjustment": entity_adj,
             "shared_entities": entity_adj.get("shared", []),
             "conflicting_entity_labels": entity_adj.get("conflicting_labels", []),
-            "experimental_ranker": l2_evidence,
             "score_breakdown": {
                 "dense_absolute": round(float(cand.get("dense_score") or 0.0), 4),
                 "lexical_absolute": round(float(cand.get("lexical_score") or 0.0), 4),
@@ -289,8 +256,6 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
                 "identifier_overlap": round(float(cand.get("identifier_score") or 0.0), 4),
                 "story_relevance": round(cand["relevance"], 4),
                 "entity_multiplier": round(float(entity_adj.get("multiplier", 1.0)), 6),
-                "l2_utility": (round(float(cand["l2_utility"]), 6)
-                               if cand.get("l2_utility") is not None else None),
                 "freshness": round(cand["freshness"], 4),
                 "recency_multiplier": round(cand["freshness"], 4),
                 "final": round(float(cand["final_score"]), 4),
@@ -300,9 +265,9 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
         article = {k: cand.get(k) for k in ("id", "title", "description", "section", "subsection", "date", "url", "image")}
         recs.append({
             "article": article, "score": displayed, "boosted_score": round(float(cand["final_score"]), 4),
-            "rerank_score": 0.0, "rank": rank, "rank_raw": raw_rank[idx],
+            "rank": rank, "rank_raw": raw_rank[idx],
             "baseline_rank": baseline_rank.get(idx),
-            "entity": entity_adj, "l2": l2_evidence,
+            "entity": entity_adj,
             "confidence_band": conf["band"] if body.calibrate else "RAW",
             "margin": conf.get("margin", 0.0), "agreement_count": min(2, len(cand["branches"])),
             "reason": json.dumps(evidence), "evidence": evidence,
@@ -332,17 +297,9 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
     total_ms = (last - started) * 1000
     entity_diagnostics = dict(entity_runtime)
     entity_diagnostics["version"] = config.ENTITY_EXTRACTION_VERSION
-    l2_diagnostics = {k: v for k, v in l2_runtime.items()
-                      if k not in {"probs", "utilities", "shadow_result"}}
-    if l2_runtime.get("utilities") is not None and len(l2_runtime["utilities"]):
-        l2_diagnostics["utility_min"] = round(float(np.min(l2_runtime["utilities"])), 6)
-        l2_diagnostics["utility_max"] = round(float(np.max(l2_runtime["utilities"])), 6)
     notes = ["Zero-model live article path; eligibility is applied before freshness."]
     if entity_runtime["status"] != "disabled":
         notes.append(f"Entity ranking: {entity_runtime['status']}.")
-    if l2_runtime["status"] != "disabled":
-        notes.append(f"Experimental ranker: {l2_runtime['status']} "
-                     "(uncalibrated research output; not verified editorial labels).")
     return {
         "algorithm": body.algorithm,
         "method": "live_story_hybrid", "effective_method": "live_story_hybrid",
@@ -357,15 +314,10 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
             "use_entity_ranking": bool(entity_runtime["enabled"]),
             "entity_status": entity_runtime["status"],
             "entity_strength": feature_settings["entity_strength"],
-            "use_experimental_ranker": l2_runtime["mode"] in {"active", "shadow"},
-            "l2_status": l2_runtime["status"],
-            "l2_mode": l2_runtime["mode"],
-            "l2_influence": l2_runtime["influence"],
-            "l2_shadow": l2_runtime["shadow"],
         },
         "timings": {"total_ms": round(total_ms, 2), "retrieval_ms": round(retrieval_ms, 2),
-                    "query_embed_ms": 0.0, "dense_scan_ms": None, "rerank_ms": 0.0,
-                    "entity_ms": round(entity_ms, 3), "l2_ms": round(l2_ms, 3),
+                    "entity_ms": round(entity_ms, 3), "entity_status": entity_runtime["status"],
+                    "entity_adjustments": entity_runtime["adjustments"],
                     "candidate_count": len(candidates), "eligible_count": len(eligible),
                     "algorithm": body.algorithm, "source": "postgresql_live_story", "stages_ms": stages},
         "notes": notes,
@@ -377,13 +329,11 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
             "relaxed_lexical_fallback_used": any(bool(c.get("relaxed_fallback_used")) for c in candidates),
             "lexical_only_candidate_count": sum(1 for c in candidates if c.get("branches") == ["distinctive_lexical"]),
             "lexical_only_eligible_count": sum(1 for c in eligible if c.get("branches") == ["distinctive_lexical"]),
-            "bm25_enabled": any(c.get("bm25_raw") is not None for c in candidates),
             "eligibility_rejections": eligibility_rejections,
             "vector_strategy": vector_strategies[0] if len(vector_strategies) == 1 else vector_strategies,
             "database_cache": database_cache,
         },
         "entity_diagnostics": entity_diagnostics,
-        "l2_diagnostics": l2_diagnostics,
         "recommendations": recs,
         **({"fallback": fallback} if fallback else {}),
     }

@@ -205,28 +205,6 @@
   text-align: center;
 }
 
-/* Collapsible Architecture Details */
-.home-arch-details {
-  background: var(--surface-paper);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-  padding: 11px 16px;
-}
-.home-arch-details summary {
-  cursor: pointer;
-  font-size: 0.84rem;
-  font-weight: 600;
-  color: var(--ink-secondary);
-}
-.home-arch-details summary:hover { color: var(--ink-primary); }
-.home-arch-body {
-  padding-top: 10px;
-  display: grid;
-  gap: 8px;
-  font-size: 0.84rem;
-  color: var(--ink-secondary);
-}
-
 @media (max-width: 1024px) {
   .home-shortcuts-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .home-stats-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }

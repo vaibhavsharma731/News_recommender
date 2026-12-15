@@ -1,3 +1,19 @@
+// Each reading is optional. Keep measured zeroes and omit missing values.
+function fillMonitoringMetrics(list, entries) {
+  list.replaceChildren();
+  for (const [label, value] of entries) {
+    if (value == null || value === false || value === '') continue;
+    const item = document.createElement('div');
+    const name = document.createElement('dt');
+    const reading = document.createElement('dd');
+    name.textContent = label;
+    reading.textContent = value;
+    item.append(name, reading);
+    list.appendChild(item);
+  }
+  list.hidden = !list.childElementCount;
+}
+
 /* Operational view. Compute, connected notebooks and serving have separate lifetimes. */
 const PipelineActivity = (() => {
   const names = {precompute: 'Precompute', live: 'Live', v2c: 'Live V2-C'};
@@ -21,25 +37,32 @@ const PipelineActivity = (() => {
 
   function feed() {
     const watching = el('mon-auto-refresh-toggle').checked && !document.hidden;
-    const label = watching ? 'Watching' : 'Refresh paused';
+    const label = watching ? '' : 'Refresh paused';
     el('mon-feed').textContent = [label, message, lastCheck && 'Checked ' + stamp(lastCheck)].filter(Boolean).join(' · ');
     el('mon-feed').dataset.live = String(watching && Boolean(lastCheck));
   }
 
-  function localJobs(role, data, info, now) {
-    const local = data.local.map(job => ({...job, source: 'API host'}));
-    if (role === 'v2c' && info?.job?.running) {
-      const job = info.job;
-      const item = local[0] || {source: 'API host', state: 'working'};
-      local[0] = {...item, phase: job.phase, processed: job.processed, staged: job.staged,
-        elapsed: ago(now, job.started), age: Math.min(item.age ?? Infinity, ago(now, job.updated))};
+  // Only enrich the job for the dataset that supplied the article counters.
+  function jobsFor(role, data, info, now) {
+    const jobs = data.local.map(job => ({...job, source: 'API server'}));
+    const job = role === 'v2c' && info?.job;
+    if (job?.running) {
+      const i = jobs.findIndex(item => item.dataset === info.dataset);
+      if (i >= 0 || !jobs.length) {
+        const item = jobs[i] || {source: 'API server', state: 'working', dataset: info.dataset};
+        jobs[Math.max(0, i)] = {...item, phase: job.phase, processed: job.processed, staged: job.staged,
+          elapsed: job.started ? ago(now, job.started) : item.elapsed,
+          age: job.updated ? Math.min(item.age ?? Infinity, ago(now, job.updated)) : item.age};
+      }
     }
-    for (const [remote, source] of [[data.kaggle_b, 'Kaggle B'], [data.kaggle, data.kaggle_b ? 'Kaggle A' : 'Kaggle']]) {
+    for (const [remote, slot] of [[data.kaggle, data.kaggle_b ? ' A' : ''], [data.kaggle_b, ' B']]) {
       if (!remote || remote.confirmed) continue;
-      local.unshift({...remote, source, elapsed: ago(now, remote.created),
+      const worker = window.GpuDesk?.workerStatus?.(slot === ' B' ? 'v2c_b' : role);
+      const source = worker?.fullJob && worker.provider === 'colab' ? 'Colab' : 'Kaggle' + slot;
+      jobs.push({...remote, remote: true, source, elapsed: ago(now, remote.created),
         age: remote.heartbeat ? ago(now, remote.heartbeat) : null});
     }
-    return local;
+    return jobs;
   }
 
   const labels = {working: 'Processing', running: 'Processing', saving: 'Saving & stopping',
@@ -48,103 +71,104 @@ const PipelineActivity = (() => {
   function hardware(parent, source) {
     const load = [Number.isFinite(source.cpu) && 'CPU ' + source.cpu + '%',
       Number.isFinite(source.ram) && 'RAM ' + source.ram + '%'].filter(Boolean);
-    if (load.length) node(parent, 'p', load.join(' · '));
     source.devices?.forEach((device, i) => {
-      const parts = ['GPU ' + (i + 1), Number.isFinite(device.usage) && device.usage + '% busy',
+      const parts = [Number.isFinite(device.usage) && device.usage + '% busy',
         device.total > 0 && Number.isFinite(device.used) && num(device.used) + ' / ' + num(device.total) + ' MiB'];
-      if (parts.filter(Boolean).length > 1) node(parent, 'p', parts.filter(Boolean).join(' · '));
+      if (parts.some(Boolean)) load.push('GPU ' + (i + 1) + ' · ' + parts.filter(Boolean).join(' · '));
     });
+    if (load.length) node(parent, 'p', load.join(' · '), 'mon-hint');
   }
 
-  function jobDetails(parent, job, role, now) {
-    const remote = job.source?.startsWith('Kaggle');
-    const details = node(parent, 'div', null, 'mon-work');
-    const name = job.dataset || names[role];
-    const phase = job.result ? title(job.result) + ' · Waiting for Kaggle shutdown'
-      : job.phase || labels[job.state] || title(job.state);
-    node(details, 'strong', phase);
-    node(details, 'p', [job.source, name, Number.isFinite(job.elapsed) && (remote ? 'Submitted ' : 'Started ') +
-      stamp(now - job.elapsed), Number.isFinite(job.elapsed) && duration(job.elapsed)].filter(Boolean).join(' · '));
-    if (job.total > 0) {
-      const bar = node(details, 'progress');
-      bar.max = job.total;
-      bar.value = job.processed || 0;
-      bar.setAttribute('aria-label', 'Articles processed');
-    }
-    const counts = [
-      job.processed != null && num(job.processed) + (job.total > 0 ? ' / ' + num(job.total) : '') + ' rows',
-      job.staged != null && num(job.staged) + ' staged',
-      job.batches > 0 && num(job.batches) + ' batches',
-    ].filter(Boolean);
-    if (counts.length) node(details, 'p', counts.join(' · '));
-    if (!job.result) hardware(details, job);
-    if (remote && job.age == null) node(details, 'p', 'Awaiting first heartbeat');
-    if (Number.isFinite(job.age)) {
-      const delayed = remote ? job.age > 20 : job.age > 120 && job.state !== 'paused';
-      const check = remote ? 'Heartbeat' : 'Progress update';
-      node(details, 'p', check + (delayed ? ' delayed · ' : ' · ') + duration(job.age) + ' ago', delayed ? 'mon-alert' : '');
-    }
-  }
-
-  function card(root, role, data, info, now, queueUnknown) {
-    const t = data.traffic, worker = data.worker;
-    const jobs = localJobs(role, data, info, now);
-    const unknown = queueUnknown || (role === 'v2c' && !info);
-    const paused = jobs.length && jobs.every(job => job.state === 'paused');
-    const state = jobs.length > 1 ? jobs.length + ' jobs' : jobs.length ? labels[jobs[0].state] || title(jobs[0].state)
-      : t.inflight ? 'Serving' : unknown ? 'Unverified' : 'Idle';
-    const panel = node(root, 'article', null, 'mon-pipe');
-    panel.dataset.tone = paused ? 'warn' : jobs.length || t.inflight ? 'active' : unknown ? 'warn' : 'idle';
-    const head = node(panel, 'header');
+  function jobDetails(parent, job, role, now, worker) {
+    const panel = node(parent, 'article', null, 'mon-job');
+    const delayed = Number.isFinite(job.age) && (job.remote ? job.age > 20 : job.age > 120 && job.state !== 'paused');
+    const paused = ['paused', 'pausing'].includes(job.state);
+    panel.dataset.tone = paused || delayed || job.result === 'failed' ? 'warn' : 'active';
+    const head = node(panel, 'div', null, 'mon-job-head');
     node(head, 'h3', names[role]);
+    if (job.dataset) node(head, 'code', job.dataset);
+    const state = job.result ? title(job.result) : labels[job.state] || title(job.state);
     node(head, 'span', state, 'mon-state');
-    for (const job of jobs) jobDetails(panel, job, role, now);
-    if (!jobs.length) {
-      node(panel, 'p', unknown ? 'Compute status incomplete' : 'No compute job running', 'mon-calm');
+    const phase = job.result ? 'Waiting for notebook shutdown' : job.phase;
+    if (phase && title(phase) !== state) node(panel, 'p', title(phase), 'mon-phase');
+
+    const measured = Number.isFinite(job.processed);
+    const hasTotal = measured && job.total > 0;
+    const showAverage = role === 'v2c' && !job.remote && job.processed > 0 && job.elapsed >= 60;
+    const metrics = node(panel, 'dl', null, 'mon-metrics');
+    fillMonitoringMetrics(metrics, [
+      [role === 'v2c' ? 'Articles processed' : 'Rows processed',
+        measured && num(job.processed) + (hasTotal ? ' / ' + num(job.total) : '')],
+      ['Staged', Number.isFinite(job.staged) && (job.remote || role !== 'v2c') && num(job.staged)],
+      ['Batches', Number.isFinite(job.batches) && num(job.batches)],
+      ['From cache', job.reused > 0 && num(job.reused)],
+      ['Avg. articles/min', showAverage && num(+(job.processed * 60 / job.elapsed).toFixed(1))],
+      [job.remote ? 'Since submission' : 'Elapsed', Number.isFinite(job.elapsed) && duration(job.elapsed)],
+    ]);
+    if (hasTotal) {
+      const bar = node(panel, 'progress');
+      bar.max = job.total;
+      bar.value = job.processed;
+      bar.setAttribute('aria-label', 'Processing progress');
     }
-    if (worker) {
-      const seen = worker.seen ? ' · seen ' + duration(ago(now, worker.seen)) + ' ago' : '';
-      node(panel, 'p', title(worker.provider) + ' worker · ' + title(worker.state) + seen, 'mon-worker');
-      hardware(panel, worker);
+    const details = [job.source];
+    if (!job.remote && worker?.provider) details.push(title(worker.provider) + ' worker ' + title(worker.state).toLowerCase());
+    if (Number.isFinite(job.elapsed)) details.push((job.remote ? 'Submitted ' : 'Started ') + stamp(now - job.elapsed));
+    if (job.remote && job.age == null) details.push('Waiting for first heartbeat');
+    if (Number.isFinite(job.age)) {
+      const check = job.remote ? 'Last heartbeat' : 'Last update';
+      details.push(check + ' ' + duration(job.age) + ' ago' + (delayed ? ' (delayed)' : ''));
     }
-    for (const [last, name] of [[data.kaggle, data.kaggle_b ? 'Kaggle A' : 'Kaggle'], [data.kaggle_b, 'Kaggle B']]) {
-      if (!last?.confirmed) continue;
-      node(panel, 'p', 'Last ' + name + ' job · ' + title(last.result || last.state) + ' · ' +
-        duration(ago(now, last.confirmed)) + ' ago', last.result === 'failed' ? 'mon-alert' : '');
-    }
-    if (role === 'v2c') {
-      const status = !info ? 'Index check unavailable' : info.disabled ? 'Index disabled on this backend'
-        : info.ready ? 'Index ready · ' + num(info.articles) + ' articles'
-        : info.compatible === false ? 'Incompatible index · Check Settings'
-        : info.initialized ? 'Unpublished · ' + (info.can_build || info.can_initialize ? 'Open Computation' : 'Read-only')
-          : info.can_initialize ? 'No corpus · Create in Settings' : 'No corpus · Read-only backend';
-      node(panel, 'p', (info?.dataset ? info.dataset + ' · ' : '') + status, !info || info.compatible === false ? 'mon-alert' : '');
-      if (info?.job && !info.job.running) {
-        const j = info.job;
-        node(panel, 'p', 'Last local build · ' + (j.error && j.phase !== 'Stopped' ? 'Failed during ' : '') +
-          j.phase + ' · ' + duration(ago(now, j.updated)) + ' ago', j.error ? 'mon-alert' : '');
-      }
-    }
-    const stats = node(panel, 'div', null, 'mon-traffic');
-    const last = t.last ? 'Last ' + duration(ago(now, t.last)) + ' ago' : 'No calls yet';
-    node(stats, 'p', 'Requests · ' + t.inflight + ' in flight · ' + last);
-    const grid = node(stats, 'dl');
-    for (const [label, value] of [
-      ['Results ≤500 ms', t.samples ? t.within_target + '/' + t.samples : '—'],
-      ['P95', t.p95_ms == null ? '—' : t.p95_ms + ' ms'], ['Empty', t.empty], ['Errors', t.errors],
-    ]) {
-      const cell = node(grid, 'div');
-      node(cell, 'dt', label);
-      node(cell, 'dd', value, label === 'Errors' && value > 0 ? 'mon-alert' : '');
-    }
-    return jobs.length;
+    node(panel, 'p', details.join(' · '), delayed ? 'mon-alert' : 'mon-hint');
+    if (!job.result) hardware(panel, job);
+    if (!job.remote && worker) hardware(panel, worker);
   }
 
+  function indexSummary(parent, info, now, running) {
+    if (!info) {
+      node(parent, 'p', 'V2-C article counts and index status are unavailable. Refresh to retry.', 'mon-alert');
+      return;
+    }
+    if (info.disabled) return;
+    const job = info.job;
+    const staged = job?.running && job.staged > 0;
+    const status = info.ready ? 'Published' + (Number.isFinite(info.articles) ? ' · ' + num(info.articles) + ' articles' : '')
+      : info.compatible === false ? 'Incompatible index · Check Settings'
+      : staged ? '' : running ? 'Awaiting publication'
+      : info.initialized ? 'Unpublished · ' + (info.can_build || info.can_initialize ? 'Open Computation' : 'Read-only')
+      : info.can_initialize ? 'No corpus · Create in Settings' : 'No corpus · Read-only backend';
+    const parts = ['V2-C index', info.dataset, status];
+    if (staged) parts.push(num(job.staged) + ' staged · Available in Live V2-C after publication');
+    node(parent, 'p', parts.filter(Boolean).join(' · '), info.compatible === false ? 'mon-alert' : 'mon-hint');
+    if (job && !job.running) {
+      const last = ['Last local build', job.error && job.phase !== 'Stopped' ? 'Failed' : job.phase,
+        Number.isFinite(job.processed) && num(job.processed) + ' processed',
+        job.updated && duration(ago(now, job.updated)) + ' ago'];
+      node(parent, 'p', last.filter(Boolean).join(' · '), job.error ? 'mon-alert' : 'mon-hint');
+    }
+  }
+
+  function traffic(parent, role, t, now) {
+    if (!t?.inflight && !t?.samples && !t?.errors) return;
+    const row = node(parent, 'div', null, 'mon-requests');
+    node(row, 'strong', names[role]);
+    const parts = [t.inflight > 0 && num(t.inflight) + ' in flight',
+      t.samples > 0 && num(t.samples) + ' recent calls',
+      t.samples && Number.isFinite(t.within_target) && num(t.within_target) + ' results within 500 ms',
+      Number.isFinite(t.p95_ms) && 'P95 ' + t.p95_ms + ' ms',
+      t.empty > 0 && num(t.empty) + ' empty', t.last && 'Last call ' + duration(ago(now, t.last)) + ' ago'];
+    node(row, 'span', parts.filter(Boolean).join(' · '));
+    if (t.errors) node(row, 'span', num(t.errors) + (t.errors === 1 ? ' error' : ' errors'), 'mon-alert');
+  }
+
+  let followed;
   function reset() {
     ++revision;
-    lastCheck = null;
-    message = 'Connecting…';
+    lastCheck = followed = null;
+    message = 'Checking jobs…';
     el('mon-pipelines').replaceChildren();
+    el('mon-traffic').replaceChildren();
+    el('mon-idle').textContent = '';
     feed();
   }
 
@@ -163,31 +187,71 @@ const PipelineActivity = (() => {
 
   async function refresh(enabled) {
     const request = ++revision;
-    const [snapshot, index] = await Promise.allSettled([
-      Api.monitoringActivity(), enabled === false ? {disabled: true} : Api.v2cStatus(window.V2C?.dataset()),
-    ]);
-    if (request !== revision) return;
     const root = el('mon-pipelines');
-    const view = document.createDocumentFragment();
     try {
-      if (!snapshot.value) throw new Error('No activity response');
-      const {sampled, pipelines, queue_unknown} = snapshot.value;
+      const {sampled, pipelines, queue_unknown} = await Api.monitoringActivity();
+      if (request !== revision) return;
+      // One status lookup per poll. Keep the last active dataset in view through publication.
+      const v2c = pipelines.v2c;
+      const active = v2c.local.find(job => job.dataset) ||
+        [v2c.kaggle, v2c.kaggle_b].find(job => job?.dataset && !job.confirmed);
+      if (active) followed = active.dataset;
+      const dataset = followed || window.V2C?.dataset();
+      let info = {disabled: true};
+      if (enabled !== false) {
+        info = await Api.v2cStatus(dataset).catch(() => null);
+        if (request !== revision) return;
+        if ((dataset && info?.dataset !== dataset) || (info?.job?.dataset && info.job.dataset !== info.dataset)) info = null;
+      }
+      const view = document.createDocumentFragment();
+      const requests = document.createDocumentFragment();
+      const notes = document.createDocumentFragment();
+      const states = {}, idle = [];
       let count = 0;
       for (const role of Object.keys(names)) {
-        count += card(view, role, pipelines[role], index.value, sampled, queue_unknown);
+        const data = pipelines[role];
+        const jobs = jobsFor(role, data, info, sampled);
+        const cached = window.GpuDesk?.workerStatus?.(role);
+        const worker = data.worker || (cached?.fullJob ? null : cached);
+        states[role] = jobs.map(job => job.state);
+        count += jobs.length;
+        for (const job of jobs) jobDetails(view, job, role, sampled, worker);
+        if (!jobs.length && !data.traffic?.inflight && !queue_unknown && (role !== 'v2c' || (info && !info.disabled))) {
+          idle.push(names[role]);
+        }
+        if (worker && !jobs.some(job => !job.remote)) {
+          const seen = worker.seen ? ' · Seen ' + duration(ago(sampled, worker.seen)) + ' ago' : '';
+          node(notes, 'p', names[role] + ' · ' + title(worker.provider) + ' worker · ' + title(worker.state) + seen, 'mon-hint');
+          hardware(notes, worker);
+        }
+        for (const [last, name] of [[data.kaggle, data.kaggle_b ? 'Kaggle A' : 'Kaggle'], [data.kaggle_b, 'Kaggle B']]) {
+          if (!last?.confirmed) continue;
+          node(notes, 'p', names[role] + ' · Last ' + name + ' job · ' + title(last.result || last.state) +
+            ' · ' + duration(ago(sampled, last.confirmed)) + ' ago', last.result === 'failed' ? 'mon-alert' : 'mon-hint');
+        }
+        traffic(requests, role, data.traffic, sampled);
       }
-      if (queue_unknown) node(view, 'p', 'Kaggle queue unavailable. Check the database connection in Settings.', 'mon-alert');
-      badge(Object.fromEntries(Object.keys(names).map(role =>
-        [role, localJobs(role, pipelines[role], index.value, sampled).map(job => job.state)])), queue_unknown);
-      message = count ? count + (count === 1 ? ' open job' : ' open jobs')
-        : queue_unknown || !index.value ? 'Partial status' : 'No open jobs';
+      if (requests.childElementCount) {
+        node(requests, 'p', 'Last 150 calls per pipeline on this server. P95 excludes errors.', 'mon-hint');
+      }
+      const partial = queue_unknown || !info;
+      if (!count && !partial) node(view, 'p', 'No compute jobs running.', 'mon-empty');
+      if (queue_unknown) node(notes, 'p', 'Kaggle queue unavailable. Check the database connection in Settings.', 'mon-alert');
+      indexSummary(notes, info, sampled, !!active || info?.job?.running);
+      badge(states, partial);
+      message = count ? count + (count === 1 ? ' open job' : ' open jobs') : partial ? 'Partial status' : '';
       lastCheck = sampled;
-      root.replaceChildren(view);
+      root.replaceChildren(view, notes);
+      el('mon-traffic').replaceChildren(requests);
+      el('mon-idle').textContent = idle.length ? 'Idle · ' + idle.join(', ') : '';
     } catch {
+      if (request !== revision) return;
       lastCheck = null;
       message = 'Activity unavailable';
       badge({}, true);
       root.replaceChildren();
+      el('mon-traffic').replaceChildren();
+      el('mon-idle').textContent = '';
       node(root, 'p', 'Cannot verify running jobs. Check the backend connection and refresh.', 'mon-alert');
     }
     feed();

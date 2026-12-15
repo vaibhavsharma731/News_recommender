@@ -271,20 +271,9 @@ def consensus_multiplier(
     return 1.0
 
 
-def boost_parts(
-    source_row,
-    cand_row,
-    max_views: int,
-    max_date,
-    bm25_rank: int = None,
-    dense_rank: int = None,
-    rerank_score: float = None,
-    *, recency_multiplier: float = None,
-) -> dict:
-    """Every domain boost applied to one candidate, plus their product and agreement adjustment.
-
-    final_score = (base_relevance * domain_multiplier) + agreement_adjustment
-    """
+def domain_boost_parts(source_row, cand_row, max_views: int, max_date,
+                       *, recency_multiplier: float = None) -> dict:
+    """Compute the five editorial multipliers shared by article ranking paths."""
     parts = {"editorial": 1.0, "section": 1.0, "subsection": 1.0,
              "popularity": 1.0, "recency": 1.0}
 
@@ -336,6 +325,26 @@ def boost_parts(
     for value in parts.values():
         domain_mult *= value
 
+    parts["domain_multiplier"] = domain_mult
+    return parts
+
+
+def boost_parts(
+    source_row,
+    cand_row,
+    max_views: int,
+    max_date,
+    bm25_rank: int = None,
+    dense_rank: int = None,
+    rerank_score: float = None,
+    *, recency_multiplier: float = None,
+) -> dict:
+    """Every domain boost applied to one candidate, plus their product and agreement adjustment.
+
+    final_score = (base_relevance * domain_multiplier) + agreement_adjustment
+    """
+    parts = domain_boost_parts(source_row, cand_row, max_views, max_date,
+                               recency_multiplier=recency_multiplier)
     agreement_adj = signal_agreement_adjustment(
         cand_row,
         source_row=source_row,
@@ -344,9 +353,8 @@ def boost_parts(
         rerank_score=rerank_score,
     )
 
-    parts["domain_multiplier"] = domain_mult
     parts["agreement_adjustment"] = agreement_adj
-    parts["total"] = domain_mult
+    parts["total"] = parts["domain_multiplier"]
     parts["agreement"] = 1.0
     return parts
 

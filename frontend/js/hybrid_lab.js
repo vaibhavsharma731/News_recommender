@@ -9,24 +9,23 @@ const HybridLab = (() => {
     retrieval_setup: 'Retrieval setup',
     dense: 'Dense vector retrieval (exact KNN / HNSW)',
     lexical: 'Story term retrieval (GIN)',
-    bm25: 'Corpus BM25 scoring',
     identifiers: 'Story identifier retrieval',
     editorial_links: 'Editorial link lookup',
     candidate_merge_and_load: 'Candidate merge and loading',
     eligibility: 'Story eligibility',
-    scoring_and_freshness: 'Relevance and freshness scoring',
-    metadata_boosts: 'Section and popularity boosts',
+    scoring_and_freshness: 'Base relevance scoring',
+    metadata_boosts: 'Editorial, popularity and freshness boosts',
     entity_ranking: 'Stored GLiNER matches',
-    experimental_ranker: 'Experimental 5-class ranker',
     ranking: 'Relevance ordering',
     mmr: 'MMR diversification',
-    calibration: 'Confidence calibration',
+    calibration: 'Confidence estimate for display',
     section_reading: 'Additional section recommendations',
     evidence_and_response: 'Evidence and response assembly',
   };
 
   let picker, dataset, article, version = 0;
   let lastPayload = null;
+  const requestedCount = () => byId('live-top-k').valueAsNumber;
 
   function element(tag, value, className) {
     const el = document.createElement(tag);
@@ -42,13 +41,16 @@ const HybridLab = (() => {
     byId('live-timing-details').open = false;
     byId('live-run').disabled = !article || !dataset;
     byId('live-duration').textContent = '—';
-    byId('live-result-count').textContent = '—';
+    byId('live-result-count').textContent = '';
+    byId('live-result-sort').closest('.live-results-toolbar').hidden = true;
     const dsSelect = byId('hybrid-lab-dataset-select');
     const dsLabel = dsSelect?.selectedOptions?.[0]?.textContent || dataset || '—';
     const summaryDs = byId('live-summary-dataset');
     if (summaryDs) summaryDs.textContent = dsLabel;
     byId('live-timing').textContent = 'Run a source article to inspect stage timings.';
-    byId('live-results').textContent = 'Choose an anchor article, then click Find Related Articles.';
+    byId('live-results').textContent = article
+      ? 'Select “Find related articles” to rank matches for this story.'
+      : 'Ranked matches and query time will appear here.';
     byId('live-feature-summary')?.classList.add('hidden');
   }
 
@@ -61,32 +63,31 @@ const HybridLab = (() => {
     const link = byId('live-source-link');
 
     if (card) card.classList.toggle('no-article', !article);
-    byId('live-source-title').textContent = article?.title || 'Choose an article from the archive';
+    byId('live-source-title').textContent = article?.title || (dataset ? 'Choose an article' : 'Select a Live dataset');
+    byId('live-change').disabled = !dataset;
+    byId('live-change').textContent = article ? 'Change article ↑' : 'Choose article ↑';
 
     const metaParts = article
       ? [titleCase(article.section || ''), titleCase(article.subsection || ''), formatEditorialDate(article.date)].filter(Boolean)
       : [];
     byId('live-source-meta').textContent = metaParts.join(' · ');
-    byId('live-source-description').textContent = article?.description || article?.snippet || '';
+    byId('live-source-description').textContent = article
+      ? article.description || article.snippet || ''
+      : dataset ? 'Search or browse the article list to find a story to match.'
+        : 'Choose a dataset above. You can create a Live dataset in System settings.';
 
     if (media) {
       media.replaceChildren();
-      if (article) {
-        media.classList.remove('hidden');
-        if (article.image) {
-          const img = document.createElement('img');
-          img.src = article.image;
-          img.alt = article.title || '';
-          img.loading = 'lazy';
-          img.addEventListener('error', () => {
-            media.innerHTML = '<div class="editorial-thumb-placeholder">No Image</div>';
-          });
-          media.appendChild(img);
-        } else {
-          media.innerHTML = '<div class="editorial-thumb-placeholder">No Image</div>';
-        }
-      } else {
-        media.classList.add('hidden');
+      media.classList.toggle('hidden', !article?.image);
+      if (article?.image) {
+        const img = document.createElement('img');
+        img.alt = article.title || '';
+        img.loading = 'lazy';
+        img.addEventListener('error', () => {
+          if (media.contains(img)) media.classList.add('hidden');
+        });
+        media.appendChild(img);
+        img.src = article.image;
       }
     }
 
@@ -109,7 +110,6 @@ const HybridLab = (() => {
     byId('live-duration').textContent = `${timings.total_ms.toFixed(2)} ms`;
     const extras = [timings.cache_hit ? 'cache hit' : 'fresh'];
     if (Number.isFinite(timings.entity_ms) && timings.entity_ms > 0) extras.push(`entity ${timings.entity_ms.toFixed(2)} ms`);
-    if (Number.isFinite(timings.l2_ms) && timings.l2_ms > 0) extras.push(`L2 ${timings.l2_ms.toFixed(2)} ms`);
     const meta = element('p', `${elapsed.toFixed(1)} ms round trip · ${timings.candidate_count ?? 0} candidates · ${timings.eligible_count ?? 0} eligible · ${extras.join(' · ')}`, 'time-meta');
     const table = document.createElement('table');
     table.className = 'latency-table';
@@ -117,16 +117,15 @@ const HybridLab = (() => {
     const rows = table.createTBody();
     for (const [key, label] of Object.entries(stages)) {
       const ms = timings.stages_ms?.[key];
+      if (!Number.isFinite(ms)) continue;
       const row = rows.insertRow();
       row.insertCell().textContent = label;
       const cell = row.insertCell();
-      cell.textContent = Number.isFinite(ms) ? ms.toFixed(3) : 'Skipped';
-      if (Number.isFinite(ms)) {
-        const bar = document.createElement('span');
-        bar.className = 'latency-bar';
-        bar.style.width = `${Math.min(100, 100 * ms / (timings.total_ms || 1))}%`;
-        cell.prepend(bar);
-      }
+      cell.textContent = ms.toFixed(3);
+      const bar = document.createElement('span');
+      bar.className = 'latency-bar';
+      bar.style.width = `${Math.min(100, 100 * ms / (timings.total_ms || 1))}%`;
+      cell.prepend(bar);
     }
     target.replaceChildren(meta, table);
   }
@@ -144,16 +143,12 @@ const HybridLab = (() => {
     const requested = payload.requested_settings || {};
     const effective = payload.effective_settings || {};
     const entityDiag = payload.entity_diagnostics || {};
-    const l2Diag = payload.l2_diagnostics || {};
     host.replaceChildren();
     host.classList.remove('hidden');
     host.appendChild(chip('Retrieval', requested.retrieval_mode || payload.candidate_strategy || 'hybrid'));
     const retrieval = payload.retrieval_diagnostics || {};
-    const method = { candidate_bm25: 'Corpus BM25', ts_rank_cd: 'PostgreSQL', none: 'off' }[retrieval.lexical_method];
+    const method = { ts_rank_cd: 'PostgreSQL · ts_rank_cd', none: 'off' }[retrieval.lexical_method];
     if (method) host.appendChild(chip('Keyword scoring', method));
-    if (retrieval.bm25_status && !['active', 'disabled', 'no_query'].includes(retrieval.bm25_status)) {
-      host.appendChild(element('p', `BM25 unavailable (${retrieval.bm25_status.replaceAll('_', ' ')}). Using PostgreSQL keyword scores.`, 'live-feature-note'));
-    }
     const inherited = entityDiag.requested == null ? 'default' : `default (${entityDiag.requested ? 'on' : 'off'})`;
     host.appendChild(chip('Entity requested', requested.use_entity_ranking == null ? inherited : (requested.use_entity_ranking ? 'on' : 'off')));
     host.appendChild(chip('Entity effective', effective.entity_status || (effective.use_entity_ranking ? 'active' : 'off'),
@@ -164,28 +159,16 @@ const HybridLab = (() => {
     if (Number.isFinite(entityDiag.adjustments) && entityDiag.adjustments > 0) {
       host.appendChild(chip('Entity adjustments', String(entityDiag.adjustments)));
     }
-    host.appendChild(chip('L2 requested', requested.use_experimental_ranker == null ? 'deployment default' : (requested.use_experimental_ranker ? 'on' : 'off')));
-    host.appendChild(chip('L2 effective', effective.l2_status || effective.l2_mode || 'off',
-      (effective.l2_mode === 'active' || effective.l2_mode === 'shadow') ? 'ok' : 'off'));
-    if (effective.l2_mode && effective.l2_mode !== 'off') {
-      host.appendChild(chip('L2 influence', `${Math.round((effective.l2_influence || 0) * 100)}%`));
-    }
-    for (const reason of [entityDiag.reason, l2Diag.requested && l2Diag.reason]) {
-      if (reason) host.appendChild(element('p', reason, 'live-feature-note'));
-    }
+    if (entityDiag.reason) host.appendChild(element('p', entityDiag.reason, 'live-feature-note'));
   }
 
   function featureControls() {
     const entityMode = byId('live-entity-ranking')?.value;
     const entityStrength = Number.parseInt(byId('live-entity-strength')?.value || '100', 10) / 100;
-    const l2Influence = Number.parseInt(byId('live-l2-influence')?.value || '10', 10) / 100;
     return {
       retrievalMode: byId('live-retrieval-mode')?.value || 'hybrid',
       useEntityRanking: entityMode === 'on' ? true : entityMode === 'off' ? false : null,
       entityStrength,
-      useExperimentalRanker: !!byId('live-l2-enabled')?.checked,
-      experimentalInfluence: l2Influence,
-      experimentalShadow: !!byId('live-l2-shadow')?.checked,
     };
   }
 
@@ -194,19 +177,16 @@ const HybridLab = (() => {
     const defaultOption = byId('live-entity-ranking')?.querySelector('option[value="default"]');
     if (defaultOption) defaultOption.textContent = 'Pipeline default';
     const entStatus = byId('live-entity-status');
-    const l2Status = byId('live-l2-status');
     const backfillStatus = byId('live-entity-backfill-status');
     const btn = byId('live-entity-backfill');
     if (entStatus) entStatus.textContent = dataset ? 'Checking entity coverage…' : 'Select a Live dataset.';
     if (backfillStatus) backfillStatus.textContent = '';
-    if (l2Status) l2Status.textContent = '';
     if (btn) btn.disabled = true;
     if (!dataset) return;
     try {
       const data = await Api.liveFeatures(selectedDataset);
       if (dataset !== selectedDataset) return;
       const ent = data.entity || {};
-      const l2 = data.experimental_ranker || {};
       const stats = data.entity_stats || {};
       if (defaultOption && typeof ent.ranking_enabled === 'boolean') {
         defaultOption.textContent = `Pipeline default (${ent.ranking_enabled ? 'on' : 'off'})`;
@@ -221,16 +201,6 @@ const HybridLab = (() => {
         if (stats.current_with_entities != null) parts.push(`${stats.current_with_entities}/${stats.total} with current entities`);
         entStatus.textContent = parts.join(' · ');
       }
-      if (l2Status) {
-        l2Status.textContent = l2.ready
-          ? `Ready for research (${l2.column_count} features). Predictions are uncalibrated.`
-          : l2.reason || 'Experimental ranker unavailable.';
-      }
-      const l2Control = byId('live-l2-enabled');
-      if (l2Control && l2.enabled != null) {
-        l2Control.disabled = !l2.enabled;
-        if (!l2.enabled) l2Control.checked = false;
-      }
       if (btn) btn.disabled = !ent.extraction_enabled || !dataset;
       if (backfillStatus && stats.total != null) {
         const complete = stats.current_complete == null ? '' : `Processed ${stats.current_complete}/${stats.total} · `;
@@ -239,7 +209,6 @@ const HybridLab = (() => {
     } catch (error) {
       if (dataset !== selectedDataset) return;
       if (entStatus) entStatus.textContent = 'Coverage unavailable. Pipeline default still follows the server.';
-      if (l2Status) l2Status.textContent = `Feature status unavailable: ${error.message}`;
     }
   }
 
@@ -284,7 +253,8 @@ const HybridLab = (() => {
     const timings = payload.timings;
     const list = byId('live-results');
     const additional = fallback?.items || [];
-    const requested = State.get().topK;
+    const requested = requestedCount();
+    byId('live-result-sort').closest('.live-results-toolbar').hidden = recs.length < 2;
 
     renderFeatureSummary(payload);
 
@@ -359,7 +329,7 @@ const HybridLab = (() => {
         articleId: article.id,
         method: 'hybrid',
         freshLiveRun: true,
-        topK: State.get().topK,
+        topK: requestedCount(),
         diversify: byId('live-mmr').checked,
         calibrate: byId('live-calibration').checked,
         useBoosts: byId('live-boosts').checked,
@@ -381,13 +351,18 @@ const HybridLab = (() => {
   }
 
   function init() {
-    picker = createArchivePicker(byId('live-picker'), selectArticle, () => {
-      selectArticle(null);
-      window.shuffleRandomizer?.();
-    }, {yearOnly: true});
+    const browser = byId('live-picker');
+    picker = createArchivePicker(browser, value => {
+      selectArticle(value);
+      if (window.matchMedia('(max-width: 780px)').matches) {
+        byId('live-source-box').scrollIntoView({block: 'start'});
+        byId('live-run').focus({preventScroll: true});
+      }
+    }, () => selectArticle(null), {collapsibleFilters: true});
+    byId('live-change').addEventListener('click', () => browser.querySelector('.archive-search').focus());
 
     byId('live-run').addEventListener('click', run);
-    for (const input of document.querySelectorAll('.live-options input, .live-options select')) {
+    for (const input of byId('live-view').querySelectorAll('.live-options input, .live-options select')) {
       input.addEventListener('change', resetReport);
     }
 
@@ -400,22 +375,10 @@ const HybridLab = (() => {
 
     const count = byId('live-top-k');
     const value = byId('live-top-k-value');
-    if (count && value) {
-      count.value = String(State.get().topK);
+    count.addEventListener('input', () => {
       value.value = count.value;
-      value.textContent = count.value;
-      count.addEventListener('input', () => {
-        const topK = Number.parseInt(count.value, 10);
-        value.value = String(topK);
-        value.textContent = String(topK);
-        State.set({topK});
-        resetReport();
-        const cachedSlider = byId('top-k-slider');
-        const cachedValue = byId('top-k-value');
-        if (cachedSlider) cachedSlider.value = String(topK);
-        if (cachedValue) cachedValue.textContent = String(topK);
-      });
-    }
+      resetReport();
+    });
 
     const entityStrength = byId('live-entity-strength');
     const entityStrengthValue = byId('live-entity-strength-value');
@@ -423,13 +386,6 @@ const HybridLab = (() => {
       const sync = () => { entityStrengthValue.textContent = `${entityStrength.value}%`; };
       sync();
       entityStrength.addEventListener('input', sync);
-    }
-    const l2Influence = byId('live-l2-influence');
-    const l2InfluenceValue = byId('live-l2-influence-value');
-    if (l2Influence && l2InfluenceValue) {
-      const sync = () => { l2InfluenceValue.textContent = `${l2Influence.value}%`; };
-      sync();
-      l2Influence.addEventListener('input', sync);
     }
     byId('live-entity-backfill')?.addEventListener('click', startBackfill);
     refreshFeatureStatus();
@@ -444,5 +400,5 @@ const HybridLab = (() => {
     refreshFeatureStatus();
   }
 
-  return {init, selectArticle, setDataset, selectedYear: () => picker?.selectedYear()};
+  return {init, selectArticle, setDataset};
 })();

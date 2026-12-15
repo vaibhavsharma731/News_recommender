@@ -1,13 +1,8 @@
-"""Experimental 5-class relationship ranker (research artifact, default OFF).
+"""Offline research only. Live requests and workers never import this module.
 
-The model is imported verbatim from ``level2_ranking_v3_results.zip`` and is
-never retrained in this repository.  Loading is fail-closed: if the artifact,
-its feature schema, or its class mapping does not match exactly, the ranker
-reports **Not Ready** and the live baseline is used unchanged.
-
-The artifact was selected on a validation split; the earlier held-out test was
-*worse* than the baseline (NDCG@5 0.7539 vs 0.8519).  It therefore ships
-``status="research_only"`` and is disabled by default.
+The five-class artifact from level2_ranking_v3_results.zip scored below the
+baseline on held-out data (NDCG@5 0.7539 vs 0.8519). Offline reproduction
+requires xgboost==3.1.3 and the original 47 feature definitions.
 """
 from __future__ import annotations
 
@@ -15,16 +10,26 @@ import hashlib
 import json
 import math
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Sequence
 
 import numpy as np
 
+from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
+
 import config
+from src.entities import entity_aliases
+from src.live_features import _group_entities
+
+_ARTIFACT_DIR = config.ROOT / "models" / "experimental_ranker"
+_ARTIFACT = _ARTIFACT_DIR / "experimental_ranker.joblib"
+_MANIFEST = _ARTIFACT_DIR / "manifest.json"
+_MAX_INFLUENCE = 0.30
 
 CLASS_LABELS = ("same_event", "follow_up", "useful_background", "different_event", "unrelated")
 # Research gain used for the selected model: probs @ [1, 1, 3/7, 0, 0].
-DEFAULT_CLASS_WEIGHTS = tuple(config.LIVE_L2_CLASS_WEIGHTS)
+DEFAULT_CLASS_WEIGHTS = (1.0, 1.0, 3.0 / 7.0, 0.0, 0.0)
 
 # Fallback schema (verified against the imported artifact).  Loading still checks
 # the artifact's own ``columns`` list and refuses on any mismatch.
@@ -86,9 +91,7 @@ class RankerState:
             "validation": self.validation,
             "label_quality": self.manifest.get("label_quality"),
             "limitations": self.manifest.get("limitations", []),
-            "default_influence": config.LIVE_L2_DEFAULT_INFLUENCE,
-            "max_influence": config.LIVE_L2_MAX_INFLUENCE,
-            "default_shadow": config.LIVE_L2_DEFAULT_SHADOW,
+            "max_influence": _MAX_INFLUENCE,
             "note": ("Uncalibrated research probabilities; not verified editorial labels."
                      if self.ready else (self.reason or "Not ready")),
         }
@@ -111,16 +114,13 @@ def get_ranker(*, reload: bool = False) -> RankerState:
 
 
 def _load() -> RankerState:
-    state = RankerState(artifact_path=str(config.LIVE_L2_ARTIFACT))
-    if not config.LIVE_L2_ENABLED:
-        state.reason = "Experimental ranker is disabled in this deployment."
-        return state
-    if not os.path.exists(config.LIVE_L2_ARTIFACT):
+    state = RankerState(artifact_path=str(_ARTIFACT))
+    if not os.path.exists(_ARTIFACT):
         state.reason = "Artifact not found; baseline is used."
         return state
     try:
         import joblib
-        payload = joblib.load(config.LIVE_L2_ARTIFACT)
+        payload = joblib.load(_ARTIFACT)
     except Exception as exc:  # noqa: BLE001
         state.reason = f"Artifact could not be loaded ({type(exc).__name__}); baseline is used."
         return state
@@ -164,12 +164,12 @@ def _load() -> RankerState:
     state.variant = str(payload.get("variant") or "")
     state.class_index = [classes.index(i) for i in range(len(CLASS_LABELS))]
     try:
-        state.artifact_sha256 = _sha256(config.LIVE_L2_ARTIFACT)
+        state.artifact_sha256 = _sha256(_ARTIFACT)
     except OSError:
         state.artifact_sha256 = ""
     manifest = {}
     try:
-        with open(config.LIVE_L2_MANIFEST, "r", encoding="utf-8") as handle:
+        with open(_MANIFEST, "r", encoding="utf-8") as handle:
             manifest = json.load(handle)
     except (OSError, ValueError):
         manifest = {}
@@ -253,10 +253,10 @@ def blend_scores(baseline: np.ndarray, probs: np.ndarray, influence: float) -> t
 
     ``influence == 0`` (or not ready) returns the baseline array untouched, which
     is the contract for "0% == OFF".  Influence is clamped to
-    ``config.LIVE_L2_MAX_INFLUENCE``.
+    ``_MAX_INFLUENCE``.
     """
     baseline = np.asarray(baseline, dtype=np.float32)
-    clamp = max(0.0, min(float(config.LIVE_L2_MAX_INFLUENCE), float(influence)))
+    clamp = max(0.0, min(float(_MAX_INFLUENCE), float(influence)))
     util = utility(probs)
     if probs.size == 0 or clamp <= 0.0:
         return baseline.copy(), {"influence": clamp, "applied": False, "utility": util}
@@ -285,3 +285,159 @@ def apply_shadow(baseline: np.ndarray, probs: np.ndarray) -> dict:
         "predicted_order": [int(i) for i in order],
         "baseline": np.asarray(baseline, dtype=np.float32),
     }
+
+
+_TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
+_STOP = set(ENGLISH_STOP_WORDS) - {"no", "not", "never", "without"}
+
+
+def tokens(text: str) -> set[str]:
+    return {w for w in _TOKEN_RE.findall(str(text or "").lower()) if len(w) >= 2 and w not in _STOP}
+
+
+def _jaccard(a: set, b: set) -> float:
+    union = a | b
+    return len(a & b) / max(1, len(union))
+
+
+def _as_set(values) -> set:
+    return {str(v) for v in (values or []) if str(v)}
+
+
+def _gap_days(source_date, cand_date) -> float | None:
+    if source_date is None or cand_date is None:
+        return None
+    try:
+        return (cand_date - source_date).total_seconds() / 86400.0
+    except (TypeError, AttributeError):
+        return None
+
+
+def check_feature_parity(
+    candidates: Sequence[dict],
+    *,
+    idf_lookup: dict | None,
+    entity_df: dict[str, int] | None,
+    corpus_n: int | None,
+) -> tuple[bool, str | None]:
+    """Verify that corpus-level BM25/IDF/entity-DF inputs are present for Level 2.
+
+    Verify against the original inputs before running offline predictions.
+    """
+    if idf_lookup is None or not corpus_n or int(corpus_n) <= 0:
+        return (
+            False,
+            "Level 2 unavailable: corpus BM25/IDF statistics are required; "
+            "ts_rank_cd substitution is disabled.",
+        )
+    if entity_df is None:
+        return (
+            False,
+            "Level 2 unavailable: corpus entity document-frequency statistics are required; "
+            "candidate-pool DF substitution is disabled.",
+        )
+    if candidates and not all(
+        c.get("bm25_raw") is not None and c.get("self_bm25") is not None
+        for c in candidates
+    ):
+        return (
+            False,
+            "Level 2 unavailable: candidate corpus BM25 scores (bm25_raw/self_bm25) are missing; "
+            "ts_rank_cd substitution is disabled.",
+        )
+    return True, None
+
+
+def build_feature_rows(source: dict, candidates: Sequence[dict],
+                       source_entities: Sequence[dict] | None,
+                       candidate_entities: dict[str, Sequence[dict]],
+                       *, columns: Sequence[str], idf_lookup: dict | None = None,
+                       entity_df: dict[str, int] | None = None,
+                       corpus_n: int | None = None) -> list[dict]:
+    """Return one feature dict per candidate in the artifact's column order."""
+    src_ent = _group_entities(source_entities or [])
+    cand_ent = {str(cid): _group_entities(rows or []) for cid, rows in candidate_entities.items()}
+    n_corpus = max(1, int(corpus_n or 0))
+    idf_map = idf_lookup or {}
+    edf_map = entity_df or {}
+
+    def word_idf(word: str) -> float:
+        # Exact training definition: 0.0 for OOV terms not in corpus vocabulary.
+        return float(idf_map[word]) if word in idf_map else 0.0
+
+    def entity_idf(key: str) -> float:
+        df = int(edf_map.get(key, 0))
+        return math.log1p((n_corpus - df + 0.5) / (df + 0.5))
+
+    source_words = tokens(f"{source.get('title') or ''}. {source.get('description') or ''}")
+    source_terms = _as_set(source.get("story_terms_list"))
+    source_ids = _as_set(source.get("story_identifiers"))
+    source_years = _as_set(source.get("story_election_years"))
+    source_events = _as_set(source.get("story_events"))
+    source_aliases = set().union(*(entity_aliases(k) for k in src_ent["all"])) if src_ent["all"] else set()
+
+    rows: list[dict] = []
+    for cand in candidates:
+        cid = str(cand.get("id"))
+        grouped = cand_ent.get(cid, _empty_grouped())
+        cand_words = tokens(f"{cand.get('title') or ''}. {cand.get('description') or ''}")
+        cand_terms = _as_set(cand.get("story_terms_list"))
+        cand_ids = _as_set(cand.get("story_identifiers"))
+        cand_years = _as_set(cand.get("story_election_years"))
+        cand_events = _as_set(cand.get("story_events"))
+        common = source_words & cand_words
+        union = source_words | cand_words
+
+        shared_ids = source_ids & cand_ids
+        shared_years = source_years & cand_years
+        gap = _gap_days(source.get("date"), cand.get("date"))
+
+        u1, u2 = set(src_ent["all"]), set(grouped["all"])
+        shared_entities = u1 & u2
+        entity_union = u1 | u2
+        cand_aliases = set().union(*(entity_aliases(k) for k in u2)) if u2 else set()
+
+        bm25_raw = cand.get("bm25_raw")
+        self_bm25 = cand.get("self_bm25")
+        if bm25_raw is not None and self_bm25 is not None:
+            bm25_proxy = max(0.0, float(bm25_raw))
+            bm25_ratio = bm25_proxy / max(float(self_bm25), 1e-6)
+        else:
+            bm25_proxy = 0.0
+            bm25_ratio = 0.0
+
+        row = {
+            "dense_cosine": float(cand.get("dense_score") or 0.0),
+            "bm25_proxy": bm25_proxy,
+            "bm25_self_ratio": bm25_ratio,
+            "word_jaccard": _jaccard(source_words, cand_words),
+            "rare_overlap": (sum(word_idf(w) for w in common)
+                             / max(1e-8, sum(word_idf(w) for w in union))),
+            "story_term_overlap": _jaccard(source_terms, cand_terms),
+            "identifier_overlap": float(len(shared_ids)),
+            "identifier_conflict": int(bool(source_ids and cand_ids and not shared_ids)),
+            "election_year_overlap": float(len(shared_years)),
+            "election_year_conflict": int(bool(source_years and cand_years and not shared_years)),
+            "event_group_overlap": _jaccard(source_events, cand_events),
+            "same_section": int(str(source.get("section") or "") == str(cand.get("section") or "")),
+            "days_signed_log": (math.copysign(math.log1p(abs(gap)), gap) if gap is not None else 0.0),
+            "days_abs_log": (math.log1p(abs(gap)) if gap is not None else 0.0),
+            "entity_jaccard": _jaccard(u1, u2),
+            "entity_rare_overlap": (sum(entity_idf(k) for k in shared_entities)
+                                    / max(1e-8, sum(entity_idf(k) for k in entity_union))),
+            "entity_total_shared": float(len(shared_entities)),
+            "entity_missing_either": int(not u1 or not u2),
+            "alias_shared": float(len(source_aliases & cand_aliases)),
+        }
+        for label in config.GLINER_LABELS:
+            key = label.replace(" ", "_")
+            a, b = src_ent["by_label"].get(label, set()), grouped["by_label"].get(label, set())
+            row[f"{key}_shared"] = float(len(a & b))
+            row[f"{key}_conflict"] = int(bool(a and b and not (a & b)))
+        rows.append(row)
+    # Guarantee the exact artifact order (missing → 0.0 by the matrix builder).
+    return [{name: row.get(name, 0.0) for name in columns} for row in rows]
+
+
+def _empty_grouped() -> dict:
+    return {"all": set(), "by_label": {}}

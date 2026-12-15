@@ -80,15 +80,25 @@ window.GpuDesk = (() => {
     drawHeader();
   }
 
+  // Reuse the public header sample for manual notebook connections missing from activity.
+  let headerSample;
+  function workerStatus(id) {
+    if (headerSample?.url !== url() || Date.now() - headerSample.at > 25000) return;
+    const worker = headerSample.workers?.[id];
+    if (worker) return {provider: worker.provider, state: worker.state, fullJob: !!worker.full_job};
+  }
+
   function header(workers) {
     if (workers) workerHealth = {...workers};
     drawHeader();
     if (Date.now() - lastHeader < 8000 || document.hidden) return;
     const requested = lastHeader = Date.now();
-    fetch(url() + '/header?activity=true', {cache: 'no-store', signal: AbortSignal.timeout(5000)})
+    const base = url();
+    fetch(base + '/header?activity=true', {cache: 'no-store', signal: AbortSignal.timeout(5000)})
       .then(res => res.ok ? res.json() : null).catch(() => null)
       .then(data => {
         if (lastHeader !== requested) return;
+        headerSample = {url: base, at: requested, workers: data?.workers};
         if (!data) workerHealth = {};
         disconnected = !data || !!data.queue_unknown;
         powerState(data?.kaggle_enabled, data?.now);
@@ -471,6 +481,27 @@ window.GpuDesk = (() => {
     dst.disabled = !opts.length || (opts.length === 1 && !opts[0].value);
     return dst.value || '';
   }
+  function progressCounts({processed, total, batches}) {
+    const articles = processed == null ? 'Article count unavailable'
+      : processed.toLocaleString('en-IN') + (total ? ' / ' + total.toLocaleString('en-IN') : '') + ' articles';
+    return articles + ' · ' + batches + ' batches';
+  }
+
+  async function readLocalV2cProgress(next) {
+    if (next.render || (backendRole() !== 'v2c' && colabRole() !== 'v2c')) return;
+    const role = next.roles.v2c;
+    const active = role.jobs[0];
+    const sample = active || role.last;
+    if (!sample?.dataset || sample.processed != null) return;
+    if (!active && sample.dataset !== destSelectFor('v2c').value) return;
+    // The controller owns batch and pause state. The CSV build owns article counts.
+    const status = await Api.v2cStatus(sample.dataset).catch(() => null);
+    const job = status?.job;
+    if (job?.dataset === sample.dataset && job.running === Boolean(active) && job.processed != null) {
+      sample.processed = job.processed;
+      sample.phase = job.phase;
+    }
+  }
   function drawColabModel() {
     const id = colabRole(), r = report?.roles[id], attached = Boolean(r?.manual);
     const provSelect = el('c-provider');
@@ -518,11 +549,12 @@ window.GpuDesk = (() => {
         if (total) bar.value = processed || 0;
         else bar.removeAttribute('value');
       }
-      if (el('c-run-count')) el('c-run-count').textContent = (processed ?? 0) + (total ? ' / ' + total : '') + ' articles · ' + batches + ' batches';
+      const counts = progressCounts(sample);
+      if (el('c-run-count')) el('c-run-count').textContent = counts;
       const sig = `${sample.state}|${sample.phase}|${batches}|${processed}`;
       if (sig !== lastUrlSig) {
         lastUrlSig = sig;
-        urlLog(`${phaseText} (${processed ?? 0}${total ? '/' + total : ''} articles, ${batches} batches, ${seconds(elapsed)})`);
+        urlLog(`${phaseText} (${counts}, ${seconds(elapsed)})`);
       }
       if (el('c-run-pause')) {
         el('c-run-pause').hidden = !job;
@@ -872,10 +904,10 @@ window.GpuDesk = (() => {
       : job ? stateName(job.state) : running(r) && !r.prepare ? 'Worker · ' + stateName(r.state) : r?.manual ? providers[r.manual_provider || 'kaggle'] + ' URL attached' : 'Idle';
     byId('backend-progress').hidden = !sample;
     if (!sample) return;
-    const {processed, total, batches, elapsed} = sample;
+    const {processed, total, elapsed} = sample;
     const paused = ['paused', 'pausing'].includes(sample.state);
     byId('backend-phase').textContent = [!job && 'Last job', roles[id], sample.dataset, stateName(sample.state), sample.phase].filter(Boolean).join(' · ');
-    byId('backend-count').textContent = (processed ?? 0) + (total ? ' / ' + total : '') + ' articles · ' + batches + ' batches';
+    byId('backend-count').textContent = progressCounts(sample);
     const bar = byId('backend-bar');
     bar.hidden = !job && !total;
     bar.max = total || 1;
@@ -1004,6 +1036,8 @@ window.GpuDesk = (() => {
     try {
       if (document.hidden && !alerts.checked) return;
       const next = await api('');
+      if (current !== generation || requestId !== revision) return;
+      await readLocalV2cProgress(next);
       if (current !== generation || requestId !== revision) return;
       if (disconnected) text('notice', '');
       disconnected = false;
@@ -1140,5 +1174,5 @@ window.GpuDesk = (() => {
     if (!open) header();
   }, 12000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) open ? refresh() : header(); });
-  return {access, select, header, settings, focusSettings, openData, backend:drawBackend, refresh};
+  return {access, select, header, workerStatus, settings, focusSettings, openData, backend:drawBackend, refresh};
 })();

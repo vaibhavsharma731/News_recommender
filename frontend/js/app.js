@@ -186,10 +186,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       return { title: 'Search', label: 'Search DB', sourceSelect: document.getElementById('search-dataset-select'), showDataset: true };
     }
     if (currentRole === 'reader') {
-      if (tab === 'hybrid-lab') {
-        return { title: 'Recommend · Live', label: 'Live DB', sourceSelect: liveSelectTab, showDataset: true };
-      }
       return { title: 'Recommend · Saved', label: 'Saved DB', sourceSelect: precompSelectTab, showDataset: true };
+    }
+    if (currentRole === 'live') {
+      return { title: 'Live', sourceSelect: null, showDataset: false };
     }
     if (currentRole === 'v2c') {
       return { title: 'Live V2-C', sourceSelect: null, showDataset: false };
@@ -225,11 +225,20 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   let precompPicker;
+  function showLiveStats(data, message) {
+    const count = value => Number.isFinite(value) ? value.toLocaleString() : '—';
+    document.getElementById('live-article-count').textContent = count(data?.total_articles);
+    document.getElementById('live-embedded-count').textContent = count(data?.embedded_articles);
+    liveStatsTab.textContent = message || (data.total_articles === 0
+      ? 'This dataset has no articles yet.'
+      : 'Match stories by meaning, keywords and shared entities.');
+  }
+
   function applyReaderDataset(live, id, force = false) {
     const key = live ? 'activeLiveDataset' : 'activePrecompDataset';
     const activeTab = State.get().activeTab;
     const changed = State.get()[key] !== id;
-    const active = live ? activeTab === 'hybrid-lab' : activeTab !== 'hybrid-lab';
+    const active = live ? activeTab === 'live' : activeTab !== 'live';
     if (!live && changed) State.set({activeSection: ''});
     const selectors = live ? [liveSelectTab] : [precompSelectTab, precompSelectSidebar];
     selectors.forEach(select => { if (select) select.value = id; });
@@ -252,35 +261,34 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     const badge = live ? liveStatsTab : precompStatsTab;
-    if (badge) badge.textContent = id ? 'Loading…' : 'No dataset available';
+    if (live) showLiveStats(null, id ? 'Checking dataset…' : 'No Live dataset available.');
+    else if (badge) badge.textContent = id ? 'Loading…' : 'No dataset available';
     if (!live && precompBadgeSidebar) precompBadgeSidebar.textContent = id;
     if (id) {
       Api.dbHealth(id).then(data => {
         if (State.get()[key] !== id) return;
         const n = (data.total_articles || 0).toLocaleString();
-        if (badge) {
-          badge.textContent = live ? `${n} articles` : `${n} articles · ${(data.total_recommendations || 0).toLocaleString()} saved matches`;
+        if (live) showLiveStats(data);
+        else if (badge) {
+          badge.textContent = `${n} articles · ${(data.total_recommendations || 0).toLocaleString()} saved matches`;
         }
       }).catch(() => { if (State.get()[key] === id && badge) badge.textContent = 'Statistics unavailable'; });
     }
-    if (active) refreshRandomizerContext();
     syncNewsroomHeader();
   }
 
-  window.setReaderDatasets = (type, datasets) => {
+  window.setReaderDatasets = (type, datasets, unavailable = false) => {
     const live = type === 'live';
     const saved = State.get()[live ? 'activeLiveDataset' : 'activePrecompDataset'];
     const id = datasets.some(d => d.id === saved) ? saved : datasets[0]?.id || '';
     for (const select of live ? [liveSelectTab] : [precompSelectTab, precompSelectSidebar]) {
       if (!select) continue;
       select.replaceChildren(...datasets.map(d => new Option((live ? '' : 'Cached · ') + d.name, d.id)));
-      if (!datasets.length) select.add(new Option('No datasets available', ''));
+      if (!datasets.length) select.add(new Option(unavailable ? 'Datasets unavailable' : 'No datasets available', ''));
       select.disabled = !datasets.length;
     }
     applyReaderDataset(live, id);
-    if (live && datasets.length && !State.get().activePrecompDataset && State.get().activeTab === 'similar') {
-      Tabs.switchTab('hybrid-lab');
-    }
+    if (live && unavailable) showLiveStats(null, 'Could not load Live datasets. Check the connection and reload.');
     if (currentRole === 'overview') Overview.refresh();
   };
 
@@ -293,13 +301,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       const val = parseInt(e.target.value, 10);
       topKValue.textContent = val;
       State.set({ topK: val });
-      const liveSlider = document.getElementById('live-top-k');
-      const liveValue = document.getElementById('live-top-k-value');
-      if (liveSlider) liveSlider.value = String(val);
-      if (liveValue) {
-        liveValue.value = String(val);
-        liveValue.textContent = String(val);
-      }
     });
     topKSlider.addEventListener('change', () => triggerActiveTabReload());
   }
@@ -326,13 +327,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function refreshRandomizerContext() {
     if (!randomizerFeed || !randomizerShuffleBtn || !randomSearch) return;
-    const {activeTab, activeLiveDataset, activePrecompDataset} = State.get();
-    const searchDs = document.getElementById('search-dataset-select')?.value;
-    const live = activeTab === 'hybrid-lab' || (activeTab === 'search' && searchDs && searchDs === activeLiveDataset && !activePrecompDataset);
-    const dataset = activeTab === 'search'
-      ? (searchDs || activePrecompDataset || activeLiveDataset)
-      : (live ? activeLiveDataset : activePrecompDataset);
-    const context = JSON.stringify([activeTab, dataset]);
+    if (currentRole !== 'search') return;
+    const choice = document.getElementById('search-dataset-select')?.selectedOptions[0];
+    const dataset = choice?.value;
+    const live = choice?.dataset.pipeline === 'live';
+    const context = JSON.stringify([dataset, live]);
     if (context !== randomContext) randomSearch.value = '';
     randomContext = context;
     clearTimeout(randomTimer);
@@ -347,7 +346,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const title = randomSearch.value.trim();
     randomTimer = setTimeout(async () => {
       try {
-        const data = await Api.articles({dataset, title, year: live ? HybridLab.selectedYear() : null, sort: 'random', perPage: 6});
+        const data = await Api.articles({dataset, title, sort: 'random', perPage: 6});
         if (token !== randomRequest) return;
         if (data.error) throw new Error(data.error);
         if (randomizerCountEl) randomizerCountEl.textContent = `${data.total.toLocaleString()}${title ? ' matches' : ' articles'}`;
@@ -364,14 +363,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           widget.append(meta, heading);
           widget.addEventListener('click', () => {
             if (token !== randomRequest) return;
-            const isLiveDs = dataset === activeLiveDataset && dataset !== activePrecompDataset;
-            window.setAppRole?.('reader');
-            if (isLiveDs) {
-              Tabs.switchTab('hybrid-lab');
-              HybridLab.selectArticle(article);
-            } else {
-              Tabs.selectArticle(article);
-            }
+            window.openArticleRecommendations(dataset, live, article);
           });
           randomizerFeed.append(widget);
         }
@@ -472,7 +464,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     window.checkReaderDatabaseState = refreshReaderStatus;
 
     async function setAppRole(role) {
-      const normalized = ['overview', 'reader', 'search', 'editor', 'monitor', 'admin', 'v2c'].includes(role)
+      const normalized = ['overview', 'reader', 'live', 'search', 'editor', 'monitor', 'admin', 'v2c'].includes(role)
         ? role
         : 'overview';
       currentRole = normalized;
@@ -482,6 +474,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const isOverview = normalized === 'overview';
       const isReader = normalized === 'reader';
+      const isLive = normalized === 'live';
       const isSearch = normalized === 'search';
       const isEditor = normalized === 'editor';
       const isMonitor = normalized === 'monitor';
@@ -499,6 +492,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       else settingsButton.removeAttribute('aria-current');
 
       overviewView?.classList.toggle('hidden', !isOverview);
+      document.getElementById('live-view').classList.toggle('hidden', !isLive);
       document.getElementById('v2c-view')?.classList.toggle('hidden', normalized !== 'v2c');
       if (normalized === 'v2c') V2C.activate();
       else window.V2C?.deactivate();
@@ -525,18 +519,17 @@ document.addEventListener('DOMContentLoaded', async () => {
       } else if (isEditor) {
         Editor.route();
         Editor.refreshDbHealth();
+      } else if (isLive) {
+        State.set({activeTab: 'live', activeDataset: State.get().activeLiveDataset});
       } else if (isSearch) {
         Tabs.switchTab('search');
       } else if (isReader) {
-        if (State.get().activeTab === 'search') {
-          Tabs.switchTab('similar');
-        }
+        if (State.get().activeTab !== 'similar') Tabs.switchTab('similar');
         refreshReaderStatus().catch(e => console.warn(e.message));
-        refreshRandomizerContext();
-        if (State.get().activeTab === 'similar') Tabs.populateArticlePicker();
+        Tabs.populateArticlePicker();
       }
       syncNewsroomHeader();
-      if (isReader || isSearch || normalized === 'v2c') {
+      if (isReader || isLive || isSearch || normalized === 'v2c') {
         const tab = document.querySelector('.wb-nav-tab.active');
         const group = tab.parentElement;
         const link = tab.getBoundingClientRect();
@@ -555,8 +548,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
     window.openReaderRecommendations = id => {
       applyReaderDataset(false, id);
-      if (State.get().activeTab !== 'similar') Tabs.switchTab('similar');
       setAppRole('reader');
+    };
+    window.openArticleRecommendations = (id, live, article) => {
+      const select = live ? liveSelectTab : precompSelectTab;
+      if (![...select.options].some(option => option.value === id)) {
+        showToast('This dataset is unavailable. Refresh the page to reload datasets.', 'warn');
+        return;
+      }
+      if (select.value !== id) applyReaderDataset(live, id);
+      setAppRole(live ? 'live' : 'reader');
+      if (live) HybridLab.selectArticle(article);
+      else Tabs.selectArticle(article);
     };
     window.refreshReaderAfterIngest = (type, id) => {
       const live = type === 'live';
@@ -580,14 +583,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Also sync header when Computation switches between Cached & Live
     const savedRole = localStorage.getItem('app_role');
-    const initialRole = ['v2c', 'monitor', 'admin'].includes(savedRole) ? savedRole : (!statusData || statusData.database_empty || statusData.total_articles === 0)
+    const initialRole = ['live', 'v2c', 'monitor', 'admin'].includes(savedRole) ? savedRole : (!statusData || statusData.database_empty || statusData.total_articles === 0)
       ? 'overview'
       : (savedRole || 'overview');
     const localCompute = new URLSearchParams(location.search).get('compute');
     if (['precompute', 'live', 'v2c'].includes(localCompute) && ConnectionManager.usesLaptop()) {
       window.GpuDesk.settings(localCompute);
     } else {
-      setAppRole(initialRole);
+      setAppRole(location.hash === '#pipeline-walkthrough' ? 'overview' : initialRole);
     }
 
     if (loadingOverlay) loadingOverlay.classList.add('fade-out');

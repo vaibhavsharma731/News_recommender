@@ -13,7 +13,7 @@ Paste these cells into a Kaggle notebook.  The worker exposes:
 
 Device layout on a T4x2: ``cuda:0`` runs BGE, ``cuda:1`` runs GLiNER.  A
 single-GPU or CPU runtime is supported with automatic serialisation.  Live
-ranking stays in PostgreSQL GIN/BM25; this worker never ranks and never touches
+ranking runs on the API using PostgreSQL search; this worker never ranks and never touches
 the experimental XGBoost artifact.  Keep the final cell running.
 """
 import concurrent.futures, hmac, json, math, os, queue, re, socket, subprocess, sys, threading, time, urllib.request

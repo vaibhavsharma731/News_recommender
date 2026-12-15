@@ -43,3 +43,28 @@ def test_editor_and_admin_controls_have_distinct_parents():
     assert "admin-view" in tree.ancestors["create-dataset-form-card"]
     assert "admin-view" in tree.ancestors["create-live-dataset-form-card"]
     assert "editor-view" not in tree.ancestors["admin-view"]
+
+
+def test_live_recommendations_have_a_separate_workspace():
+    html = (Path(__file__).parents[1] / "frontend" / "index.html").read_text(encoding="utf-8")
+    tree = _ElementTree()
+    tree.feed(html)
+    parents = tree.ancestors
+
+    assert parents["role-btn-live"] == parents["role-btn-reader"] == parents["role-btn-v2c"]
+    assert parents["live-view"] == parents["reader-view"] == parents["v2c-view"]
+    for control in ("hybrid-lab-dataset-select", "live-picker", "live-top-k", "live-run", "live-results"):
+        assert "live-view" in parents[control]
+    for control in ("precomp-picker", "top-k-slider", "use-diversity"):
+        assert "reader-view" in parents[control]
+    assert "tab-hybrid-lab" not in parents
+
+
+def test_pipeline_walkthrough_is_below_overview_activity():
+    html = (Path(__file__).parents[1] / "frontend" / "index.html").read_text(encoding="utf-8")
+    tree = _ElementTree()
+    tree.feed(html)
+    assert "overview-view" in tree.ancestors["pipeline-walkthrough"]
+    assert html.index('class="home-activity-grid"') < html.index('id="pipeline-walkthrough"')
+    assert html.index('src="/js/pipeline_guide.js"') < html.index('src="/js/overview.js"')
+    assert 'href="/css/pipeline_guide.css"' in html
