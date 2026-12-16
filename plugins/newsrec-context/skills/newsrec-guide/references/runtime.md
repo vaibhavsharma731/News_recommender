@@ -1,10 +1,20 @@
 # Runtime observations and evidence
 
+## 17 December 2026 — Live and V2-C evidence on Render
+
+GitHub accepted `1299ba3` on `feature/newsrec-trays-worker`. Render had automatic deployment disabled. Monitoring showed idle pipelines before the manual deployment. Render marked the revision live at 01:36 IST. The hosted HTML, V2-C and pipeline guide scripts and styles, Overview script and editor script matched the checkout after newline normalization.
+
+- In `live_paired_200k`, a fresh Live request for article `1401904` explicitly asked for entity ranking. It returned five recommendations, disabled status, strength 0 and zero entity adjustments. The Live path excludes the experimental XGBoost reranker.
+- With **All signals** in **Live V2-C → Paired archive · 200k**, article `1401904` returned `1400430` first. They shared five typed names for +0.040 and the published event group for +0.055. The separate event key contributed zero. **Why were these grouped?** identified `1400430` as the first report. The comparison scored 0.988417 against a 0.91 threshold. With the three switches off, the results carried no shared names, group boost or matching event keys.
+- On that anchor the first server request after deployment took 10.26 seconds. Three repeats took 1.60, 1.08 and 1.15 seconds on the server and 2.20, 1.18 and 1.26 seconds over HTTPS from the laptop. Ranking took under 5 ms each time. The 500 ms request target remained unmet. These observations include different cache states and do not isolate the effect of neighbor reuse.
+
 ## 17 December 2026 — V2-C evidence checks on the laptop
 
 In disposable PostgreSQL databases, 21 Studio tests and 44 generic V2 tests passed. The new cases check stored GLiNER matches, group members linked through a third report, stale generations and missing records. At this check GitHub and Render still pointed to `5ec8683` on `feature/newsrec-trays-worker`.
 
 All 36 Live process and entity regression tests passed with the offline research artifact included in the test copy. In headless Chrome a synthetic recommendation showed the off, no-match and matching states. Only the group button fetched comparisons. The desktop card and a 390-pixel frame both passed the interaction and width checks.
+
+The targeted checks also passed 5 upload, preprocessing and cache tests, 29 Live story and search tests and 14 JavaScript tests. That brings the total to 135 Python and 14 JavaScript tests.
 
 ## 17 December 2026 — Live import checks on the laptop
 
@@ -12,7 +22,7 @@ All 36 Live process and entity regression tests passed with the offline research
 
 ## 16 December 2026 — local Live, Overview and V2-C changes
 
-- Before this change, a Render article request for `1401904` in `live_paired_200k` reported 59 adjustments using stored entities. XGBoost had already been retired. The local checkout now skips extraction and entity ranking on Live. Local regression tests cover legacy overrides, the disabled backfill route and worker separation. Deployment and post-change Render verification are outstanding.
+- Before this change, a Render article request for `1401904` in `live_paired_200k` reported 59 adjustments using stored entities. XGBoost had already been retired. The local checkout skipped extraction and entity ranking on Live. Local regression tests covered legacy overrides, the disabled backfill route and worker separation. Deployment and post-change verification were pending at this check.
 - In headless Chrome with stubbed data, checked automatic step progression on desktop, pause, single steps, detail view, switching maps and returning to the full map. At 375 pixels wide the active step stayed below the controls. The walkthrough has its own timer and never starts a recommendation job.
 - On the laptop's 200,000-article `v2c_local` database, 48 paired warm retrieval and ranking measurements across 12 anchors gave median 8.32 ms before and 7.42 ms with neighbor reuse. Ranked results and candidate counts matched in the sample, including separate cutoff and vector-disabled checks. The timings exclude network and browser work. Missing neighbors and changed snapshots require a fresh vector search.
 
