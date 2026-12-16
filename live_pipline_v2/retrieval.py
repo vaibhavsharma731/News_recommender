@@ -9,6 +9,7 @@ from .storage import READY
 
 EF_SEARCH = 128
 LIMITS = f"SET LOCAL hnsw.ef_search={EF_SEARCH}; SET LOCAL statement_timeout='350ms';"
+ARCHIVE_LIMITS = f"SET LOCAL hnsw.ef_search={EF_SEARCH}; SET LOCAL statement_timeout='18s';"
 MEMBERSHIPS = """ARRAY(SELECT p.key FROM live_pipline_v2.postings p
                        WHERE p.id=a.id AND left(p.key,4)='~v1:'
                        AND (NOT %(studio)s OR left(p.key,8)='~v1:c:e:') ORDER BY p.key LIMIT 2)"""
@@ -69,11 +70,13 @@ def params(article_id, as_of=None, controls=Controls(), studio=False):
             "studio": studio, "recipe": recipe() if studio else "", **asdict(controls)}
 
 
-def recommend(cur, article_id, top_k=5, as_of=None, *, controls=Controls(), studio=False):
+def recommend(cur, article_id, top_k=5, as_of=None, *, controls=Controls(), studio=False,
+              archive_wait=False):
     if not 1 <= top_k <= 20:
         raise ValueError("Expected top_k between 1 and 20")
     start = perf_counter()
-    cur.execute(LIMITS + SQL, params(article_id, as_of, controls, studio))
+    limits = ARCHIVE_LIMITS if studio and archive_wait else LIMITS
+    cur.execute(limits + SQL, params(article_id, as_of, controls, studio))
     columns = [d.name for d in cur.description]
     items = [dict(zip(columns, r)) for r in cur.fetchall()]
     source = next((item for item in items if item["role"] == "source"), None)

@@ -151,10 +151,12 @@ class ArticleRepository:
     @staticmethod
     def _article_filters(
         section=None, subsection=None, search=None, year=None, title=None,
-        date_from=None, date_to=None, year_zone=timezone.utc,
+        date_from=None, date_to=None, year_zone=timezone.utc, article_id=None,
     ):
         """Build the single filter set shared by article counts and listings."""
         filters = []
+        if article_id:
+            filters.append(Article.id == article_id)
         if section:
             filters.append(Article.section == str(section))
         if subsection:
@@ -193,10 +195,10 @@ class ArticleRepository:
         db: Session, model_version: str = "384d", section: Optional[str] = None,
         subsection: Optional[str] = None, search: Optional[str] = None,
         year: Optional[int] = None, title: Optional[str] = None,
-        date_from=None, date_to=None, year_zone=timezone.utc,
+        date_from=None, date_to=None, year_zone=timezone.utc, article_id=None,
     ) -> int:
         filters = ArticleRepository._article_filters(
-            section, subsection, search, year, title, date_from, date_to, year_zone
+            section, subsection, search, year, title, date_from, date_to, year_zone, article_id
         )
         return db.query(func.count(Article.id)).filter(*filters).scalar() or 0
 
@@ -220,9 +222,10 @@ class ArticleRepository:
         date_from=None,
         date_to=None,
         year_zone=timezone.utc,
+        article_id=None,
     ) -> List[Any]:
         filters = ArticleRepository._article_filters(
-            section, subsection, search, year, title, date_from, date_to, year_zone
+            section, subsection, search, year, title, date_from, date_to, year_zone, article_id
         )
         query = db.query(Article).filter(*filters)
         if random_order:
@@ -251,7 +254,7 @@ class ArticleRepository:
         subsection: Optional[str] = None,
         model_version: str = "384d",
         search=None, year=None, title=None, date_from=None, date_to=None,
-        year_zone=timezone.utc,
+        year_zone=timezone.utc, article_id=None,
     ) -> List[Any]:
         """
         List articles ordered by how CONFIDENT their precomputed recommendations are.
@@ -263,7 +266,7 @@ class ArticleRepository:
             ArticleRecommendation, ArticleRecommendation.article_id == Article.id
         )
         query = query.filter(*ArticleRepository._article_filters(
-            section, subsection, search, year, title, date_from, date_to, year_zone
+            section, subsection, search, year, title, date_from, date_to, year_zone, article_id
         ))
         return (
             query.group_by(Article.id)

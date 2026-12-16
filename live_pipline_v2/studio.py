@@ -29,6 +29,9 @@ LOCAL = {"localhost", "127.0.0.1", "::1"}
 # Catalog reads make multiple round trips to hosted PostgreSQL. Keep the
 # separate, shorter live ranking deadline and the shared concurrency limit.
 CATALOG_SECONDS = 3.0
+# The interactive archive can wait for a cold index on disk. The shared worker
+# limit and the normal serving deadline still apply to their respective paths.
+ARCHIVE_SECONDS = 20.0
 
 
 def local(request):
@@ -188,10 +191,22 @@ IST = timezone(timedelta(hours=5, minutes=30))
 def sections(cur):
     if not snapshot(cur)["ready"]:
         raise Unavailable()
-    cur.execute("""SELECT section, count(*) FROM live_pipline_v2.articles
-                   WHERE published <= now() AND section <> ''
-                   GROUP BY section ORDER BY count(*) DESC, section LIMIT 150""")
-    return dict(sections=[dict(name=name, count=count) for name, count in cur.fetchall()])
+    # The snapshot has a short deadline. Archive browsing gets the catalog
+    # budget, independently of the much smaller recommendation deadline.
+    cur.execute("SET LOCAL statement_timeout='2200ms'")
+    cur.execute("""SELECT section, extract(year FROM published AT TIME ZONE 'Asia/Kolkata')::int AS yr,
+                          count(*), min(published), max(published)
+                   FROM live_pipline_v2.articles WHERE published <= now()
+                   GROUP BY GROUPING SETS ((section), (yr))
+                   ORDER BY yr DESC NULLS LAST, count(*) DESC, section""")
+    years, sections = [], []
+    for name, year, count, first, last in cur.fetchall():
+        if year is not None:
+            years.append(dict(year=year, count=count, first_day=first.astimezone(IST).date(),
+                              last_day=last.astimezone(IST).date()))
+        elif name and len(sections) < 150:
+            sections.append(dict(name=name, count=count))
+    return dict(years=years, sections=sections)
 
 
 @router.get("/filters")
@@ -199,24 +214,34 @@ async def filters(dataset: str = Query(DEFAULT, pattern=ID)):
     return await query(sections, timeout=CATALOG_SECONDS, dataset=dataset)
 
 
-def search(cur, q, before, last_id, size, section, start, end, grouped, shuffle, avoid):
+def search(cur, q, before, last_id, size, section, start, end, grouped, shuffle, avoid,
+           match="auto", oldest=False):
     if not snapshot(cur)["ready"]:
         raise Unavailable()
+    cur.execute("SET LOCAL statement_timeout='2200ms'")
+    headline = "to_tsvector('simple',a.title) @@ plainto_tsquery('simple',%(q)s)"
+    predicate = {
+        "auto": f"a.id=%(q)s OR {headline}",
+        "headline": headline,
+        "phrase": "to_tsvector('simple',a.title) @@ phraseto_tsquery('simple',%(q)s)",
+        "id": "a.id=%(q)s",
+    }[match] if q else "TRUE"
+    direction, compare = ("ASC", ">") if oldest else ("DESC", "<")
     # Draw across all eligible IDs, fetching the larger evidence only for the winners.
     # Deprioritise the last pick so a single matching article is still selectable.
-    order = "(a.id = %(avoid)s), random()" if shuffle else "a.published DESC, a.id DESC"
+    order = "(a.id = %(avoid)s), random()" if shuffle else f"a.published {direction}, a.id {direction}"
     cur.execute(f"""WITH picks AS (
         SELECT a.id FROM live_pipline_v2.articles a WHERE a.published <= now()
-        AND (%(q)s='' OR a.id=%(q)s OR to_tsvector('simple',a.title) @@ plainto_tsquery('simple',%(q)s))
+        AND ({predicate})
         AND (%(section)s='' OR a.section=%(section)s)
         AND (%(start)s IS NULL OR a.published >= %(start)s)
         AND (%(end)s IS NULL OR a.published < %(end)s)
         AND (%(grouped)s IS NULL OR %(grouped)s = EXISTS (
             SELECT 1 FROM live_pipline_v2.postings p WHERE p.id=a.id AND left(p.key,8)='~v1:c:e:'))
-        AND (%(before)s IS NULL OR (a.published,a.id)<(%(before)s,%(last_id)s))
+        AND (%(before)s IS NULL OR (a.published,a.id){compare}(%(before)s,%(last_id)s))
         ORDER BY {order} LIMIT %(limit)s)
         SELECT id,title,url,section,published,evidence->>'image' AS image
-        FROM picks JOIN live_pipline_v2.articles USING(id) ORDER BY published DESC,id DESC""",
+        FROM picks JOIN live_pipline_v2.articles USING(id) ORDER BY published {direction},id {direction}""",
                 dict(q=q, before=before, last_id=last_id, limit=1 if shuffle else size + 1,
                      section=section, start=start, end=end, grouped=grouped, avoid=avoid))
     cols = [d.name for d in cur.description]
@@ -230,6 +255,8 @@ async def articles(q: str = Query("", max_length=160), before: datetime | None =
                    section: str = Query("", max_length=160), from_day: date | None = None,
                    to_day: date | None = None, grouped: bool | None = None,
                    shuffle: bool = False, avoid: str = Query("", max_length=100),
+                   match: str = Query("auto", pattern="^(auto|headline|phrase|id)$"),
+                   oldest: bool = False,
                    dataset: str = Query(DEFAULT, pattern=ID)):
     if ("\x00" in q + last_id + section + avoid or bool(before) != bool(last_id)
             or (before and (before.tzinfo is None or shuffle))):
@@ -239,21 +266,23 @@ async def articles(q: str = Query("", max_length=160), before: datetime | None =
     start = datetime.combine(from_day, time.min, IST) if from_day else None
     end = datetime.combine(to_day + timedelta(days=1), time.min, IST) if to_day else None
     return await query(search, q.strip(), before, last_id, size, section.strip(),
-                       start, end, grouped, shuffle, avoid, timeout=CATALOG_SECONDS, dataset=dataset)
+                       start, end, grouped, shuffle, avoid, match, oldest,
+                       timeout=CATALOG_SECONDS, dataset=dataset)
 
 
-def lookup(cur, article_id, top_k, controls):
-    return recommend(cur, article_id, top_k, controls=controls, studio=True)
+def lookup(cur, article_id, top_k, controls, archive_wait=False):
+    return recommend(cur, article_id, top_k, controls=controls, studio=True, archive_wait=archive_wait)
 
 
 @router.get("/recommend")
 async def run_live(response: Response, article_id: str = Query(min_length=1, max_length=100),
                    top_k: int = Query(5, ge=1, le=20), controls: Controls = Depends(),
-                   dataset: str = Query(DEFAULT, pattern=ID)):
+                   dataset: str = Query(DEFAULT, pattern=ID), archive_wait: bool = False):
     if not article_id.strip() or "\x00" in article_id:
         raise HTTPException(422, "Invalid article ID")
     with serving("v2c") as sample:
-        result = await query(lookup, article_id.strip(), top_k, controls, dataset=dataset)
+        result = await query(lookup, article_id.strip(), top_k, controls, archive_wait,
+                             timeout=ARCHIVE_SECONDS if archive_wait else None, dataset=dataset)
         sample["count"] = len(result["results"])
     response.headers["Server-Timing"] = ", ".join(
         f"{k};dur={v}" for k, v in result["timing_ms"].items() if k != "total")

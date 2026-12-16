@@ -77,7 +77,13 @@ window.V2C = (() => {
     select(picker.value);
     refresh();
   };
-  const filters = ['section','from_day','to_day','grouped'];
+  const filters = ['match','oldest','section','from_day','to_day','grouped'];
+  const prompts = {headline:'All headline words', phrase:'Words in this order', id:'Article ID, e.g. 1631'};
+  function pairedLive() {
+    const live = document.getElementById('hybrid-lab-dataset-select');
+    const id = 'live_' + datasetId;
+    return [...live.options].some(option => option.value === id) ? id : null;
+  }
   const presets = [
     ['All signals', controls.map(([key]) => key)],
     ['No groups', controls.map(([key]) => key).filter(key => key !== 'clusters')],
@@ -159,6 +165,7 @@ window.V2C = (() => {
     const canRetrieve = keys.some(key => !['context','freshness'].includes(key));
     const busy = !!runRequest || !!searchRequest?.picking;
     el('run').disabled = !info?.ready || !selected || busy || !canRetrieve;
+    el('compare').hidden = !selected || !pairedLive();
     el('random').disabled = !info?.ready || busy;
     el('limit').disabled = !info?.ready;
     if (el('next')) el('next').disabled = busy || !info?.ready || !canRetrieve;
@@ -227,11 +234,26 @@ window.V2C = (() => {
     filterRequest?.abort();
     const controller = filterRequest = new AbortController();
     const select = el('section');
+    const yearSelect = el('year');
     select.replaceChildren(new Option('All sections', ''));
+    yearSelect.replaceChildren(new Option('All years', ''));
+    el('range').textContent = '';
+    for (const field of [el('from_day'), el('to_day')]) field.min = field.max = '';
     try {
-      const {sections} = await api('filters', {signal:controller.signal});
+      const {sections, years = []} = await api('filters', {signal:controller.signal});
       if (controller.signal.aborted) return;
       for (const {name, count} of sections) select.add(new Option(name + ' (' + fmt(count) + ')', name));
+      for (const {year, count} of years) yearSelect.add(new Option(year + ' (' + fmt(count) + ')', year));
+      if (years.length) {
+        const first = years.at(-1).first_day, last = years[0].last_day;
+        for (const field of [el('from_day'), el('to_day')]) {
+          field.min = first;
+          field.max = last;
+        }
+        const day = iso => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB',
+          {day:'numeric', month:'short', year:'numeric', timeZone:'UTC'});
+        el('range').textContent = day(first) + ' – ' + day(last) + ' · IST';
+      }
     } catch {
       if (!controller.signal.aborted) {
         select.options[0].textContent = 'Sections unavailable';
@@ -240,13 +262,23 @@ window.V2C = (() => {
     }
   }
   function clearFilters() {
-    for (const id of ['q', ...filters]) el(id).value = '';
+    for (const id of ['q', 'year', ...filters]) el(id).value = '';
+    el('q').placeholder = 'Headline or article ID';
     el('filter-count').textContent = '';
   }
   async function search(more = false, pick = '') {
     clearTimeout(timer);
     searchRequest?.abort();
     if (!active || embedded || !info?.ready) return;
+    const from = el('from_day'), to = el('to_day');
+    if (!from.validity.valid || !to.validity.valid || (from.value && to.value && from.value > to.value)) {
+      cancelSearch();
+      el('more').hidden = true;
+      el('list').textContent = from.value && to.value && from.value > to.value
+        ? 'Choose an end date on or after the start date.'
+        : 'Choose a date within the archive range above.';
+      return;
+    }
     const controller = searchRequest = new AbortController();
     controller.picking = !!pick;
     enable();
@@ -263,7 +295,7 @@ window.V2C = (() => {
       params.set('last_id', page.id);
     }
     const count = filters.filter(id => el(id).value).length;
-    el('filter-count').textContent = count ? String(count) : '';
+    el('filter-count').textContent = count ? '(' + count + ')' : '';
     const list = el('list');
     list.setAttribute('aria-busy', 'true');
     if (!pick) el('more').hidden = true;
@@ -499,10 +531,12 @@ window.V2C = (() => {
     invalidate();
     const controller = runRequest = new AbortController();
     const params = new URLSearchParams({article_id:selected.id, top_k:el('limit').value});
+    const archive = info.articles >= 100000;
+    if (archive) params.set('archive_wait', 'true');
     for (const [key] of controls) params.set(key, el('signal-' + key).checked);
     root.dataset.running = 'true';
     enable();
-    message('Retrieving and ranking stories…');
+    message(archive ? 'Searching the archive. A cold index can take up to 20 seconds.' : 'Retrieving and ranking stories…');
     const start = performance.now();
     try {
       const data = await api('recommend?' + params, {signal:controller.signal});
@@ -682,10 +716,40 @@ window.V2C = (() => {
     timer = setTimeout(search, 240);
   };
   el('q').onkeydown = event => { if (event.key === 'Escape') cancelSearch(); };
-  el('browse').onclick = () => { el('q').value = ''; search(); };
+  el('browse').onclick = () => { el('q').value = el('oldest').value = ''; search(); };
   el('random').onclick = () => search(false, 'pick');
   el('clear').onclick = () => { clearFilters(); search(); };
-  for (const id of filters) el(id).onchange = () => search();
+  el('year').onchange = () => {
+    const year = el('year').value;
+    const from = el('from_day'), to = el('to_day');
+    from.value = year ? (from.min.startsWith(year) ? from.min : year + '-01-01') : '';
+    to.value = year ? (to.max.startsWith(year) ? to.max : year + '-12-31') : '';
+    search();
+  };
+  for (const id of filters) el(id).onchange = () => {
+    if (id === 'from_day' || id === 'to_day') el('year').value = '';
+    if (id === 'match') el('q').placeholder = prompts[el(id).value] || 'Headline or article ID';
+    search();
+  };
+  el('compare').onclick = async () => {
+    const anchor = selected, target = pairedLive();
+    if (!anchor || !target) return;
+    el('compare').disabled = true;
+    try {
+      const url = '/articles/' + encodeURIComponent(anchor.id) + '?dataset=' + encodeURIComponent(target);
+      const response = await fetch(ConnectionManager.apiBase() + url, {signal:AbortSignal.timeout(8000)});
+      if (!response.ok) throw new Error('Article unavailable');
+      const article = await response.json();
+      if (article.id !== anchor.id || article.title !== anchor.title) throw new Error('Article mismatch');
+      if (active && !embedded && selected === anchor && pairedLive() === target) {
+        window.openArticleRecommendations(target, true, article);
+      }
+    } catch {
+      if (selected === anchor) message('Could not verify this article in the paired Live dataset.', true);
+    } finally {
+      el('compare').disabled = false;
+    }
+  };
   el('more').onclick = () => search(true);
   el('run').onclick = run;
   el('limit').onchange = invalidate;

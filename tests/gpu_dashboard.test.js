@@ -14,6 +14,7 @@ test('V2-C previews an anchor before Run live and keeps builds in Computation', 
   assert.match(html, /id="backend-compute"[\s\S]*id="vc-compute"/);
   const nodes = {}, requests = [];
   const element = () => ({
+    validity: {valid:true}, get options() { return this.children; },
     children: [], value:'', dataset: {}, style: {setProperty() {}}, classList: {remove() {}, toggle() {}},
     set id(key) { nodes[key] = this; },
     set textContent(value) { this.text = value; this.children = []; },
@@ -33,7 +34,7 @@ test('V2-C previews an anchor before Run live and keeps builds in Computation', 
   const articles = ['North','South'].map((title,i) =>
     ({id:String(i + 1), title, published:'2026-12-01', entities:[], event_keys:[]}));
   const sandbox = {
-    window: {}, URL, URLSearchParams, AbortController, performance,
+    window: {}, URL, URLSearchParams, AbortController, AbortSignal, performance,
     document: {getElementById: id => nodes[id], createElement: element, querySelector: element},
     Api:{v2cDatasets:async () => ({datasets:[{id:'city',name:'City', article_count:status.ready ? 2 : 0}]})},
     Option: class {}, ResizeObserver: class { observe() {} }, getComputedStyle: () => ({}), clearTimeout,
@@ -42,7 +43,9 @@ test('V2-C previews an anchor before Run live and keeps builds in Computation', 
       const url = new URL(path, 'https://test.invalid');
       requests.push(url);
       const answers = {
-        status:{...status}, filters:{sections:[]}, articles:{articles},
+        status:{...status}, filters:{sections:[], years:[{
+          year:2026, count:2, first_day:'2026-01-03', last_day:'2026-12-01'
+        }]}, articles:{articles}, '1':articles[0],
         recommend:{source:articles[0], controls:{}, considered:1, rejected:{},
           timing_ms:{dispatch_and_checkout:1,retrieve:2,rank:1,server:4},
           results:[{...articles[1],score:0.7,reasons:{cosine:0.7, days_apart:1, weights:{},
@@ -65,21 +68,44 @@ test('V2-C previews an anchor before Run live and keeps builds in Computation', 
   page.embed(true);
   await settle();
   assert.equal(vc('compute').hidden, false);
-  Object.assign(status, {ready:true, built_at:'2026-12-13', articles:2});
+  Object.assign(status, {ready:true, built_at:'2026-12-13', articles:200000});
   page.activate();
   await settle();
   assert.equal(vc('compute').hidden, true);
   assert.equal(vc('list').children.length, 2);
+  vc('year').value = '2026';
+  vc('year').onchange();
+  await settle();
+  assert.equal(requests.at(-1).searchParams.get('from_day'), '2026-01-03');
+  assert.equal(requests.at(-1).searchParams.get('to_day'), '2026-12-01');
+  const count = requests.length;
+  vc('from_day').value = '2026-12-02';
+  vc('from_day').onchange();
+  assert.equal(requests.length, count);
+  assert.match(vc('list').textContent, /end date/);
+  vc('clear').onclick();
+  await settle();
+  assert.equal(requests.at(-1).searchParams.has('to_day'), false);
   vc('list').children[0].onclick();
   assert.equal(vc('source').children[1].children[1].textContent, 'North');
   assert.equal(vc('list').children[0]['aria-pressed'], 'true');
   assert.equal(vc('run').disabled, false);
+  assert.equal(vc('compare').hidden, true);
+  nodes['hybrid-lab-dataset-select'].append({value:'live_city'});
+  vc('list').children[0].onclick();
+  assert.equal(vc('compare').hidden, false);
+  let target;
+  sandbox.window.openArticleRecommendations = (...args) => { target = args; };
+  await vc('compare').onclick();
+  assert.deepEqual(target, ['live_city', true, articles[0]]);
+  assert.equal(requests.at(-1).searchParams.get('dataset'), 'live_city');
   assert.equal(requests.some(r => r.pathname.endsWith('/recommend')), false);
   await vc('run').onclick();
   const request = requests.at(-1);
   assert.equal(request.pathname, '/api/v2c/recommend');
   assert.equal(request.searchParams.get('dataset'), 'city');
   assert.equal(request.searchParams.get('article_id'), '1');
+  assert.equal(request.searchParams.get('archive_wait'), 'true');
   assert.equal(request.searchParams.get('top_k'), '5');
   assert.equal(vc('message').textContent, '');
   assert.equal(vc('results').children.at(-1).className, 'vc-box vc-card');

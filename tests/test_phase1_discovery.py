@@ -95,6 +95,15 @@ def test_live_confidence_sort_never_joins_missing_recommendation_table(discovery
     assert response.json()["total"] == 3
 
 
+def test_anchor_id_respects_dataset_and_dates(discovery_datasets):
+    cached, live = discovery_datasets
+    params = dict(dataset=live["id"], article_id="l-a", date_from="2024-06-10", date_to="2024-06-10")
+    data = client.get("/api/articles", params=params).json()
+    assert data["total"] == 1 and data["articles"][0]["id"] == "l-a"
+    assert client.get("/api/articles", params=dict(params, dataset=cached["id"])).json()["total"] == 0
+    assert client.get("/api/articles", params=dict(params, article_id="l-b")).json()["total"] == 0
+
+
 def test_invalid_date_range_is_rejected(discovery_datasets):
     cached, _ = discovery_datasets
     response = client.get("/api/articles", params={

@@ -60,7 +60,7 @@ For two CSVs, see [parallel V2-C setup](../deploy/README.md#run-two-v2-c-files-a
 
 Managed direct Kaggle jobs on worker A with `NEWSREC_KAGGLE_V2C_CHECKPOINTS=1` save changes to RDS every 10,000 CSV rows and flush the final partial block. Computation shows confirmed **checkpointed** rows separately. A stopped job can lose unfinished work and any save still in flight. Retry the identical CSV in the same database within seven days. **Reused from RDS** counts matching rows that skipped inference. Grouping and index checks run again before publication. See [managed direct recovery](../deploy/README.md#check-v2-c-access-before-using-a-gpu) for access and cleanup.
 
-1. Choose a section, inclusive publication dates in IST or event group membership. Combine them with headline words or an ID. **Latest** clears the query while retaining the filters. The section counts cover all published articles in each listed section. These criteria select the source only.
+1. Choose a publication year or inclusive dates in IST, a section and event group membership. The year fills the available date range and editing either date clears the year selection. Search by all headline words, an ordered headline phrase or exact ID. **Headline or ID** checks both. **Oldest first** reverses chronological paging. **Latest** clears the query and restores newest first, keeping the other filters. **Reset filters** clears the selection criteria. Year and section counts cover the published archive. These criteria select the source only.
 2. **Random** selects a published source across all matches, including stories beyond the first page. It skips the current story when possible. **Pick & run** also requests recommendations with the current switches and limit.
 3. Try **All signals** and **No groups** on the same article to check how event groups affect the results. **Vector retrieval** and **Headline retrieval** each enable just one retrieval switch. The core score and safety checks still apply. Enable at least one retrieval switch before running.
 4. Expand **Ranking evidence** for one card or use **Show evidence** for the whole list. Rate matches **Relevant**, **Partial** or **Off topic**. Click a rating again to clear it. The review bar keeps the source, rated count, request time and next random run available while scrolling. The 500 ms target covers the recommendation request through JSON parsing. Source selection and image loads are separate.
@@ -71,6 +71,10 @@ Managed direct Kaggle jobs on worker A with `NEWSREC_KAGGLE_V2C_CHECKPOINTS=1` s
 GET `/api/v2c/filters` lists the 150 largest nonempty sections by published article count. GET `/api/v2c/articles` accepts `q`, `section`, `from_day`, `to_day`, `grouped`, `size` and an optional cursor pair `before`, `last_id`. Send `shuffle=true` without a cursor to pick one source. Optionally set `avoid` to the current ID.
 
 GET `/api/v2c/recommend` accepts `article_id`, `top_k` from 1 to 20 and the eight Boolean options below. All default to on. Reset restores all switches and five results. Changes stay in this tab until reset or reload. They never rewrite vectors or other users' settings.
+
+For archives with at least 100,000 articles the dashboard requests `archive_wait=true` on this endpoint. The request can wait up to 20 seconds for a cold index, with an 18-second SQL limit. Ranking, the 500 ms target and the shared concurrency limit stay the same. Omitting this option keeps the 450 ms request and 350 ms SQL limits. The generic V2 API has no archive option.
+
+To compare an anchor, choose a V2-C database that has a corresponding Live dataset named `live_<V2-C ID>` by ID. Select a story, then choose **Open same article in Live**. The dashboard checks the ID and headline before opening the Live tab. Run Live there. Both datasets have independent snapshots. Subsequent imports into one do not update the other.
 
 | Switch | Effect when enabled |
 | --- | --- |

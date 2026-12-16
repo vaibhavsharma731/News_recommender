@@ -672,18 +672,24 @@
                 <input type="search" id="vc-q" autocomplete="off" maxlength="160" aria-label="Search V2-C by headline or ID" placeholder="Headline or article ID"/>
                 <button type="submit">Search</button>
               </form>
-              <details class="vc-filter-panel">
-                <summary>Filters <span id="vc-filter-count"></span></summary>
-                <div class="vc-filters">
+              <div class="vc-filters">
+                <label>Search in<select id="vc-match">
+                  <option value="">Headline or ID</option><option value="headline">Headline · all words</option>
+                  <option value="phrase">Headline · phrase</option><option value="id">Exact article ID</option>
+                </select></label>
+                <label>Order<select id="vc-oldest">
+                  <option value="">Newest first</option><option value="true">Oldest first</option>
+                </select></label>
+                <label>Publication year<select id="vc-year"><option value="">All years</option></select></label>
                 <label>Section<select id="vc-section"><option value="">All sections</option></select></label>
                 <label>From · IST<input type="date" id="vc-from_day"></label>
                 <label>Through · IST<input type="date" id="vc-to_day"></label>
                 <label>Event group<select id="vc-grouped">
                   <option value="">Any article</option><option value="true">Grouped</option><option value="false">Ungrouped</option>
                 </select></label>
+                <button type="button" class="vc-link" id="vc-clear">Reset filters <span id="vc-filter-count"></span></button>
               </div>
-                <div class="vc-row vc-filter-note"><span>Anchor articles only</span><button type="button" class="vc-link" id="vc-clear">Clear filters</button></div>
-              </details>
+              <p id="vc-range" class="vc-filter-note"></p>
               <div id="vc-options">
                 <div id="vc-list" aria-label="Article matches" aria-live="polite">Checking articles…</div>
                 <button id="vc-more" class="vc-link" type="button" hidden>Show more articles ↓</button>
@@ -696,6 +702,7 @@
                 <button type="button" id="vc-change" class="vc-link">Choose article ↑</button>
               </div>
               <div id="vc-source" aria-live="polite"></div>
+              <button type="button" class="vc-link" id="vc-compare" hidden>Open same article in Live →</button>
               <div class="vc-actions">
                 <label for="vc-limit">Results</label>
                 <select id="vc-limit"><option>3</option><option selected>5</option><option>10</option><option>20</option></select>

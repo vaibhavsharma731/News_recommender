@@ -581,6 +581,7 @@ def get_articles(
     date_from: Optional[date_type] = Query(None),
     date_to: Optional[date_type] = Query(None),
     dataset: str = Query("default"),
+    article_id: str = Query("", max_length=100, pattern=r"^[^\x00]*$"),
 ):
     """Return a paginated list of articles from PostgreSQL."""
     m_ver = pipeline.lower()
@@ -600,7 +601,7 @@ def get_articles(
             total = ArticleRepository.count_articles(
                 db, model_version=m_ver, section=section or None, subsection=subsection or None,
                 search=search_term, year=year, title=title.strip(),
-                date_from=range_start, date_to=range_end, year_zone=year_zone,
+                date_from=range_start, date_to=range_end, year_zone=year_zone, article_id=article_id.strip(),
             )
             if total == 0:
                 return {
@@ -617,7 +618,7 @@ def get_articles(
                 arts = ArticleRepository.list_articles_ranked_by_confidence(
                     db, limit=per_page, offset=start, section=section or None, model_version=m_ver,
                     subsection=subsection or None, search=search_term, year=year, title=title.strip(),
-                    date_from=range_start, date_to=range_end, year_zone=year_zone,
+                    date_from=range_start, date_to=range_end, year_zone=year_zone, article_id=article_id.strip(),
                 )
             else:
                 arts = ArticleRepository.list_articles(
@@ -625,7 +626,7 @@ def get_articles(
                     subsection=subsection or None, search=search_term, model_version=m_ver, year=year,
                     title=title.strip(), random_order=(sort == "random"),
                     sort="oldest" if sort == "oldest" else "newest",
-                    date_from=range_start, date_to=range_end, year_zone=year_zone,
+                    date_from=range_start, date_to=range_end, year_zone=year_zone, article_id=article_id.strip(),
                 )
             return {
                 "total": total,

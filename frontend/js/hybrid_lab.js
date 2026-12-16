@@ -358,7 +358,7 @@ const HybridLab = (() => {
         byId('live-source-box').scrollIntoView({block: 'start'});
         byId('live-run').focus({preventScroll: true});
       }
-    }, () => selectArticle(null), {collapsibleFilters: true});
+    }, () => selectArticle(null), {anchorFilters: true});
     byId('live-change').addEventListener('click', () => browser.querySelector('.archive-search').focus());
 
     byId('live-run').addEventListener('click', run);

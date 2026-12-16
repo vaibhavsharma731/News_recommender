@@ -44,6 +44,11 @@ def test_hosted_catalog_deadlines_do_not_extend_live_ranking(monkeypatch):
         assert budgets[op] == pytest.approx(studio.CATALOG_SECONDS, abs=.01)
     assert budgets[studio.lookup] == pytest.approx(routes.LOOKUP_SECONDS, abs=.01)
     assert routes.LOOKUP_SECONDS < .5 < studio.CATALOG_SECONDS
+    with TestClient(app) as client:
+        assert client.get("/api/v2c/recommend?article_id=1&archive_wait=true").status_code == 200
+        assert budgets[studio.lookup] == pytest.approx(studio.ARCHIVE_SECONDS, abs=.01)
+        assert client.get("/api/v2c/recommend?article_id=1").status_code == 200
+        assert budgets[studio.lookup] == pytest.approx(routes.LOOKUP_SECONDS, abs=.01)
 
 
 @pytest.mark.parametrize("url", ["javascript:alert(1)", "https://x@host", "data:text/plain,foo",
@@ -481,7 +486,22 @@ def test_atomic_build_and_studio(local, tmp_path, monkeypatch):
         before=article["published"], last_id="002", q="chennai")).json()
     assert not next_page["more"] and next_page["articles"][0]["id"] == "001"
     assert client.get("/api/v2c/articles?q=001").json()["articles"][0]["id"] == "001"
-    assert client.get("/api/v2c/filters").json()["sections"] == [{"name": "City", "count": 2}]
+    filters = client.get("/api/v2c/filters").json()
+    assert filters["sections"] == [{"name": "City", "count": 2}]
+    assert filters["years"] == [dict(year=2025, count=2, first_day="2025-03-05", last_day="2025-03-05")]
+    def ids(**params):
+        resp = client.get("/api/v2c/articles", params=params)
+        assert resp.status_code == 200
+        return [item["id"] for item in resp.json()["articles"]]
+    assert ids(q="Chennai road", match="headline") == ["002", "001"]
+    assert ids(q="Chennai road", match="phrase") == []
+    assert ids(q="council approves", match="phrase") == ["001"]
+    assert ids(q="001", match="id", from_day="2025-03-05", to_day="2025-03-05") == ["001"]
+    assert ids(q="Chennai", match="id") == []
+    assert ids(q="001", match="headline") == []
+    assert ids(oldest=True, size=1) == ["001"]
+    assert ids(oldest=True, before=page["articles"][0]["published"], last_id="001") == ["002"]
+    assert client.get("/api/v2c/articles?match=unknown").status_code == 422
     pick = dict(shuffle=True, section="City", grouped=True, avoid="002",
                 from_day="2025-03-05", to_day="2025-03-05")
 

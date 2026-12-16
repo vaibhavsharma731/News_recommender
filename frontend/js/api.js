@@ -259,13 +259,14 @@ const Api = (() => {
   /** Paginated article list */
   async function articles({
     page = 1, perPage = 20, section = '', subsection = '', sort = 'date', pipeline = '',
-    search = '', title = '', year = '', dateFrom = '', dateTo = '', dataset = null,
+    search = '', title = '', year = '', dateFrom = '', dateTo = '', dataset = null, articleId = '',
   } = {}) {
     const pl = pipeline || (typeof State !== 'undefined' ? State.get().modelVersion : '384d') || '384d';
     const ds = dataset || (typeof State !== 'undefined' ? State.get().activeDataset : 'default') || 'default';
     const params = new URLSearchParams({ page, per_page: perPage, section, subsection, sort, pipeline: pl, dataset: ds });
     if (search) params.append('search', search);
     if (title) params.append('title', title);
+    if (articleId) params.append('article_id', articleId);
     if (year) params.append('year', year);
     if (dateFrom) params.append('date_from', dateFrom);
     if (dateTo) params.append('date_to', dateTo);

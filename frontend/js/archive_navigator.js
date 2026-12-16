@@ -14,6 +14,14 @@ function createDiscoveryFilters(container, onChange = () => {}, options = {}) {
     <label>Subsection<select class="select-input discovery-subsection"><option value="">All subsections</option></select></label>
     <label>Publication year<select class="select-input discovery-year"><option value="">All years</option></select></label>
     <label>Order<select class="select-input discovery-sort"></select></label>
+    ${options.anchorFilters ? `
+    <label>From · IST<input type="date" class="select-input discovery-from"></label>
+    <label>Through · IST<input type="date" class="select-input discovery-through"></label>
+    <label>Search in<select class="select-input discovery-match">
+      <option value="search">Headline + description</option>
+      <option value="title">Headline only</option>
+      <option value="articleId">Exact article ID</option>
+    </select></label>` : ''}
     <button type="button" class="btn btn-secondary discovery-clear">Clear filters</button>
     <p class="discovery-validation" role="alert"></p>`;
 
@@ -21,6 +29,9 @@ function createDiscoveryFilters(container, onChange = () => {}, options = {}) {
   const subsection = container.querySelector('.discovery-subsection');
   const year = container.querySelector('.discovery-year');
   const sort = container.querySelector('.discovery-sort');
+  const from = container.querySelector('.discovery-from');
+  const to = container.querySelector('.discovery-through');
+  const match = container.querySelector('.discovery-match');
   const clear = container.querySelector('.discovery-clear');
   const validation = container.querySelector('.discovery-validation');
   sort.replaceChildren(...sortOptions.map(([value, label]) => new Option(label, value)));
@@ -35,9 +46,15 @@ function createDiscoveryFilters(container, onChange = () => {}, options = {}) {
     subsection: subsection.value,
     year: year.value,
     sort: sort.value,
+    ...(match && {dateFrom:from.value, dateTo:to.value, match:match.value}),
   });
 
   function valid() {
+    if (from && (!from.validity.valid || !to.validity.valid || (from.value && to.value && from.value > to.value))) {
+      validation.textContent = 'Choose a valid date range with the end on or after the start.';
+      container.classList.add('has-error');
+      return false;
+    }
     validation.textContent = '';
     container.classList.remove('has-error');
     return true;
@@ -61,12 +78,26 @@ function createDiscoveryFilters(container, onChange = () => {}, options = {}) {
 
   section.addEventListener('change', () => { updateSubsections(''); emit(); });
   subsection.addEventListener('change', emit);
-  year.addEventListener('change', emit);
+  year.addEventListener('change', () => {
+    if (from) from.value = to.value = '';
+    emit();
+  });
+  for (const input of [from, to]) input?.addEventListener('change', () => {
+    year.value = '';
+    emit();
+  });
+  match?.addEventListener('change', emit);
+  function resetAnchorFilters() {
+    if (!match) return;
+    from.value = to.value = '';
+    match.value = 'search';
+  }
   sort.addEventListener('change', emit);
   clear.addEventListener('click', () => {
     section.value = '';
     updateSubsections('');
     year.value = '';
+    resetAnchorFilters();
     sort.value = defaultSort;
     emit();
   });
@@ -79,6 +110,7 @@ function createDiscoveryFilters(container, onChange = () => {}, options = {}) {
     const previous = preserve ? state() : {section: '', subsection: '', year: '', sort: defaultSort};
     for (const control of [section, subsection, year]) control.disabled = true;
     if (!preserve) {
+      resetAnchorFilters();
       year.value = '';
       sort.value = defaultSort;
     }
@@ -134,7 +166,7 @@ function createDiscoveryFilters(container, onChange = () => {}, options = {}) {
 /** One paginated archive picker per reader pipeline. */
 function createArchivePicker(container, onSelect, onFilterChange = () => {}, options = {}) {
   container.innerHTML = `
-    <label class="archive-title-search">Search title or description
+    <label class="archive-title-search">${options.anchorFilters ? 'Find an anchor article' : 'Search title or description'}
       <input type="search" class="select-input archive-search" placeholder="Find an article" autocomplete="off">
     </label>
     <div class="archive-discovery"></div>
@@ -174,11 +206,13 @@ function createArchivePicker(container, onSelect, onFilterChange = () => {}, opt
   }
 
   async function load() {
+    if (!controls.isValid()) return clearList('Check the publication dates above.');
     clearList('Loading articles…');
     const token = request;
     try {
+      const {match = 'search', ...criteria} = controls.get();
       const data = await Api.articles({
-        dataset, page, perPage: pageSize, search: search.value.trim(), ...controls.get(),
+        dataset, page, perPage: pageSize, [match]: search.value.trim(), ...criteria,
       });
       if (token !== request) return;
       if (data.error) throw new Error(data.error);
@@ -236,7 +270,16 @@ function createArchivePicker(container, onSelect, onFilterChange = () => {}, opt
     selectedId = null;
     onFilterChange();
     if (dataset) load();
-  }, {defaultSort: 'newest', yearOnly: options.yearOnly, allowConfidence: options.allowConfidence === true});
+  }, {defaultSort: 'newest', yearOnly: options.yearOnly, allowConfidence: options.allowConfidence === true,
+      anchorFilters: options.anchorFilters});
+  if (options.anchorFilters) {
+    filters.addEventListener('change', () => {
+      if (!controls.isValid()) {
+        onFilterChange();
+        clearList('Check the publication dates above.');
+      }
+    });
+  }
 
   async function setDataset(id, force = false) {
     if (dataset === id && !force) return;
