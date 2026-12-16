@@ -46,33 +46,6 @@
   margin-bottom: 16px;
 }
 
-.home-search-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 5px 6px 5px 12px;
-  background: var(--surface-paper);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-  margin-bottom: 16px;
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
-}
-.home-search-bar:focus-within {
-  border-color: var(--accent-primary);
-  box-shadow: 0 0 0 2px rgba(52, 89, 199, 0.14);
-}
-.home-search-bar svg { color: var(--ink-muted); flex-shrink: 0; }
-.home-search-bar input {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  background: transparent;
-  font-size: 0.94rem;
-  color: var(--ink-primary);
-  padding: 5px 0;
-}
-.home-search-bar input::placeholder { color: var(--ink-muted); }
-
 /* 4 Task Shortcuts */
 .home-shortcuts-grid {
   display: grid;

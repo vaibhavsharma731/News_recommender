@@ -135,13 +135,14 @@ to one replica. See [Precompute performance](../docs/PRECOMPUTE_PERFORMANCE.md) 
 
 ## Live pipeline
 
-The live worker serves BGE embeddings and GLiNER entity extraction. The
-API retrieves candidates with PostgreSQL text search and vector similarity,
-then ranks them with story evidence, editorial boosts and stored entities.
+The Live worker provides BGE embeddings only. The API uses PostgreSQL
+text search and vector similarity, then ranks candidates with story evidence
+and editorial boosts. GLiNER and XGBoost are disabled for Live. Use the
+separate Live V2-C notebook for imports that need entity extraction.
 
-### T4x2 setup
+### GPU setup
 
-1. New Kaggle notebook, **Accelerator: GPU T4 x2**, Internet **on**.
+1. Create a Kaggle notebook with a GPU and turn Internet on.
 2. Add a secret `WORKER_TOKEN` (Kaggle → Add-ons → Secrets) and paste the same
    value into the backend environment as `REMOTE_MODEL_TOKEN`. Requests without
    the `X-Worker-Token` header are rejected with 401. `/health` stays open for
@@ -150,16 +151,7 @@ then ranks them with story evidence, editorial boosts and stored entities.
    and run all cells. The last cell starts the tunnel and prints the public URL.
 4. In Admin, connect that URL as **Live worker**.
 
-Device layout is automatic:
-
-| Runtime | BGE | GLiNER |
-| --- | --- | --- |
-| T4 x2 | `cuda:0` | `cuda:1` |
-| T4 x1 | `cuda:0` | `cuda:0` (serialised, shared lock) |
-| CPU | `cpu` | `cpu` (serialised) |
-
-With two GPUs the `/process` endpoint runs embedding and extraction
-concurrently on separate devices; with one GPU they are serialised by a lock.
+The worker uses `cuda:0` when available and falls back to CPU.
 Mixed precision is opt-in (`WORKER_FP16=1`) and only enabled after an
 embedding-consistency check passes. OOM errors automatically halve the batch
 and retry.
@@ -170,19 +162,18 @@ and retry.
 | --- | --- | --- |
 | `GET /health` | open | liveness, devices, models, VRAM summary |
 | `POST /embed` | token | BGE embeddings (unchanged contract) |
-| `POST /extract_entities` | token | GLiNER extraction (ingestion only) |
-| `POST /process` | token | combined embed + extract |
+| `POST /extract_entities` | token | HTTP 410 on the Live worker |
+| `POST /process` | token | BGE embeddings only. Requests with `entities=true` return HTTP 410 |
 | `GET /stats` | token | request/batch counters, OOM and retry counts |
 | `GET /diagnostics` | token | per-device VRAM, benchmark history |
-| `POST /benchmark` | token | BGE 64/128/256 and GLiNER 16/32/64/128 sweep |
+| `POST /benchmark` | token | BGE 64/128/256 sweep |
 | `POST /cancel` / `/reset_cancel` | token | cooperative cancellation for a running batch |
 
-Run the benchmark once after startup and choose the batch sizes it reports as
-fastest for your text lengths; the defaults are conservative, not tuned.
+Run the benchmark after startup and choose the fastest batch size for your text lengths.
 
 ### Ingestion options the worker honors
 
-- `WORKER_EMBED_BATCH` (default 128), `WORKER_ENTITY_BATCH` (default 32)
+- `WORKER_EMBED_BATCH` (default 128)
 - `WORKER_MAX_TEXTS` (default 512) request cap
 - `WORKER_MAX_CONCURRENT` (default 2) bounded request concurrency
 - `WORKER_FP16=1` to allow the consistency-checked fp16 path
@@ -190,16 +181,13 @@ fastest for your text lengths; the defaults are conservative, not tuned.
 The backend uses persistent HTTP sessions with bounded concurrency, retries
 with backoff, and never logs credentials or full request bodies.
 
-### Backend environment variables (Live vs Precompute)
+### Live backend batch size
 
-- `NEWSREC_LIVE_HTTP_BATCH` (default `64`): Articles per HTTP `/process` or `/extract_entities` request (benchmark `32`, `64`, `128`, `256`).
-- `NEWSREC_ENTITY_MICROBATCH` (default `32`): GLiNER GPU microbatch inside the worker.
-- `NEWSREC_LIVE_ENTITY_CPU_FALLBACK` (default `0`): Keep `0` in production so worker downtime pauses/marks batches for resumption instead of moving thousands of articles onto Render CPU.
-- `NEWSREC_LIVE_ENTITY_RANK` defaults to `1` for typed entity adjustments on Live article requests.
+`NEWSREC_LIVE_HTTP_BATCH` defaults to 64 articles per embedding batch.
 
 ### Render CPU for live inference
 
-On a Render instance sized to hold BGE and GLiNER in memory together, set
+On a Render instance sized to hold BGE in memory, set
 `NEWSREC_LIVE_BACKEND=cpu`, use `bash deploy/install-render.sh` as the build
 command, and rebuild. This installs CPU PyTorch and the live model dependencies.
 The live pipeline ignores saved tunnel URLs in this mode. Precompute retains

@@ -21,15 +21,7 @@ def notebook():
     replacements = [
         ('DASH_ROLE = "live"', 'DASH_ROLE = "v2c"'),
         ("NewsRec live worker notebook source.", "NewsRec Live V2-C worker."),
-        ("ranking runs on the API using PostgreSQL search", "ranking runs on the V2-C API"),
-        ('''try:
-    import gliner  # noqa: F401
-    import sentencepiece  # noqa: F401
-except Exception:
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "--upgrade",
-                           "gliner==0.2.30", "sentencepiece", "protobuf"])''',
-         '''subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "--upgrade",
-                       "gliner==0.2.30", "sentencepiece", "protobuf"])'''),
+        ("ENABLE_ENTITIES = False", "ENABLE_ENTITIES = True"),
         ("return m.batch_predict_entities(", "return m.inference("),
         ("CUDA = torch.cuda.is_available()", '''TOKEN = TOKEN.strip()
 if not TOKEN:

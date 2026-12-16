@@ -5,6 +5,7 @@ import os
 from datetime import date, datetime, time, timedelta, timezone
 from time import monotonic
 
+import numpy as np
 import psycopg2
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.exc import SQLAlchemyError
@@ -17,6 +18,7 @@ from db.connection import engine
 from monitoring.activity import serving
 from . import VERSION
 from .build import worker_url
+from .clustering import affinity, anchor, group_key
 from .controls import Controls
 from .ingestion import cursor, recipe, writer
 from .jobs import current_job, start_job
@@ -270,6 +272,64 @@ async def articles(q: str = Query("", max_length=160), before: datetime | None =
 
 def lookup(cur, article_id, top_k, controls, archive_wait=False):
     return recommend(cur, article_id, top_k, controls=controls, studio=True, archive_wait=archive_wait)
+
+
+def explain_event(cur, article_id, match_id, generation):
+    """Check both memberships and the original report in one published snapshot."""
+    cur.execute(f"""
+        SET LOCAL statement_timeout='5s';
+        WITH shared AS (
+            SELECT p.key FROM live_pipline_v2.postings p
+            JOIN live_pipline_v2.postings m ON m.key=p.key
+            WHERE p.id=%(article)s AND m.id=%(match)s AND left(p.key,8)='~v1:c:e:'
+            AND p.published<=now() AND m.published<=now()
+        ), first_report AS (
+            SELECT p.key,p.id FROM live_pipline_v2.postings p JOIN shared s USING(key)
+            WHERE p.published<=now() ORDER BY p.published,p.id COLLATE "C" LIMIT 1
+        )
+        SELECT f.key, f.id, a.id, a.title, a.published, a.evidence,
+               substring(vector_send(a.embedding) FROM 5)
+        FROM first_report f JOIN live_pipline_v2.articles a
+          ON a.id IN (f.id,%(article)s,%(match)s)
+        CROSS JOIN live_pipline_v2.state st CROSS JOIN ({READY}) gate
+        WHERE a.published<=now() AND gate.ok AND st.singleton AND st.recipe=%(recipe)s
+          AND st.snapshot->>'mode'='c' AND st.snapshot->>'built_at'=%(generation)s
+    """, dict(article=article_id, match=match_id, version=VERSION,
+              recipe=recipe(), generation=generation))
+    rows = {}
+    for key, root_id, aid, title, published, features, binary in cur.fetchall():
+        vector = np.frombuffer(binary, dtype=">f4").astype(np.float32)
+        vector /= np.linalg.norm(vector)
+        rows[aid] = dict(id=aid, title=title, published=published, evidence=features, vector=vector)
+    if (not rows or not {root_id, article_id, match_id} <= rows.keys()
+            or key != group_key(root_id, "c", "e")):
+        raise HTTPException(409, "The published event could not be verified. Run live again.")
+    first = rows[root_id]
+    root = anchor(first, first["vector"], "c", "e")
+    comparisons = []
+    for aid in (article_id, match_id):
+        if aid == root_id:
+            continue
+        row = rows[aid]
+        detail = {"id": aid}
+        # Recompute against the original report, never against an arbitrary
+        # pair of siblings. The postings, not this replay, prove membership.
+        if not affinity(row, row["vector"], root, "e", evidence=detail):
+            detail = {"id": aid, "unverified": True}
+        comparisons.append(detail)
+    return {"root": {"id": root_id, "title": first["title"], "published": root.published},
+            "comparisons": comparisons}
+
+
+@router.get("/event-evidence")
+async def event_evidence(article_id: str = Query(min_length=1, max_length=100),
+                         match_id: str = Query(min_length=1, max_length=100),
+                         generation: str = Query(min_length=1, max_length=64),
+                         dataset: str = Query(DEFAULT, pattern=ID)):
+    if article_id == match_id or any("\x00" in s for s in (article_id, match_id, generation)):
+        raise HTTPException(422, "Choose two different published articles")
+    return await query(explain_event, article_id, match_id, generation,
+                       timeout=CATALOG_SECONDS, dataset=dataset)
 
 
 @router.get("/recommend")

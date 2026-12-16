@@ -17,7 +17,7 @@ For interrupted managed direct V2-C imports, trace `NEWSREC_KAGGLE_V2C_CHECKPOIN
 
 On the laptop and Render, Recommend opens saved matches, Live opens the registered Live dataset, and Live V2-C uses a separate database. Start at `setAppRole` in `frontend/js/app.js`. For Live ranking and timing follow `frontend/js/hybrid_lab.js`. Data imports stay in Computation.
 
-For the Overview architecture maps on both backends, follow `#pipeline-walkthrough`, `PipelineGuide.mount` in `frontend/js/pipeline_guide.js` and the [operator controls](references/features.md#operator-controls). Each connected diagram explains a default article path. Use Monitoring for current job counts.
+For the Overview architecture maps on both backends, follow `#pipeline-walkthrough`, `PipelineGuide.mount` in `frontend/js/pipeline_guide.js` and the [operator controls](references/features.md#operator-controls). The grouped diagrams explain each pipeline’s default article path. Play walkthrough reveals and explains each step. Live uses BGE without GLiNER or XGBoost. The separate Live V2-C worker still extracts entities. Use Monitoring for current job counts.
 
 For Monitoring activity, trace `frontend/js/activity.js` through `api/monitoring_routes.py` to `api/gpu_routes.py` and `monitoring/activity.py`. For article counts follow the active dataset to `/api/v2c/status` in `live_pipline_v2/studio.py`. Check the notebook connection, compute job and recommendation counters separately. `frontend/js/monitoring.js` handles server readings, storage, response times and execution details. For named Live V2-C databases check `frontend/js/admin.js`, `live_pipline_v2/datasets.py` and `can_initialize` in `live_pipline_v2/studio.py`. Trace the dataset ID from the picker to publication and evaluation.
 
@@ -36,13 +36,15 @@ Run the bundled Python 3 script from the skill directory or use its absolute pat
 
 ~~~powershell
 python plugins/newsrec-context/skills/newsrec-guide/scripts/lookup.py --find retrieve_live_story_candidates
-python plugins/newsrec-context/skills/newsrec-guide/scripts/lookup.py --find NEWSREC_LIVE_ENTITY_RANK
+python plugins/newsrec-context/skills/newsrec-guide/scripts/lookup.py --find live_feature_settings
 python plugins/newsrec-context/skills/newsrec-guide/scripts/lookup.py --files archive
 ~~~
 
 Search for a literal function, API suffix, flag, selector or filename. Notebook hits show cell and cell-relative line. For a natural-language question choose terms from the maps first. For router endpoints use the decorator suffix, e.g. /upload-live-csv. The lookup returns locations only. It searches the working tree including local edits and ignored project scripts. Application code, notebook cells and tests are searchable. Runtime settings files, binary artifacts, data records and research outputs are indexed by path. Add --all-files to a filename lookup to include dependency and cache paths.
 
 The lookup prefers an explicit --root, then the current checkout, NEWSREC_ROOT, the plugin source checkout, and the original laptop checkout. If several copies exist, use --root to select the intended one. When the checkout is unavailable, consult the bundled file catalog.
+
+To explain a Live V2-C match, open **Ranking evidence**. For **Same event** cards use **Why were these grouped?**. Trace `explainMatch` and `groupProof` in `frontend/js/v2c.js` to `explain_event` in `live_pipline_v2/studio.py` and the [feature guide](references/features.md).
 
 ## Maintaining the guide
 

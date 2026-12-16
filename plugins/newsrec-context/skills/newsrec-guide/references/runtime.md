@@ -1,5 +1,21 @@
 # Runtime observations and evidence
 
+## 17 December 2026 — V2-C evidence checks on the laptop
+
+In disposable PostgreSQL databases, 21 Studio tests and 44 generic V2 tests passed. The new cases check stored GLiNER matches, group members linked through a third report, stale generations and missing records. At this check GitHub and Render still pointed to `5ec8683` on `feature/newsrec-trays-worker`.
+
+All 36 Live process and entity regression tests passed with the offline research artifact included in the test copy. In headless Chrome a synthetic recommendation showed the off, no-match and matching states. Only the group button fetched comparisons. The desktop card and a 390-pixel frame both passed the interaction and width checks.
+
+## 17 December 2026 — Live import checks on the laptop
+
+- Local CPU tests covered CSV upload and Live preprocessing in disposable PostgreSQL databases. New imports leave extraction status empty. Changing the input of a historical extraction clears those records without scheduling another job. The stored text comparison is limited to articles with archived metadata.
+
+## 16 December 2026 — local Live, Overview and V2-C changes
+
+- Before this change, a Render article request for `1401904` in `live_paired_200k` reported 59 adjustments using stored entities. XGBoost had already been retired. The local checkout now skips extraction and entity ranking on Live. Local regression tests cover legacy overrides, the disabled backfill route and worker separation. Deployment and post-change Render verification are outstanding.
+- In headless Chrome with stubbed data, checked automatic step progression on desktop, pause, single steps, detail view, switching maps and returning to the full map. At 375 pixels wide the active step stayed below the controls. The walkthrough has its own timer and never starts a recommendation job.
+- On the laptop's 200,000-article `v2c_local` database, 48 paired warm retrieval and ranking measurements across 12 anchors gave median 8.32 ms before and 7.42 ms with neighbor reuse. Ranked results and candidate counts matched in the sample, including separate cutoff and vector-disabled checks. The timings exclude network and browser work. Missing neighbors and changed snapshots require a fresh vector search.
+
 ## Render anchor filters and paired RDS archives, 16 December 2026
 
 Render marked `d4608d2` live at 15:53 IST on `News_recommender` from `feature/newsrec-trays-worker`. Monitoring showed no running imports before the deployment. The hosted HTML, V2-C and archive picker scripts and V2-C stylesheet matched Git. The default V2-C dataset was empty. Choose **Paired archive · 200k** in **Live V2-C**. Its ID is `paired_200k`. The separate Live copy uses `live_paired_200k`. Use **Open same article in Live** after choosing a V2-C anchor. Later uploads and event refreshes in one dataset do not update the other.

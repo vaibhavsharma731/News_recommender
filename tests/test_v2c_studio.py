@@ -467,6 +467,64 @@ def test_corpus_setup_is_guarded_and_non_destructive(local, monkeypatch):
     assert not client.get("/api/v2c/status").json()["compatible"]
 
 
+def test_neighbor_reuse_expires_when_a_new_snapshot_is_published(local, tmp_path):
+    engine, client, _ = local
+    path = tmp_path / "stories.csv"
+    path.write_text(CSV)
+    build.build_c(engine, path)
+    # Disable the other retrieval branches so a stale ANN pool cannot be masked.
+    query = dict(article_id="001", keywords=False, clusters=False, entities=False,
+                 events=False, links=False, ann=True)
+
+    def matches():
+        result = client.get("/api/v2c/recommend", params=query)
+        assert result.status_code == 200
+        return {row["id"] for row in result.json()["results"]}
+
+    assert matches() == matches() == {"002"}
+    path.write_text(CSV + "003,Chennai council funds repairs to road network,City work,2025-03-06T10:00:00Z,,City\n")
+    build.build_c(engine, path)
+    assert "003" in matches()
+
+
+def test_event_evidence_uses_published_root_and_rejects_stale_runs(local, tmp_path):
+    engine, client, worker = local
+    path = tmp_path / "events.csv"
+    path.write_text(CSV + "003,Chennai council votes on road repair funding,District work,2025-03-06T10:00:00Z,,City\n"
+                    "004,Monsoon outlook for coastal towns,Climate,2025-03-07T10:00:00Z,,Weather\n")
+    build.build_c(engine, path)
+    data = client.get("/api/v2c/recommend?article_id=002").json()
+    match = next(r for r in data["results"] if r["id"] == "003")
+    assert match["entities"] == match["reasons"]["entities"] == ["district:chennai"]
+    assert match["reasons"]["weights"]["entities"] == .02
+    assert match["reasons"]["weights"]["cluster"] == .055
+    assert "event" not in match["reasons"]["weights"]
+    calls = worker.calls
+    params = dict(article_id="002", match_id="003", generation=data["index_built_at"])
+
+    def evidence(**changes):
+        return client.get("/api/v2c/event-evidence", params={**params, **changes})
+
+    reply = evidence()
+    assert reply.status_code == 200 and reply.headers["cache-control"] == "no-store"
+    proof = reply.json()
+    assert proof["root"]["id"] == "001"
+    assert [row["id"] for row in proof["comparisons"]] == ["002", "003"]
+    for row in proof["comparisons"]:
+        assert row["entities"] == ["district:chennai"] and "repair" in row["terms"]
+        assert row["affinity"] >= row["threshold"] == .91
+        assert sum(row["weights"].values()) == pytest.approx(row["affinity"], abs=2e-6)
+    assert len(evidence(match_id="001").json()["comparisons"]) == 1
+    assert evidence(match_id="002").status_code == 422
+    assert evidence(match_id="004").status_code == 409
+    assert evidence(generation="old").status_code == 409
+    assert evidence(dataset="missing").status_code == 404
+    assert worker.calls == calls
+    with cursor(engine) as cur:
+        cur.execute("DELETE FROM live_pipline_v2.articles WHERE id='001'")
+    assert evidence().status_code == 409
+
+
 def test_atomic_build_and_studio(local, tmp_path, monkeypatch):
     engine, client, worker = local
     path = tmp_path / "stories.csv"

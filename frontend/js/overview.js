@@ -109,17 +109,6 @@ const Overview = (() => {
     if (location.hash === '#' + guide.id) guideScrollY = window.scrollY;
     PipelineGuide.mount(guide);
 
-    // Home Search Bar & Task Launcher Shortcuts
-    document.getElementById('home-search-form')?.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const input = document.getElementById('home-search-input');
-      const q = (input?.value || '').trim();
-      const searchInput = document.getElementById('search-query-input');
-      if (searchInput && q) searchInput.value = q;
-      setAppRole('search');
-      if (q) Tabs.performSearch(q);
-    });
-
     document.getElementById('ov-btn-precomp')?.addEventListener('click', () => setAppRole('reader'));
     document.getElementById('ov-btn-live')?.addEventListener('click', () => setAppRole('live'));
     document.getElementById('ov-btn-data')?.addEventListener('click', () => setAppRole('editor'));

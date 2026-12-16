@@ -1,4 +1,12 @@
-# Live article ranking and stored entity evidence
+# Live article ranking and the historical entity experiment
+
+**Current Live behavior**
+
+Live uses BGE embeddings, PostgreSQL keyword retrieval, story rules and editorial boosts. Live skips GLiNER extraction and stored entity adjustments, and it has no XGBoost reranker. Old entity switches have no effect. Starting a backfill returns HTTP 409. Historical records may still be present. Live V2-C uses [its own worker and index](LIVE_V2C.md).
+
+## Historical reference
+
+The following settings, commands and replay instructions describe the earlier implementation only. Reproducing the experiment requires a revision with the old ranking path.
 
 All of this applies to the **Live** pipeline only. The Precompute pipeline, its
 database layout, models, notebook, ranking and cache semantics are untouched.

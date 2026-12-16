@@ -72,7 +72,7 @@ def install(role, stop):
     # A withdrawn job never installs model packages. Keep credentials out of pip.
     packages = ["python-multipart", "fastapi>=0.115", "uvicorn", "boto3",
                 "sentence-transformers>=3.0.0"]
-    if role != "precompute":
+    if role == "v2c":
         packages += ["gliner==0.2.30", "sentencepiece", "protobuf"]
     env = {key: value for key, value in os.environ.items()
            if key in {"HOME", "PATH", "LANG", "LD_LIBRARY_PATH", "TMPDIR", "VIRTUAL_ENV"}}

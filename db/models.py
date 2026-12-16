@@ -48,7 +48,7 @@ class Article(Base):
     story_events = Column(ARRAY(Text), nullable=True, default=list)
     story_election_years = Column(ARRAY(Text), nullable=True, default=list)
     story_signal_version = Column(String(32), nullable=True)
-    # GLiNER entity intelligence (Live only; populated at ingestion, never on request).
+    # Archived GLiNER metadata from older Live imports.
     entity_signal_version = Column(String(64), nullable=True)
     entity_extraction_status = Column(String(24), nullable=True)  # pending|ok|no_entities|failed
     entity_count = Column(Integer, default=0)

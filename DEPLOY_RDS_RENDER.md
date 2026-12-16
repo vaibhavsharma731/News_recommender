@@ -76,13 +76,11 @@ recommendation and candidate totals. The cached checks use aggregate counts.
 psql -h localhost -p 5432 -U postgres -d news_recommender -f deploy/rds/preflight.sql
 ```
 
-The default Live article pipeline uses stored GLiNER entities. Run the
-stricter check below for this configuration. Backfill incomplete rows before
-export. Live article ranking uses PostgreSQL text search and defaults to
-`NEWSREC_LIVE_ENTITY_RANK=1`. Verify the effective entity switch on the target.
-Use the version configured on the laptop for the new import. Every Live
-dataset must have that version, successful extraction states and matching
-entity counts. A successful extraction with zero entities is valid.
+Live article ranking uses PostgreSQL text search and vectors. It skips GLiNER
+and XGBoost. The additional check below is optional for exports that need
+a historical entity audit. It requires version-matched, successful extraction
+and matching counts across Live datasets. New Live imports skip extraction,
+so omit this stricter check for routine deployments.
 
 ```powershell
 $entityVersion = .\venv\Scripts\python.exe -c "import config; print(config.ENTITY_EXTRACTION_VERSION)"

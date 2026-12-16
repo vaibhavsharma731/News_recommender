@@ -496,16 +496,7 @@ def verify_remote_worker(url: str, role: str = "precompute") -> dict:
         raise ValueError(
             "The worker answered /health but failed the embedding check. Check its token and model."
         ) from exc
-    if role == "live" and config.LIVE_ENTITY_EXTRACTION_ENABLED:
-        from src.entities import GLiNERClient
-        probe = GLiNERClient(url, cpu_fallback=False)
-        try:
-            probe.process_batch(["India reported market gains."], ids=["connection-check"])
-        except Exception as exc:
-            raise ValueError(f"Live BGE and GLiNER connection check failed. {exc}") from exc
-        finally:
-            probe.close()
-    if health.get("reranker_model"):
+    if role == "precompute" and health.get("reranker_model"):
         rerank_payload = json.dumps({"pairs": [["NewsRec check", "NewsRec connection check"]]}).encode("utf-8")
         try:
             req = urllib.request.Request(

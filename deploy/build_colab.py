@@ -37,7 +37,7 @@ print("Embedding dimensions", len(vectors[0]))
 print("Pair scores", scores)
 """
 
-LIVE_EXAMPLE = """# Use unique article IDs and keep both text lists in article order.
+V2C_EXAMPLE = """# Use unique article IDs and keep both text lists in article order.
 article_ids = ["news-1", "news-2"]
 headlines = ["Mumbai opens a new metro line", "Mumbai metro adds three stations"]
 batch = ProcessRequest(ids=article_ids, embedding_texts=headlines, entity_texts=headlines,
@@ -45,6 +45,11 @@ batch = ProcessRequest(ids=article_ids, embedding_texts=headlines, entity_texts=
 result = process(batch, TOKEN)
 for key, vector, entities in zip(result["ids"], result["vectors"], result["entities"]):
     print(key, len(vector), "dimensions", [(e["text"], e["label"]) for e in entities])
+"""
+
+LIVE_EXAMPLE = """headlines = ["Mumbai opens a new metro line", "Mumbai metro adds three stations"]
+vectors = embed(EmbedRequest(texts=headlines), TOKEN)["vectors"]
+print("Embedding dimensions", len(vectors[0]))
 """
 
 START = '''#@title Optional dashboard worker on a runtime you control
@@ -99,10 +104,11 @@ def notebook(folder):
         source = source.replace(" & cloudflared", "")
     else:
         token = "TOKEN"
-        task = "Generate BGE embeddings and extract GLiNER entities."
-        if folder == "live_v2c":
-            task += " V2-C preserves the article IDs. Build the event index on the laptop."
+        task = "Generate BGE embeddings for Live articles."
         example = LIVE_EXAMPLE
+        if folder == "live_v2c":
+            task = "Generate BGE embeddings and GLiNER entities for the V2-C event index."
+            example = V2C_EXAMPLE
         source = source[:source.index("# Verify real model inference")]
         source = source.replace("a Kaggle notebook", "a Colab notebook")
         source = source.replace("  Keep the final cell running.", "")

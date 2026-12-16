@@ -1,21 +1,20 @@
-import pytest
 import time
 import uuid
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 from api.server import app
-from db.connection import SessionLocal
+from db.connection import SessionLocal, set_search_path
 from db.dataset_repository import DatasetRepository
 import io
 
-def test_live_csv_upload_and_status(models_on):
+def test_live_csv_upload_and_status(models_on, tmp_path, monkeypatch):
+    monkeypatch.setattr("api.editor_routes.UPLOAD_DIR", tmp_path)
     client = TestClient(app)
     dataset_id = f"test_live_csv_{uuid.uuid4().hex[:8]}"
     with SessionLocal() as db:
-        DatasetRepository.create_dataset(
+        ds = DatasetRepository.create_dataset(
             db, name="Live CSV E2E", dataset_id=dataset_id, pipeline_type="live"
         )
-    job_id = None
 
     try:
         csv_content = (
@@ -44,14 +43,23 @@ def test_live_csv_upload_and_status(models_on):
         fallback_res = client.get(f"/api/db/jobs/{job_id}")
         assert fallback_res.status_code == 200, f"Fallback poll failed: {fallback_res.text}"
         assert fallback_res.json()["id"] == job_id
+
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            status = client.get(f"/api/db/jobs/{job_id}?dataset={dataset_id}")
+            assert status.status_code == 200, status.text
+            if status.json()["status"] not in {"pending", "processing"}:
+                break
+            time.sleep(.1)
+        assert status.json()["status"] == "completed", status.text
+        with SessionLocal() as db:
+            set_search_path(db, ds["schema_name"])
+            assert db.scalar(text("""
+                SELECT count(*) FROM articles WHERE embedding IS NOT NULL
+                AND entity_extraction_status IS NULL AND entity_signal_version IS NULL
+            """)) == 2
+            assert db.scalar(text("SELECT count(*) FROM article_entities")) == 0
     finally:
-        if job_id:
-            deadline = time.monotonic() + 60
-            while time.monotonic() < deadline:
-                status = client.get(f"/api/db/jobs/{job_id}?dataset={dataset_id}")
-                if status.status_code != 200 or status.json().get("status") not in {"pending", "processing"}:
-                    break
-                time.sleep(.1)
         with SessionLocal() as db:
             DatasetRepository.delete_dataset(db, dataset_id)
             db.execute(text("DELETE FROM public.execution_records WHERE dataset_id=:dataset_id"), {"dataset_id": dataset_id})

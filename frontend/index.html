@@ -144,12 +144,7 @@
             <div class="desk-cover-copy">
               <p class="desk-overline"><i></i> Recommendation desk</p>
               <h1>Archive overview<span>.</span></h1>
-              <p class="desk-intro">Search the archive, explore related reporting and follow the work behind each recommendation.</p>
-              <form id="home-search-form" class="home-search-bar" role="search">
-                <svg class="desk-icon" aria-hidden="true"><use href="#desk-search"/></svg>
-                <input id="home-search-input" type="search" aria-label="Search the archive" autocomplete="off" placeholder="Search headlines, topics or people" />
-                <button type="submit" id="home-search-btn" class="btn btn-primary">Search <svg class="desk-icon" aria-hidden="true"><use href="#desk-arrow"/></svg></button>
-              </form>
+              <p class="desk-intro">Explore related reporting and follow the work behind each recommendation.</p>
             </div>
             <div class="desk-cover-photo" aria-hidden="true"></div>
           </div>
@@ -222,7 +217,7 @@
                 <p class="desk-overline"><i></i>Pipeline architecture</p>
                 <h2 id="guide-title">How recommendations work</h2>
               </div>
-              <p>Follow the arrows from import to results. Select any box for details and scoring examples.</p>
+              <p>Read each stage from top to bottom, or play the walkthrough to see each step explained.</p>
             </div>
             <div class="guide-toolbar">
               <div class="guide-switch" role="group" aria-label="Choose a pipeline">
@@ -235,7 +230,10 @@
                 <button type="button" data-action="density" aria-pressed="false">
                   <svg class="desk-icon" aria-hidden="true"><path d="M4 8V4h4m8 0h4v4m0 8v4h-4M8 20H4v-4M8 12h8"/></svg>Compact
                 </button>
-                <button type="button" data-action="motion"></button>
+                <button type="button" data-action="previous" aria-label="Previous step">Back</button>
+                <button type="button" data-action="motion">Play walkthrough</button>
+                <button type="button" data-action="next" aria-label="Next step">Next</button>
+                <button type="button" data-action="full" hidden>Full map</button>
               </div>
             </div>
             <div class="guide-frame">
@@ -569,26 +567,6 @@
                     </select>
                   </label>
                 </fieldset>
-                <fieldset class="live-options">
-                  <legend>Entity intelligence (GLiNER, Live only)</legend>
-                  <label class="live-inline-field">Rank with shared entities
-                    <select id="live-entity-ranking" class="select-input select-input-sm">
-                      <option value="default" selected>Pipeline default</option>
-                      <option value="on">On</option>
-                      <option value="off">Off</option>
-                    </select>
-                  </label>
-                  <label class="live-count-control" for="live-entity-strength">
-                    <span>Entity bonus strength</span>
-                    <input id="live-entity-strength" type="range" min="0" max="100" value="100" />
-                    <output id="live-entity-strength-value">100%</output>
-                  </label>
-                  <p id="live-entity-status" class="live-feature-note">Ranking reads entities saved during ingestion. Missing matches leave scores unchanged.</p>
-                </fieldset>
-                <div class="live-entity-admin">
-                  <button type="button" id="live-entity-backfill" class="btn btn-secondary btn-sm">Backfill entities</button>
-                  <span id="live-entity-backfill-status" class="live-feature-note">Backfill reuses stored embeddings and indexes.</span>
-                </div>
               </details>
             </section>
 
@@ -1498,7 +1476,6 @@
                   <div class="pipeline-node" data-live-stage="CLEAN"><span class="node-title">Normalize</span><span class="node-status">Waiting</span></div>
                   <div class="pipeline-node" data-live-stage="STORAGE"><span class="node-title">Store articles</span><span class="node-status">Waiting</span></div>
                   <div class="pipeline-node" data-live-stage="EMBED EMBED_ENTITY"><span class="node-title">Generate embeddings</span><span class="node-status">Waiting</span></div>
-                  <div class="pipeline-node" data-live-stage="ENTITY EMBED_ENTITY"><span class="node-title">GLiNER entity extraction</span><span class="node-status">Waiting</span></div>
                 </div>
                 <details open>
                   <summary
@@ -1648,7 +1625,6 @@
                   <div class="pipeline-diagram">
                   <div class="pipeline-node" data-live-stage="SCAN"><span class="node-title">Find articles</span><span class="node-status">Waiting</span></div>
                   <div class="pipeline-node" data-live-stage="EMBED"><span class="node-title">Generate embeddings</span><span class="node-status">Waiting</span></div>
-                  <div class="pipeline-node" data-live-stage="ENTITY"><span class="node-title">GLiNER entities</span><span class="node-status">Waiting</span></div>
                   <div class="pipeline-node" data-live-stage="STORAGE"><span class="node-title">Save results</span><span class="node-status">Waiting</span></div>
                 </div>
                 <details open style="margin-top:10px;">

@@ -52,6 +52,8 @@ The generic CLI's `ready` field checks the underlying V2 index. GET `/api/v2c/st
 
 ## Evaluate recommendations
 
+For repeat requests with vector search enabled, each API process remembers up to 41 neighbor IDs for each of the last 512 source articles, scoped to the database and dataset. The query checks the published snapshot time before reuse. A new or missing snapshot time causes a fresh search. Every request still applies the selected controls and publication cutoff, reads current evidence and ranks the results.
+
 **Live V2-C** reads a published database. Choose an article on the left, preview it in the center and adjust the signals on the right. Click **Run live** to show ranked stories below the anchor. Changing the anchor, result limit or signals clears the old ranking. On narrow screens the panels stack and **Signals** jumps to the controls.
 
 System settings shows saved articles per database, including zero before the first import. `GET /api/v2c/datasets?counts=true` uses the published count when available and counts committed article rows when the snapshot is absent. A count alone does not establish that the V2-C index is ready. During a full Kaggle build, processed and staged rows are progress counters. Publication, grouping and checks must finish before new rows become visible. Allow time for these stages when choosing a job limit.
@@ -65,6 +67,16 @@ Managed direct Kaggle jobs on worker A with `NEWSREC_KAGGLE_V2C_CHECKPOINTS=1` s
 3. Try **All signals** and **No groups** on the same article to check how event groups affect the results. **Vector retrieval** and **Headline retrieval** each enable just one retrieval switch. The core score and safety checks still apply. Enable at least one retrieval switch before running.
 4. Expand **Ranking evidence** for one card or use **Show evidence** for the whole list. Rate matches **Relevant**, **Partial** or **Off topic**. Click a rating again to clear it. The review bar keeps the source, rated count, request time and next random run available while scrolling. The 500 ms target covers the recommendation request through JSON parsing. Source selection and image loads are separate.
 5. Expand **Run history** below the results to see totals for ratings and completed requests within budget. **Review** opens a saved response. **Run again** repeats its source, switches and limit with a fresh timer. Use **Export JSON** to keep the source, results, evidence, settings, ratings by rank, timings and index timestamp. The tab keeps only the last 20 completed runs in memory. Reloading, switching backends or activating a new index clears the history.
+
+### Check why two articles matched
+
+Choose **All signals**, run a grouped article and open **Ranking evidence** on a recommendation.
+
+- **GLiNER names** shows the stored name and type pairs the two articles share. Each match adds 0.02 to the score, up to 0.04. Names found in only one article earn no points. **Off** means the signal was disabled for this run.
+- **Event key** adds 0.06 for a shared identifier or period, such as an exam and year. **Event group** separately adds 0.055 for membership in the same published event.
+- On a **Same event** card, select **Why were these grouped?** to see the first report and how each later article compared with it. Similarity, words, names, event keys and the time gap contribute to the grouping score. Two articles can join through the same first report without matching each other directly.
+
+The extra check runs only on demand. GET `/api/v2c/event-evidence` takes `dataset`, `article_id`, `match_id` and the recommendation's `index_built_at` as `generation`. A 409 means the published pair could not be verified. Run again to get current results. Opened comparisons are included in **Export JSON**. These scores explain the algorithm's decision and do not establish whether the reports actually cover the same event.
 
 ## What the controls change
 

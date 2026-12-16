@@ -8,13 +8,13 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../frontend/js/pipeline_guide.js'), 'utf8');
 // Inspect the same map and routing functions used in the browser without
 // exposing test helpers on the public PipelineGuide object.
-const { pipelines, diagram, drawEdges } = vm.runInNewContext(
-  source.replace('return { mount };', 'return { pipelines, diagram, drawEdges };') + '\nPipelineGuide'
+const { pipelines, diagram } = vm.runInNewContext(
+  source.replace('return { mount };', 'return { pipelines, diagram };') + '\nPipelineGuide'
 );
 const rows = pipeline => pipeline.stages.flatMap(stage => stage.rows);
 
 test('each pipeline displays its complete path once with accessible component buttons', () => {
-  for (const [id, total] of Object.entries({ saved: 26, live: 29, v2c: 37 })) {
+  for (const [id, total] of Object.entries({ saved: 26, live: 27, v2c: 37 })) {
     const flow = pipelines[id];
     const html = diagram(flow);
     assert.equal(flow.stages.map(s => s.name).join('/'), 'Prepare/Retrieve/Score/Boosts/Deliver');
@@ -35,7 +35,7 @@ test('each pipeline displays its complete path once with accessible component bu
 test('normal Live shows only the active ranking path and separates optional outputs', () => {
   const flow = pipelines.live;
   const detail = JSON.stringify(flow);
-  assert.doesNotMatch(detail, /BM25|Level 2|shadow mode|experimental|model influence/i);
+  assert.doesNotMatch(detail, /GLiNER|XGBoost|BM25|Level 2|shadow mode|experimental|model influence/i);
   assert.match(detail, /ts_rank_cd/);
   const delivery = flow.stages.at(-1).rows;
   assert.equal(delivery.at(-2).map(b => b.title).join(), 'Confidence estimate,More from the section');
@@ -76,60 +76,30 @@ test('retrieval routes, model outputs and scoring signals have separate branches
   assert.equal(widths(pipelines.live, 2), '3');
   assert.equal(widths(pipelines.v2c, 1), '6');
   assert.equal(widths(pipelines.v2c, 2), '2');
-  for (const flow of [pipelines.live, pipelines.v2c]) {
-    const models = rows(flow).find(row => row.some(node => node.title.startsWith('BGE')));
-    assert.ok(models.some(node => node.title.includes('GLiNER')));
-  }
+  assert.doesNotMatch(JSON.stringify(pipelines.live), /GLiNER|XGBoost/i);
+  assert.match(JSON.stringify(pipelines.v2c), /GLiNER/);
 });
 
 test('editorial multipliers and V2-C additions keep their distinct worked scores', () => {
   const boosts = flow => rows(flow).flat().filter(node => node.kind === 'boost');
   const calculations = flow => boosts(flow).map(node => node.note.split(' = ').at(-1)).join();
   assert.equal(calculations(pipelines.saved), '0.840,0.660,0.630,0.609,0.624,0.630');
-  assert.equal(calculations(pipelines.live), '0.840,0.660,0.630,0.609,0.624,0.648');
+  assert.equal(calculations(pipelines.live), '0.840,0.660,0.630,0.609,0.624');
   assert.equal(calculations(pipelines.v2c), '0.700,0.640,0.660,0.655,0.740,0.650');
   assert.match(boosts(pipelines.live)[4].body, /730 days/);
   assert.match(boosts(pipelines.v2c)[0].metric, /\+0.20/);
   assert.match(boosts(pipelines.v2c)[5].metric, /\+0.10/);
 });
 
-function renderEdges(layout) {
-  const wires = {};
-  drawEdges({
-    offsetWidth: 600,
-    querySelectorAll: () => layout.map(children => ({ children })),
-    querySelector: () => wires,
-  });
-  return wires.innerHTML;
-}
-
-test('every branch has its own route into and out of the adjacent rows', () => {
+test('each group of components has a visible parent label', () => {
   for (const flow of Object.values(pipelines)) {
-    const layout = rows(flow).map((row, i) => row.map((_, j) => ({
-      offsetLeft: j * 100, offsetTop: i * 100, offsetWidth: 90, offsetHeight: 60,
-    })));
-    let expected = 0;
-    for (let i = 1; i < layout.length; i++) {
-      // Each set of branches has a single entry and a single merge.
-      assert.equal(Math.min(layout[i - 1].length, layout[i].length), 1);
-      expected += layout[i - 1].length * layout[i].length;
+    const html = diagram(flow);
+    for (const row of rows(flow).filter(row => row.length > 1)) {
+      assert.ok(row.label);
+      const start = html.indexOf('<legend>' + row.label + '</legend>');
+      assert.ok(start >= 0);
+      const group = html.slice(start, html.indexOf('</fieldset>', start));
+      for (const node of row) assert.ok(group.includes('<span>' + node.title + '<small>'));
     }
-    const svg = renderEdges(layout);
-    assert.equal(svg.match(/<path d=/g).length, expected);
-    assert.equal(svg.match(/l-4 -7h8Z/g).length, layout.flat().length - 1);
-    assert.doesNotMatch(svg, /NaN|undefined/);
-    assert.match(svg, /guide-pulses/);
   }
-});
-
-test('stacked mobile branches connect through side rails without linking siblings', () => {
-  const box = offsetTop => ({ offsetTop, offsetLeft: 20, offsetWidth: 240, offsetHeight: 60 });
-  const svg = renderEdges([[box(0)], [box(100), box(170)], [box(270)]]);
-  for (const y of [130, 200]) {
-    assert.ok(svg.includes('L20,' + y + '"'));
-    assert.ok(svg.includes('L260,' + y + '"'));
-  }
-  assert.equal(svg.match(/M140,60/g).length, 2);
-  assert.equal(svg.match(/M140,270Q|M140,270L/g).length, 2);
-  assert.equal(svg.match(/l-7 -4v8Z/g).length, 2);
 });

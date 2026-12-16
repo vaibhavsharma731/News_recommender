@@ -25,7 +25,7 @@ V2 is a separate article-to-article service. It assumes one English publisher co
 
 | Stage | Work | Cost control |
 | --- | --- | --- |
-| CSV preparation | Clean the publisher export, budget the text, compare input hashes, run BGE-small-en-v1.5 and GLiNER on the Live worker | Fixed batches. Unchanged items skip article inference. Worker verification sends a small probe. |
+| CSV preparation | Clean the publisher export, budget the text, compare input hashes, run BGE-small-en-v1.5 and GLiNER on the Live V2-C worker | Fixed batches. Unchanged items skip article inference. Worker verification sends a small probe. |
 | Publication | Save 384-dimensional vectors, title, URL, section, UTC publication time, up to eight names, structured facts and editorial links | Reuse the current PostgreSQL service. Replace a changed article and its postings in one transaction. |
 | Candidate search | Retrieve up to 41 HNSW neighbors including the source, up to 14 posting keys with five earlier and four later hits per key, plus up to eight outgoing editorial links | At most 175 raw hits by default, 184 with optional B/C and 193 with optional D before deduplication. A single statement reads a consistent snapshot. PostgreSQL calculates exact cosine within the pool. |
 | Selection | Check event conflicts, repeated bulletins, duplicate headlines and stale evidence. Combine cosine, normalized headline and summary overlap, shared names, event keys, editorial links and time separation. Deduplicate the returned headlines. | Only the candidate pool is scored. No query embedding, full article transfer, GPU, XGBoost, reranker service or final-result cache. |
@@ -44,7 +44,7 @@ Use the project virtual environment, PostgreSQL with pgvector and the primary co
 .\venv\Scripts\python.exe -m live_pipline_v2 init
 ~~~
 
-2. Choose one ingestion path. For new exports use the existing Live worker for [Kaggle](../deploy/live_pipeline/kaggle_live_worker.ipynb) or [Colab](../deploy/live_pipeline/colab_live_worker.ipynb) in [worker mode](../deploy/README.md#run-a-notebook) with matching `WORKER_TOKEN` and `REMOTE_MODEL_TOKEN`, a configured `LIVE_MODEL_URL` and the pinned revisions from `config.py`. Use an approved worker for the content. The worker receives article text. V2 checks its role, model names, revisions and dimension. Supply a stable article ID, title and timezone-stamped publication date, ideally with description, body, URL, section and linked IDs. The shared CSV parser interprets naive dates as UTC. Use one authoritative row per ID to avoid ambiguity across batches.
+2. Choose one ingestion path. For new exports use the Live V2-C worker for [Kaggle](../deploy/live_v2c/kaggle_live_v2c.ipynb) or [Colab](../deploy/live_v2c/colab_live_v2c.ipynb) in [worker mode](../deploy/README.md#run-a-notebook) with matching `WORKER_TOKEN` and `REMOTE_MODEL_TOKEN`, a configured `NEWSREC_V2C_WORKER_URL` and the pinned revisions from `config.py`. Use an approved worker for the content. The worker receives article text. V2 checks its role, model names, revisions and dimension. Supply a stable article ID, title and timezone-stamped publication date, ideally with description, body, URL, section and linked IDs. The shared CSV parser interprets naive dates as UTC. Use one authoritative row per ID to avoid ambiguity across batches.
 
 ~~~powershell
 .\venv\Scripts\python.exe -m live_pipline_v2 ingest "path\articles.csv" --batch-size 128

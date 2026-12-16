@@ -15,7 +15,6 @@ const HybridLab = (() => {
     eligibility: 'Story eligibility',
     scoring_and_freshness: 'Base relevance scoring',
     metadata_boosts: 'Editorial, popularity and freshness boosts',
-    entity_ranking: 'Stored GLiNER matches',
     ranking: 'Relevance ordering',
     mmr: 'MMR diversification',
     calibration: 'Confidence estimate for display',
@@ -141,98 +140,12 @@ const HybridLab = (() => {
     const host = byId('live-feature-summary');
     if (!host) return;
     const requested = payload.requested_settings || {};
-    const effective = payload.effective_settings || {};
-    const entityDiag = payload.entity_diagnostics || {};
     host.replaceChildren();
     host.classList.remove('hidden');
     host.appendChild(chip('Retrieval', requested.retrieval_mode || payload.candidate_strategy || 'hybrid'));
     const retrieval = payload.retrieval_diagnostics || {};
     const method = { ts_rank_cd: 'PostgreSQL · ts_rank_cd', none: 'off' }[retrieval.lexical_method];
     if (method) host.appendChild(chip('Keyword scoring', method));
-    const inherited = entityDiag.requested == null ? 'default' : `default (${entityDiag.requested ? 'on' : 'off'})`;
-    host.appendChild(chip('Entity requested', requested.use_entity_ranking == null ? inherited : (requested.use_entity_ranking ? 'on' : 'off')));
-    host.appendChild(chip('Entity effective', effective.entity_status || (effective.use_entity_ranking ? 'active' : 'off'),
-      effective.use_entity_ranking ? 'ok' : 'off'));
-    if (entityDiag.candidate_coverage != null) {
-      host.appendChild(chip('Entity coverage', `${Math.round(entityDiag.candidate_coverage * 100)}%`));
-    }
-    if (Number.isFinite(entityDiag.adjustments) && entityDiag.adjustments > 0) {
-      host.appendChild(chip('Entity adjustments', String(entityDiag.adjustments)));
-    }
-    if (entityDiag.reason) host.appendChild(element('p', entityDiag.reason, 'live-feature-note'));
-  }
-
-  function featureControls() {
-    const entityMode = byId('live-entity-ranking')?.value;
-    const entityStrength = Number.parseInt(byId('live-entity-strength')?.value || '100', 10) / 100;
-    return {
-      retrievalMode: byId('live-retrieval-mode')?.value || 'hybrid',
-      useEntityRanking: entityMode === 'on' ? true : entityMode === 'off' ? false : null,
-      entityStrength,
-    };
-  }
-
-  async function refreshFeatureStatus() {
-    const selectedDataset = dataset;
-    const defaultOption = byId('live-entity-ranking')?.querySelector('option[value="default"]');
-    if (defaultOption) defaultOption.textContent = 'Pipeline default';
-    const entStatus = byId('live-entity-status');
-    const backfillStatus = byId('live-entity-backfill-status');
-    const btn = byId('live-entity-backfill');
-    if (entStatus) entStatus.textContent = dataset ? 'Checking entity coverage…' : 'Select a Live dataset.';
-    if (backfillStatus) backfillStatus.textContent = '';
-    if (btn) btn.disabled = true;
-    if (!dataset) return;
-    try {
-      const data = await Api.liveFeatures(selectedDataset);
-      if (dataset !== selectedDataset) return;
-      const ent = data.entity || {};
-      const stats = data.entity_stats || {};
-      if (defaultOption && typeof ent.ranking_enabled === 'boolean') {
-        defaultOption.textContent = `Pipeline default (${ent.ranking_enabled ? 'on' : 'off'})`;
-      }
-      if (entStatus) {
-        const mode = ent.client?.mode || (ent.extraction_enabled ? 'ready' : 'disabled');
-        const parts = [
-          ent.extraction_enabled ? `Extraction on (${mode})` : 'Extraction off',
-          ent.ranking_enabled ? 'ranking on by default' : 'ranking off by default',
-        ];
-        if (Number.isFinite(ent.max_boost)) parts.push(`up to +${Math.round(ent.max_boost * 100)}% at full strength`);
-        if (stats.current_with_entities != null) parts.push(`${stats.current_with_entities}/${stats.total} with current entities`);
-        entStatus.textContent = parts.join(' · ');
-      }
-      if (btn) btn.disabled = !ent.extraction_enabled || !dataset;
-      if (backfillStatus && stats.total != null) {
-        const complete = stats.current_complete == null ? '' : `Processed ${stats.current_complete}/${stats.total} · `;
-        backfillStatus.textContent = `${complete}failed ${stats.failed || 0} · no entities ${stats.no_entities || 0}`;
-      }
-    } catch (error) {
-      if (dataset !== selectedDataset) return;
-      if (entStatus) entStatus.textContent = 'Coverage unavailable. Pipeline default still follows the server.';
-    }
-  }
-
-  async function startBackfill() {
-    if (!dataset) return;
-    const btn = byId('live-entity-backfill');
-    const status = byId('live-entity-backfill-status');
-    if (btn) btn.disabled = true;
-    if (status) status.textContent = 'Starting entity backfill…';
-    try {
-      const res = await Api.startEntityBackfill({ dataset, batchSize: 64 });
-      if (status) status.textContent = `Backfill ${res.job_id} started for ${res.candidates ?? 0} candidates (resumable).`;
-      for (let attempt = 0; attempt < 1800; attempt += 1) {
-        const job = await Api.jobStatus(res.job_id, dataset);
-        if (status && job.message) status.textContent = job.message.replace(/^STAGE:[^|]+\|/, '');
-        if (!['pending', 'processing'].includes(job.status)) break;
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-      }
-      await refreshFeatureStatus();
-    } catch (error) {
-      if (status) status.textContent = `Backfill unavailable: ${error.message}`;
-    } finally {
-      if (btn) btn.disabled = false;
-    }
   }
 
   function sortedRecs(recs) {
@@ -322,7 +235,7 @@ const HybridLab = (() => {
     byId('live-timing').textContent = 'Measuring live pipeline…';
     byId('live-results').innerHTML = '<div style="padding:18px;color:var(--ink-secondary);">Retrieving related articles from PostgreSQL…</div>';
     const start = performance.now();
-    const features = featureControls();
+    const features = { retrievalMode: byId('live-retrieval-mode')?.value || 'hybrid' };
     try {
       const data = await Api.recommend({
         dataset,
@@ -380,15 +293,6 @@ const HybridLab = (() => {
       resetReport();
     });
 
-    const entityStrength = byId('live-entity-strength');
-    const entityStrengthValue = byId('live-entity-strength-value');
-    if (entityStrength && entityStrengthValue) {
-      const sync = () => { entityStrengthValue.textContent = `${entityStrength.value}%`; };
-      sync();
-      entityStrength.addEventListener('input', sync);
-    }
-    byId('live-entity-backfill')?.addEventListener('click', startBackfill);
-    refreshFeatureStatus();
   }
 
   function setDataset(id, force = false) {
@@ -397,7 +301,6 @@ const HybridLab = (() => {
     selectArticle(null);
     picker.setDataset(id, force);
     window.syncNewsroomHeader?.();
-    refreshFeatureStatus();
   }
 
   return {init, selectArticle, setDataset};

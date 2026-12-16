@@ -1,11 +1,4 @@
-"""Versioned entity persistence for Live datasets.
-
-Entities live next to the per-dataset ``articles`` table in a companion
-``article_entities`` table so the core article schema (and the Precompute
-pipeline) is untouched.  Reads for a live request are a single ``ANY(:ids)``
-query over the bounded candidate pool - never a per-candidate lookup and never
-a corpus scan.
-"""
+"""Versioned entity storage for historical Live imports and offline tools."""
 from __future__ import annotations
 
 import re

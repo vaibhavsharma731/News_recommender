@@ -67,7 +67,7 @@ def verify_worker(worker):
     from src.model_registry import verify_remote_worker
 
     if not worker.base_url:
-        raise ValueError("Configure the Live Kaggle worker URL before ingestion")
+        raise ValueError("Configure the Live V2-C worker URL before ingestion")
     health = verify_remote_worker(worker.base_url, role="live")
     for key, expected in contract().items():
         if health.get(key) != expected:
@@ -144,9 +144,9 @@ def process(engine, records, worker):
 def ingest_csv(engine, path, batch_size=128):
     import pandas as pd
     from src.data_loader import clean_dataframe_live, _ID_CANDIDATES, _resolve_column
-    from src.entities import get_entity_extractor
+    from .build import connect
 
-    worker = get_entity_extractor(role="live", fresh=True)
+    worker = connect()
     seen = changed = 0
     try:
         verify_worker(worker)

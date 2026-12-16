@@ -26,12 +26,16 @@ class Anchor:
     vector: np.ndarray
 
 
+def group_key(article_id, mode, level):
+    token = blake2b(article_id.encode(), digest_size=12).hexdigest()
+    return f"~v1:{mode}:{level}:{token}"
+
+
 def anchor(row, vector, mode, level):
-    token = blake2b(row["id"].encode(), digest_size=12).hexdigest()
-    return Anchor(f"~v1:{mode}:{level}:{token}", row["published"], row["evidence"], vector.copy())
+    return Anchor(group_key(row["id"], mode, level), row["published"], row["evidence"], vector.copy())
 
 
-def affinity(row, vector, root, level):
+def affinity(row, vector, root, level, *, evidence=None):
     """Require agreement with the original report to limit transitive drift."""
     days = (row["published"] - root.published).total_seconds() / 86400
     narrative = level == "n"
@@ -43,14 +47,24 @@ def affinity(row, vector, root, level):
     a, b = row["evidence"], root.evidence
     if conflict(a, b) or recurring(a, b, days):
         return 0
-    shared = len(set(a["terms"] + a["lead"]).intersection(b["terms"] + b["lead"]))
-    names = len(set(a["names"]).intersection(b["names"]))
+    terms = set(a["terms"] + a["lead"]).intersection(b["terms"] + b["lead"])
+    matched = set(a["names"]).intersection(b["names"])
+    shared, names = len(terms), len(matched)
     explicit = not set(a["groups"]).isdisjoint(b["groups"])
     if shared < 2 or (shared < 4 and not (names or explicit)):
         return 0
-    value = (cosine + .02 * min(names, 2) + .012 * min(shared, 6)
-             + .04 * explicit + .05 * 2 ** (-days / (30 if narrative else 4)))
-    return value if value >= (.81 if narrative else .91) else 0
+    name_score, word_score = .02 * min(names, 2), .012 * min(shared, 6)
+    key_score = .04 * explicit
+    time_score = .05 * 2 ** (-days / (30 if narrative else 4))
+    value = cosine + name_score + word_score + key_score + time_score
+    threshold = .81 if narrative else .91
+    if evidence is not None:
+        evidence.update(terms=sorted(terms), entities=sorted(matched),
+                        event_keys=sorted(set(a["groups"]).intersection(b["groups"])),
+                        days_apart=round(days, 2), threshold=threshold, affinity=round(value, 6),
+                        weights=dict(similarity=round(cosine, 6), entities=name_score,
+                                     words=word_score, event=key_score, freshness=round(time_score, 6)))
+    return value if value >= threshold else 0
 
 
 def choose(row, vector, neighbors, mode):

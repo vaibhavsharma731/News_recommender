@@ -1,4 +1,4 @@
-"""Score eligible Live stories using the entities saved during ingestion."""
+"""Historical entity adjustment experiment, unused by Live recommendations."""
 
 import time
 

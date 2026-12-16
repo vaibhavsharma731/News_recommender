@@ -534,8 +534,6 @@ def status(pipeline: str = Query("384d"), dataset: str = Query("default")):
 @app.get("/api/live/features")
 def live_features(dataset: str = Query("default")):
     """Report Live entity settings, extraction coverage and worker availability."""
-    from src.entities import get_entity_extractor
-
     payload = {
         "entity": {
             "extraction_enabled": config.LIVE_ENTITY_EXTRACTION_ENABLED,
@@ -547,7 +545,7 @@ def live_features(dataset: str = Query("default")):
             "extraction_version": config.ENTITY_EXTRACTION_VERSION,
             "max_boost": config.LIVE_ENTITY_MAX_BOOST,
             "max_penalty": config.LIVE_ENTITY_MAX_PENALTY,
-            "client": get_entity_extractor().status(),
+            "client": {"mode": "disabled"},
         },
         "workers": {
             "live_configured": bool(config.LIVE_MODEL_URL),

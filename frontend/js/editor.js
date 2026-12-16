@@ -927,15 +927,14 @@ const Editor = (() => {
     node.querySelector('.node-status').textContent = state;
   }
 
-  function renderLiveStages(card, stage, status = 'pending', empty = false, entityStatus = '') {
+  function renderLiveStages(card, stage, status = 'pending', empty = false) {
     card.dataset.state = status;
     const nodes = [...card.querySelectorAll('[data-live-stage]')];
     const matches = node => node.dataset.liveStage.split(' ').includes(stage);
     const current = nodes.findIndex(matches);
     nodes.forEach((node, index) => {
       let state = 'Waiting';
-      if (entityStatus && node.dataset.liveStage.split(' ').includes('ENTITY')) state = entityStatus;
-      else if (empty && index > 0) state = 'Skipped';
+      if (empty && index > 0) state = 'Skipped';
       else if (status === 'completed' || index < current) state = 'Done';
       else if (matches(node)) {
         state = {processing: 'Running', running: 'Running', failed: 'Failed', cancelled: 'Cancelled', pending: 'Queued'}[status] || 'Waiting';
@@ -1013,19 +1012,12 @@ const Editor = (() => {
 
       const res = await Api.addManualLiveArticle(payload);
       window.refreshReaderAfterIngest?.("live", targetDs);
-      const entityNote = {
-        ok: 'Related stories can use the saved entities.',
-        reused: 'Existing entities are up to date.',
-        no_entities: 'GLiNER found no entities. Story and text matching remain available.',
-        disabled: 'Entity extraction is off.',
-        failed: 'Entity extraction failed. Run Backfill entities in Live recommendations to retry.',
-      }[res.entity_status] || '';
       dom.manualLiveAlert.className = 'alert alert-success';
       dom.manualLiveAlert.innerHTML = `
         <div style="font-weight:700;margin-bottom:4px;">Article published to Live</div>
         <div style="font-size:0.83rem;">
           <strong>ID</strong> ${escHtml(res.article_id)} · <strong>Dataset</strong> ${escHtml(targetDs)} · ${escHtml(res.duration_ms)} ms<br/>
-          The article is searchable. ${escHtml(entityNote)}
+          The article is searchable.
         </div>
       `;
 
@@ -1286,8 +1278,7 @@ const Editor = (() => {
       run.stage = stage;
 
       renderLiveStages(ui.card, stage, job.status === 'pending' && rawMsg.startsWith('STAGE:') ? 'processing' : job.status,
-        kind === 'prep' && job.status === 'completed' && job.total_articles === 0,
-        kind === 'csv' && job.status === 'completed' ? (detail.includes('GLiNER skipped') ? 'Skipped' : detail.includes('GLiNER reused') ? 'Reused' : '') : '');
+        kind === 'prep' && job.status === 'completed' && job.total_articles === 0);
 
       const spinnerHtml = `<span class="spinner" style="width:14px;height:14px;border:2px solid var(--border-color);border-top-color:var(--accent-primary);border-radius:50%;animation:spin 0.8s linear infinite;display:inline-block;vertical-align:middle;margin-right:6px;"></span>`;
 

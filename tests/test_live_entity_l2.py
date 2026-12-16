@@ -1,9 +1,4 @@
-"""Live entity ranking, retired feature isolation and offline model parity.
-
-These tests exercise the real DB-backed live path with *synthetic* entities
-inserted directly, so they do not need the GLiNER runtime.  The neural model is
-only used at ingestion; requests must never extract entities.
-"""
+"""Old Live isolation from stored entity data and offline research regressions."""
 import json
 import uuid
 
@@ -95,91 +90,34 @@ def _ids(payload):
     return [r["article"]["id"] for r in payload["recommendations"]]
 
 
-def test_live_defaults_and_rollback(monkeypatch):
+@pytest.mark.parametrize("setting", ["0", "1"])
+def test_live_ignores_legacy_environment_switches(monkeypatch, setting):
     import runpy
-    monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
     for name in ("NEWSREC_LIVE_ENTITY_EXTRACT", "NEWSREC_LIVE_ENTITY_RANK"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("NEWSREC_LIVE_BM25", "1")
-    monkeypatch.setenv("NEWSREC_L2_ENABLED", "1")
-    defaults = runpy.run_path(config.__file__)
-    assert defaults["LIVE_ENTITY_EXTRACTION_ENABLED"] and defaults["LIVE_ENTITY_RANKING_ENABLED"]
-    assert "BUILD_LIVE_BM25" not in defaults and "LIVE_L2_ENABLED" not in defaults
-    monkeypatch.setenv("NEWSREC_LIVE_ENTITY_RANK", "0")
-    rollback = runpy.run_path(config.__file__)
-    assert rollback["LIVE_ENTITY_EXTRACTION_ENABLED"] and not rollback["LIVE_ENTITY_RANKING_ENABLED"]
+        monkeypatch.setenv(name, setting)
+    flags = runpy.run_path(config.__file__)
+    assert not flags["LIVE_ENTITY_EXTRACTION_ENABLED"]
+    assert not flags["LIVE_ENTITY_RANKING_ENABLED"]
 
 
-def test_default_live_article_uses_stored_entities_and_respects_cache_overrides(entity_dataset, monkeypatch):
-    monkeypatch.setattr(config, "LIVE_ENTITY_RANKING_ENABLED", True)
-    monkeypatch.setattr(config, "LIVE_ENTITY_EXTRACTION_ENABLED", False)
-    features = client.get("/api/live/features", params={"dataset": entity_dataset}).json()
-    assert features["entity"]["ranking_enabled"]
-    assert not features["entity"]["extraction_enabled"]
-    assert "experimental_ranker" not in features
-    assert features["entity_stats"]["current_with_entities"] == 4
-
+def test_live_ignores_stored_entities_and_legacy_requests(entity_dataset, monkeypatch):
     def forbidden(*args, **kwargs):
-        pytest.fail("Live article ranking must only read stored signals")
-    monkeypatch.setattr("src.entities.get_entity_extractor", forbidden)
-    monkeypatch.setattr("src.model_registry.get_embedder", forbidden)
-    implicit = _request(entity_dataset, fresh_live_run=False).json()
-    assert implicit["requested_settings"]["use_entity_ranking"] is None
-    assert implicit["effective_settings"]["entity_status"] == "active"
-    assert implicit["entity_diagnostics"]["adjustments"] > 0
-    assert implicit["timings"]["entity_status"] == "active"
-    assert implicit["timings"]["entity_adjustments"] == implicit["entity_diagnostics"]["adjustments"]
-    assert implicit["retrieval_diagnostics"]["lexical_method"] == "ts_rank_cd"
-    assert "bm25_status" not in implicit["retrieval_diagnostics"]
-    explicit = _request(entity_dataset, fresh_live_run=False, use_entity_ranking=True).json()
-    assert explicit["timings"]["cache_hit"]
-    assert explicit["requested_settings"]["use_entity_ranking"] is True
-    assert explicit["recommendations"] == implicit["recommendations"]
-    off = _request(entity_dataset, fresh_live_run=False, use_entity_ranking=False).json()
-    assert off["effective_settings"]["entity_status"] == "disabled"
-    assert off["entity_diagnostics"]["adjustments"] == 0
-    again = _request(entity_dataset, fresh_live_run=False).json()
-    assert again["requested_settings"]["use_entity_ranking"] is None
-    assert again["recommendations"] == implicit["recommendations"]
+        pytest.fail("Old Live accessed an inactive model or stored entity matches")
 
-
-def test_flags_off_match_deployment_rollback(entity_dataset, monkeypatch):
-    monkeypatch.setattr(config, "LIVE_ENTITY_RANKING_ENABLED", False)
-    implicit = _request(entity_dataset)
-    explicit = _request(entity_dataset, use_entity_ranking=False)
-    assert implicit.status_code == explicit.status_code == 200
-    assert _ids(implicit.json()) == _ids(explicit.json())
-    assert implicit.json()["effective_settings"]["entity_status"] == "disabled"
-    assert all("entity_adjustment" not in r for r in implicit.json()["recommendations"])
-
-
-def test_entity_ranking_is_bounded_and_evidenced(entity_dataset):
-    baseline = _request(entity_dataset, use_entity_ranking=False).json()
-    boosted = _request(entity_dataset, use_entity_ranking=True, entity_strength=1.0).json()
-    assert boosted["effective_settings"]["entity_status"] == "active"
-    assert boosted["entity_diagnostics"]["adjustments"] > 0
-
-    base_scores = {r["article"]["id"]: r["boosted_score"] for r in baseline["recommendations"]}
-    for rec in boosted["recommendations"]:
-        evidence = rec["evidence"]["entity_adjustment"]
-        assert evidence["applied"] in (True, False)
-        assert evidence["multiplier"] <= 1.0 + config.LIVE_ENTITY_MAX_BOOST + 1e-9
-        assert evidence["multiplier"] >= 1.0 - config.LIVE_ENTITY_MAX_PENALTY - 1e-9
-        aid = rec["article"]["id"]
-        if aid in base_scores and evidence.get("applied"):
-            # The adjustment is applied to the live relevance, so a reordered
-            # result may carry a different pre-adjustment score; bound the ratio
-            # only when the ordering did not change.
-            if _ids(baseline).index(aid) == _ids(boosted).index(aid):
-                assert rec["boosted_score"] <= base_scores[aid] * (1.0 + config.LIVE_ENTITY_MAX_BOOST) + 1e-6
-
-
-def test_entity_strength_zero_is_exactly_off(entity_dataset):
-    disabled = _request(entity_dataset, use_entity_ranking=False).json()
-    zero = _request(entity_dataset, use_entity_ranking=True, entity_strength=0.0).json()
-    assert _ids(disabled) == _ids(zero)
-    assert zero["entity_diagnostics"]["adjustments"] == 0
-    assert zero["entity_diagnostics"]["candidate_coverage"] is None
+    for name in ("db.entities.bulk_get_entities", "src.entities.get_entity_extractor",
+                 "src.experimental_ranker.get_ranker", "src.model_registry.get_embedder"):
+        monkeypatch.setattr(name, forbidden)
+    baseline = _request(entity_dataset, fresh_live_run=False).json()
+    assert baseline["recommendations"]
+    for requested in (True, False, None):
+        response = _request(entity_dataset, fresh_live_run=False, use_entity_ranking=requested,
+                            entity_strength=1, use_experimental_ranker=True).json()
+        assert response["requested_settings"]["use_entity_ranking"] is requested
+        assert response["timings"]["cache_hit"]
+        assert response["effective_settings"]["entity_status"] == "disabled"
+        assert response["entity_diagnostics"]["adjustments"] == 0
+        assert response["recommendations"] == baseline["recommendations"]
+    assert client.post("/api/db/entities/backfill", json={"dataset": entity_dataset}).status_code == 409
 
 
 def test_specific_entities_must_match_by_label_and_cannot_demote_followups():
@@ -225,13 +163,13 @@ def test_ingestion_invalidates_only_changed_model_inputs(entity_dataset):
         row = dict(db.execute(text(
             "SELECT id, title, description, body, text_embed FROM articles WHERE id='source'"
         )).mappings().one())
-        assert _live_reusable_signals(db, [row]) == ({"source"}, {"source"})
+        assert _live_reusable_signals(db, [row]) == {"source"}
         changed = dict(row, body=(row["body"] or "") + " A witness appeared in court.")
-        assert _live_reusable_signals(db, [changed]) == ({"source"}, set())
+        assert _live_reusable_signals(db, [changed]) == {"source"}
         assert not bulk_get_entities(db, ["source"])["source"]
-        assert "source" in entity_backfill_candidates(db, version=config.ENTITY_EXTRACTION_VERSION)
+        assert db.scalar(text("SELECT entity_extraction_status FROM articles WHERE id='source'")) is None
         db.rollback()
-        assert _live_reusable_signals(db, [dict(row, text_embed="different")]) == (set(), {"source"})
+        assert _live_reusable_signals(db, [dict(row, text_embed="different")]) == set()
         assert db.scalar(text("SELECT embedding IS NULL FROM articles WHERE id='source'"))
 
 
@@ -261,57 +199,38 @@ def test_manual_live_invalid_embedding_never_writes(entity_dataset, monkeypatch,
         assert db.scalar(text("SELECT count(*) FROM articles WHERE id = 'manual_test'")) == 0
 
 
-@pytest.mark.parametrize("status", ["ok", "no_entities", "failed", "disabled"])
-def test_manual_live_publishes_entity_state_with_vector(entity_dataset, monkeypatch, status):
+def test_manual_live_publishes_vector_without_gliner(entity_dataset, monkeypatch):
     from api import editor_routes as editor
     from db.entities import bulk_get_entities
-    from src.entities import extraction_text
 
     class Embedder:
         def encode(self, *args, **kwargs):
             return [_vec(.9)]
 
-    class Extractor:
-        def extract(self, texts, *, ids):
-            assert ids == ["manual_test"]
-            assert texts == [extraction_text("Manual story", "", "Article body")]
-            if status == "failed":
-                raise TimeoutError("worker unavailable")
-            return [_entities(("person", "person alpha")) if status == "ok" else []]
-
     def extractor(**kwargs):
-        if status == "disabled":
-            pytest.fail("disabled extraction attempted inference")
-        return Extractor()
+        pytest.fail("Old Live attempted entity extraction")
 
     def clean(frame):
         return frame.assign(id="manual_test", date=editor.pd.Timestamp("2026-01-01", tz="UTC"),
                             text_embed="story", text_bm25="story", text_rerank="")
 
-    monkeypatch.setattr(config, "LIVE_ENTITY_EXTRACTION_ENABLED", status != "disabled")
     monkeypatch.setattr(editor, "get_embedder", lambda **kwargs: Embedder())
     monkeypatch.setattr("src.entities.get_entity_extractor", extractor)
     monkeypatch.setattr(editor, "clean_dataframe_live", clean)
     payload = editor.ManualLiveArticlePayload(title="Manual story", body="Article body", dataset=entity_dataset)
     with SessionLocal() as db:
         result = editor.add_manual_live_article(payload, db)
-        assert result["entity_status"] == status
+        assert result["entity_status"] == "disabled"
     with SessionLocal() as db:
         set_search_path(db, DatasetRepository.get_dataset_identity(db, entity_dataset)["schema_name"])
         assert db.scalar(text("SELECT embedding IS NOT NULL FROM articles WHERE id='manual_test'"))
-        stored = bulk_get_entities(db, ["manual_test"], current_only=True)["manual_test"]
-        assert bool(stored) == (status == "ok")
-        retry = entity_backfill_candidates(db, version=config.ENTITY_EXTRACTION_VERSION)
-        assert ("manual_test" in retry) == (status in {"disabled", "failed"})
-        stats = entity_stats(db)
-        assert stats["current_complete"] == (5 if status in {"ok", "no_entities"} else 4)
-        assert stats["current_with_entities"] == (5 if status == "ok" else 4)
+        assert not bulk_get_entities(db, ["manual_test"], current_only=True)["manual_test"]
         record = db.execute(text("""
             SELECT status, metadata_json, stage_timings FROM public.execution_records
             WHERE dataset_id = :dataset AND job_type = 'live_manual_ingestion'
         """), {"dataset": entity_dataset}).one()
-        assert record.status == ("partial" if status == "failed" else "completed")
-        assert json.loads(record.metadata_json)["entity_status"] == status
+        assert record.status == "completed"
+        assert json.loads(record.metadata_json)["entity_status"] == "disabled"
         timings = json.loads(record.stage_timings)
         assert 0 <= timings["embed_ms"] <= timings["total_ms"]
         assert 0 <= timings["entity_ms"] <= timings["total_ms"]
@@ -347,18 +266,6 @@ def test_as_of_precedes_each_branch_limit(entity_dataset):
         assert set(rows[0]["branches"]) == {"dense", "distinctive_lexical", "story_identifier", "editorial_link"}
 
 
-def test_optional_entity_failure_keeps_transaction_and_ranking_usable(entity_dataset, monkeypatch):
-    import db.entities
-    baseline = _request(entity_dataset, use_entity_ranking=False).json()
-    def missing_table(db, *args, **kwargs):
-        db.execute(text("SELECT * FROM missing_optional_entity_table"))
-    monkeypatch.setattr(db.entities, "bulk_get_entities", missing_table)
-    result = _request(entity_dataset, use_entity_ranking=True).json()
-    assert result["entity_diagnostics"]["status"] == "unavailable"
-    assert "l2_diagnostics" not in result
-    assert _ids(result) == _ids(baseline)
-
-
 def test_retired_options_are_ignored_and_absent_from_live_results(entity_dataset):
     from api.recommendations.contracts import RecommendRequest
     old_options = {"use_experimental_ranker": True, "experimental_influence": 0.3,
@@ -377,40 +284,6 @@ def test_retired_options_are_ignored_and_absent_from_live_results(entity_dataset
     assert [r["boosted_score"] for r in raw["recommendations"]] == [
         r["boosted_score"] for r in result["recommendations"]]
     assert all(r["confidence_band"] == "RAW" for r in raw["recommendations"])
-
-
-def test_missing_entities_do_not_guess(entity_dataset, monkeypatch):
-    monkeypatch.setattr(config, "LIVE_ENTITY_RANKING_ENABLED", True)
-    with SessionLocal() as db:
-        ds = DatasetRepository.get_dataset(db, entity_dataset)
-        set_search_path(db, ds["schema_name"])
-        db.execute(__import__("sqlalchemy").text(
-            "DELETE FROM article_entities WHERE article_id = 'source'"))
-        db.commit()
-    invalidate_dataset_runtime(entity_dataset)
-    data = _request(entity_dataset).json()
-    assert data["effective_settings"]["entity_status"] in {"no_source_entities", "unavailable"}
-    assert data["entity_diagnostics"]["adjustments"] == 0
-    baseline = _request(entity_dataset, use_entity_ranking=False).json()
-    assert _ids(data) == _ids(baseline)
-    assert [r["boosted_score"] for r in data["recommendations"]] == [
-        r["boosted_score"] for r in baseline["recommendations"]]
-
-
-def test_cache_token_covers_every_feature_switch(monkeypatch):
-    from api.server import _live_cache_feature_token, _live_feature_settings, RecommendRequest
-    monkeypatch.setattr(config, "LIVE_ENTITY_RANKING_ENABLED", True)
-    base = _live_cache_feature_token(_live_feature_settings(RecommendRequest(article_id="a")))
-    tokens = {
-        _live_cache_feature_token(_live_feature_settings(RecommendRequest(article_id="a", use_entity_ranking=False))),
-        _live_cache_feature_token(_live_feature_settings(RecommendRequest(article_id="a", entity_strength=0.5))),
-    }
-    assert base not in tokens
-    assert len(tokens) == 2
-    # retrieval_mode is part of the outer cache key, not the feature token.
-    from api.server import _live_feature_settings as _settings
-    assert _settings(RecommendRequest(article_id="a", retrieval_mode="dense_only"))["entity_requested"] == \
-        _settings(RecommendRequest(article_id="a"))["entity_requested"]
 
 
 def test_forced_backfill_reaches_later_pages(entity_dataset):

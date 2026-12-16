@@ -82,10 +82,6 @@
   background: linear-gradient(90deg, #20251f 0%, transparent 21%), url("media/printing-press.webp") center 49% / cover no-repeat;
   opacity: .93; min-height: 100%;
 }
-.desk-cover .home-search-bar { margin: 22px 0 0; max-width: 520px; background: #fffefa; border: 0; border-radius: 6px; padding: 5px 5px 5px 13px; }
-.desk-cover .home-search-bar input { color: #232620; height: 33px; font-size: .93rem; }
-.desk-cover .home-search-bar:focus-within { box-shadow: 0 0 0 3px #eb977d; }
-.desk-cover .home-search-bar .btn { min-height: 34px; gap: 8px; padding-inline: 15px; }
 .desk-cover .btn .desk-icon { width: 15px; color: inherit; }
 .desk-section-title { display: flex; align-items: center; gap: 16px; margin: 24px 0 10px; }
 .desk-section-title h2, .home-panel-head h2, .monitoring-card-title, .admin-panel h2, .desk-access-scope h2 {
@@ -227,9 +223,6 @@
   #app[data-desk] .workbench-main { padding-top: 16px; }
   .edition-line { font-size: .62rem; gap: 8px; }
   .desk-cover-copy { padding: 22px 16px; }
-  .desk-cover .home-search-bar { gap: 6px; }
-  .desk-cover .home-search-bar .btn { padding-inline: 9px; }
-  .desk-cover .home-search-bar .btn .desk-icon { display: none; }
   .home-panel { padding: 14px; }
   .home-activity-grid { grid-template-columns: minmax(0,1fr); }
 }

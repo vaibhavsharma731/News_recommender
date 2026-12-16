@@ -1,28 +1,14 @@
 """NewsRec live worker notebook source.
 
-Paste these cells into a Kaggle notebook.  The worker exposes:
-
-* ``/embed``             BGE-small embeddings - **unchanged contract**
-* ``/extract_entities``  GLiNER entity extraction (ingestion only, never live ranking)
-* ``/process``           combined embed + entity pass (two GPUs, concurrent)
-* ``/health``            open liveness + device/model summary
-* ``/stats``             authenticated counters
-* ``/diagnostics``       authenticated device / VRAM / benchmark snapshot
-* ``/benchmark``         authenticated BGE + GLiNER batch-size sweep
-* ``/cancel``            authenticated cooperative cancellation for long batches
-
-Device layout on a T4x2: ``cuda:0`` runs BGE, ``cuda:1`` runs GLiNER.  A
-single-GPU or CPU runtime is supported with automatic serialisation.  Live
-ranking runs on the API using PostgreSQL search; this worker never ranks and never touches
-the experimental XGBoost artifact.  Keep the final cell running.
+The Live notebook serves BGE embeddings. The V2-C notebook generated from
+this source also extracts typed entities. Article ranking runs on the API.
+Keep the final cell running.
 """
 import concurrent.futures, hmac, json, math, os, queue, re, socket, subprocess, sys, threading, time, urllib.request
+ENABLE_ENTITIES = False  # The V2-C notebook enables its ingestion model.
 subprocess.check_call([sys.executable, "-m", "pip", "install", "-q",
                        "fastapi", "uvicorn", "sentence-transformers"])
-try:
-    import gliner  # noqa: F401
-    import sentencepiece  # noqa: F401
-except Exception:
+if ENABLE_ENTITIES:
     subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "--upgrade",
                            "gliner==0.2.30", "sentencepiece", "protobuf"])
 import numpy as np, torch, uvicorn
@@ -318,7 +304,8 @@ def health():
         "status": "ok", "worker_role": "live",
         "provider": DASH_PROVIDER, "device": EMBED_DEVICE, "cuda": CUDA, "gpu_count": N_GPU, "gpu_names": GPU_NAMES,
         "embed_model": MODEL, "embed_revision": REVISION, "embed_dim": 384,
-        "entity_model": ENTITY_MODEL, "entity_revision": ENTITY_REVISION,
+        "entity_model": ENTITY_MODEL if ENABLE_ENTITIES else None,
+        "entity_revision": ENTITY_REVISION if ENABLE_ENTITIES else None,
         "entity_device": ENTITY_DEVICE, "entity_loaded": entity_model is not None,
         "shared_gpu": SHARED_GPU, "fp16": FP16_OK,
         "token_required": bool(TOKEN),
@@ -346,6 +333,8 @@ def embed(req: EmbedRequest, x_worker_token: str | None = Header(None)):
 @app.post("/extract_entities")
 def extract(req: EntityRequest, x_worker_token: str | None = Header(None)):
     auth(x_worker_token)
+    if not ENABLE_ENTITIES:
+        raise HTTPException(410, "Entity extraction belongs to Live V2-C")
     _limits(req.texts)
     if req.ids is not None and len(req.ids) != len(req.texts):
         raise HTTPException(400, "ids length must match texts length")
@@ -373,6 +362,8 @@ def extract(req: EntityRequest, x_worker_token: str | None = Header(None)):
 @app.post("/process")
 def process(req: ProcessRequest, x_worker_token: str | None = Header(None)):
     auth(x_worker_token)
+    if req.entities and not ENABLE_ENTITIES:
+        raise HTTPException(410, "Entity extraction belongs to Live V2-C")
     # Independent texts per stage: BGE must always see the exact token-budgeted
     # text_embed, while GLiNER sees its own extraction text.
     embedding_texts = req.embedding_texts if req.embedding_texts is not None else req.texts
@@ -473,7 +464,7 @@ def benchmark(req: BenchmarkRequest, x_worker_token: str | None = Header(None)):
             result["embed"][str(size)] = {"ms": round(ms, 2),
                                           "texts_per_s": round(len(texts) / max(ms / 1000, 1e-9), 2)}
         labels = sorted(ENTITY_ALLOWED)
-        for size in (req.entity_sizes or [16, 32, 64, 128]):
+        for size in ((req.entity_sizes or [16, 32, 64, 128]) if ENABLE_ENTITIES else []):
             started = time.perf_counter()
             extract_entities(texts, labels, ENTITY_DEFAULT_THRESHOLD, size)
             ms = (time.perf_counter() - started) * 1000
@@ -564,12 +555,13 @@ def worker_stop(run: str, x_worker_token: str | None = Header(None)):
 
 
 # Verify real model inference before advertising a tunnel or accepting CSV batches.
-print("Warming up BGE and GLiNER before opening the live tunnel...", flush=True)
+print("Warming up the worker before opening the live tunnel...", flush=True)
 if not TOKEN.strip():
     raise RuntimeError("Attach WORKER_TOKEN in Kaggle Secrets")
 _warmup_text = ["India reported market gains."]
 encode_texts(_warmup_text, 1)
-extract_entities(_warmup_text, ["location"], ENTITY_DEFAULT_THRESHOLD, 1)
+if ENABLE_ENTITIES:
+    extract_entities(_warmup_text, ["location"], ENTITY_DEFAULT_THRESHOLD, 1)
 
 def run_tunnels(origin, server_thread):
     cloudflared = "/usr/local/bin/cloudflared"

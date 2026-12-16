@@ -88,7 +88,7 @@ def score(source, candidate, controls=Controls()):
     shared = set(source.get("clusters", ())).intersection(candidate.get("clusters", ()))
     reasons = {
         "cosine": round(cosine, 4), "common_terms": sorted(terms)[:5],
-        "support_terms": sorted(support)[:5], "entities": sorted(names)[:4], "event_keys": sorted(groups),
+        "support_terms": sorted(support)[:5], "entities": sorted(names), "event_keys": sorted(groups),
         "editorial_link": linked, "days_apart": round(days, 2),
     }
     if controls.clusters and shared:

@@ -447,7 +447,101 @@ window.V2C = (() => {
     link.click();
     setTimeout(() => URL.revokeObjectURL(href), 1000);
   }
-  function story(item, index) {
+  function typedName(value) {
+    const split = value.indexOf(':');
+    return split < 0 ? value : value.slice(split + 1) + ' (' + value.slice(0, split) + ')';
+  }
+  function eventName(value) {
+    const [kind, fact, ...rest] = value.split(':');
+    if (kind === 'case') return 'Case ' + fact;
+    if (kind === 'exam') return fact.toUpperCase() + ' · ' + (rest[0] === '?' ? 'year unknown' : rest[0]);
+    if (kind === 'quarter' || kind === 'election_year') {
+      const period = kind === 'quarter' ? fact.toUpperCase() : 'Election ' + fact;
+      return period + ' · ' + typedName(rest.join(':'));
+    }
+    return value;
+  }
+  function groupProof(item, data) {
+    const box = node('div', null, 'vc-group-proof');
+    const report = node('div');
+    report.setAttribute('aria-live', 'polite');
+    function render({root, comparisons}) {
+      report.replaceChildren(node('div', 'First report · #' + root.id + ' · ' + date(root.published), 'vc-meta'),
+        node('strong', root.title),
+        node('p', 'V2-C compared each later article with this report within 21 days. These grouping scores are separate from the recommendation score.'));
+      for (const row of comparisons) {
+        const name = (row.id === data.source.id ? 'Anchor' : 'Recommendation') + ' #' + row.id;
+        const part = node('div', null, 'vc-root-match');
+        report.append(part);
+        if (row.unverified) {
+          part.append(node('p', name + ' belongs to this group, but the original score could not be reproduced.'));
+          continue;
+        }
+        const w = row.weights;
+        part.append(node('strong', name + ' · ' + row.affinity.toFixed(4) + ' reached the ' + row.threshold + ' threshold'));
+        pair(part, 'Similarity', w.similarity.toFixed(4));
+        pair(part, 'Shared words · ' + row.terms.join(', '), '+' + w.words.toFixed(4));
+        pair(part, 'GLiNER · ' + (row.entities.map(typedName).join(', ') || 'no shared names'), '+' + w.entities.toFixed(4));
+        if (row.event_keys.length) pair(part, row.event_keys.map(eventName).join(', '), '+' + w.event.toFixed(4));
+        pair(part, 'Time gap · ' + row.days_apart + ' days', '+' + w.freshness.toFixed(4));
+      }
+    }
+    const show = button('Why were these grouped?', async () => {
+      show.disabled = true;
+      report.textContent = 'Checking the first report…';
+      try {
+        const params = new URLSearchParams({article_id:data.source.id, match_id:item.id, generation:data.index_built_at});
+        const evidence = await api('event-evidence?' + params);
+        if (!box.isConnected || current?.data !== data) return;
+        item.event_evidence = evidence;
+        render(evidence);
+        show.hidden = true;
+      } catch (err) {
+        report.textContent = err.message;
+        show.disabled = false;
+      }
+    });
+    if (item.event_evidence) {
+      render(item.event_evidence);
+      show.hidden = true;
+    }
+    box.append(show, report);
+    return box;
+  }
+  function explainMatch(item, data) {
+    const {source, controls} = data;
+    const {entities, event_keys, cluster, weights} = item.reasons;
+    const section = node('div', null, 'vc-match');
+    function signal(label, enabled, points, description) {
+      const block = node('div');
+      pair(block, label, enabled ? '+' + (points || 0).toFixed(3) : 'Off');
+      block.append(node('p', description));
+      section.append(block);
+      return block;
+    }
+    const names = signal('GLiNER names', controls.entities, weights.entities,
+      !controls.entities ? 'Entity matching was off for this run.' :
+      entities.length ? 'Both articles share ' + entities.map(typedName).join(', ') +
+        '. Each matching name and type adds 0.02, up to 0.04.' :
+      'No stored name and type matched across both articles.');
+    if (controls.entities && item.entities) {
+      for (const [label, list] of [['Anchor only', source.entities], ['Recommendation only', item.entities]]) {
+        const other = list.filter(value => !entities.includes(value));
+        if (other.length) pair(names, label, other.map(typedName).join(', '));
+      }
+    }
+    signal('Event key', controls.events, weights.event, !controls.events ? 'Event keys were off for this run.' :
+      event_keys.length ? 'Both articles match ' + event_keys.map(eventName).join(', ') + '.' :
+      'No matching case, exam, election or quarter key.');
+    const groups = signal('Event group', controls.clusters, weights.cluster,
+      !controls.clusters ? 'Event groups were off for this run.' :
+      cluster === 'event' ? 'Both articles belong to the same published event group.' :
+      source.clustered ? 'This recommendation is outside the anchor’s event group.' :
+      'The anchor has no published event group.');
+    if (cluster === 'event' && data.index_built_at) groups.append(groupProof(item, data));
+    return section;
+  }
+  function story(item, index, data) {
     const card = node('article', null, 'vc-box vc-card');
     const row = node('div', null, 'vc-story');
     const photo = picture(item);
@@ -455,8 +549,10 @@ window.V2C = (() => {
     const copy = headline(item, true);
     const reasons = item.reasons;
     const tags = node('div', null, 'vc-tags');
-    const chips = [reasons.cluster && 'Same event', reasons.editorial_link && 'Editorial link',
-      ...reasons.entities, ...reasons.event_keys, ...reasons.common_terms].filter(Boolean);
+    const chips = [reasons.cluster === 'event' && 'Same event',
+      reasons.entities.length && 'GLiNER · ' + reasons.entities.length + (reasons.entities.length === 1 ? ' match' : ' matches'),
+      reasons.editorial_link && 'Editorial link', ...reasons.event_keys.map(eventName),
+      ...reasons.entities.map(typedName), ...reasons.common_terms].filter(Boolean);
     for (const value of chips.slice(0, 5)) tags.append(node('span', value));
     copy.append(tags);
     row.append(photo, copy);
@@ -464,6 +560,7 @@ window.V2C = (() => {
     const summary = node('summary');
     summary.append(node('span', 'Ranking evidence'), node('b', 'Score ' + item.score.toFixed(4)));
     const body = node('div', null, 'vc-evidence');
+    body.append(explainMatch(item, data), node('strong', 'Score breakdown'));
     for (const [name, value] of Object.entries(reasons.weights)) {
       const bar = node('div', null, 'vc-weight');
       const track = node('div');
@@ -475,8 +572,7 @@ window.V2C = (() => {
     }
     pair(body, 'Cosine similarity', reasons.cosine.toFixed(4));
     pair(body, 'Publication gap', reasons.days_apart + ' days');
-    for (const [name, values] of [['Names',reasons.entities],['Event keys',reasons.event_keys],
-      ['Headline terms',reasons.common_terms],['Supporting terms',reasons.support_terms]]) {
+    for (const [name, values] of [['Headline terms',reasons.common_terms],['Supporting terms',reasons.support_terms]]) {
       if (values.length) pair(body, name, values.join(', '));
     }
     body.append(node('p', 'Weighted signals add up to the ranking score. Higher scores rank first.'),
@@ -492,8 +588,8 @@ window.V2C = (() => {
     stats.append(node('summary', data.considered + ' candidates · ' + data.results.length + ' shown'));
     for (const [key, count] of rejected) pair(stats, key.replaceAll('_',' '), count);
     if (!rejected.length) stats.append(node('p', 'No candidates were rejected by the filters.'));
-    if (data.source.entities.length) pair(stats, 'Source entities', data.source.entities.join(', '));
-    if (data.source.event_keys.length) pair(stats, 'Source event keys', data.source.event_keys.join(', '));
+    if (data.source.entities.length) pair(stats, 'Anchor GLiNER names', data.source.entities.map(typedName).join(', '));
+    if (data.source.event_keys.length) pair(stats, 'Anchor event keys', data.source.event_keys.map(eventName).join(', '));
     const top = node('div', null, 'vc-row vc-result-head');
     const tools = node('div', null, 'vc-tools');
     const count = node('span', reviewed(current));
@@ -521,7 +617,7 @@ window.V2C = (() => {
     });
     latency.title = 'View request timing';
     ribbon.append(source, count, latency, next);
-    results.replaceChildren(top, stats, ribbon, ...data.results.map(story));
+    results.replaceChildren(top, stats, ribbon, ...data.results.map((item, i) => story(item, i, data)));
     for (const detail of results.querySelectorAll('.vc-card details')) {
       detail.ontoggle = () => {
         toggle.textContent = results.querySelector('.vc-card details:not([open])') ? 'Show evidence' : 'Hide evidence';

@@ -1,18 +1,7 @@
-"""GLiNER entity extraction for the Live pipeline.
+"""GLiNER client for V2 ingestion and utilities for historical entity records.
 
-Only one new neural model is introduced (:data:`config.GLINER_MODEL`).  It is
-pinned to a verified revision, runs on the Live worker (GPU 1 on a T4x2), and is
-invoked **at ingestion time** - never on an indexed live request.  Live requests
-only read the persisted ``article_entities`` rows.
-
-Extraction and ranking are deliberately separate features:
-
-* ``config.LIVE_ENTITY_EXTRACTION_ENABLED`` controls whether new ingestion jobs
-  populate entity rows and whether the resumable backfill is allowed to run.
-* ``config.LIVE_ENTITY_RANKING_ENABLED`` (plus a per-request flag) controls
-  whether the ranking path reads those rows.
-
-Disabling ranking therefore never deletes data.
+Old Live can invalidate obsolete metadata when an article changes.
+Its embedding and recommendation paths never call this model.
 """
 from __future__ import annotations
 
@@ -308,7 +297,7 @@ class GLiNERClient:
         ids: Sequence[str] | None = None,
         cancel_check=None,
     ) -> dict:
-        """Call ``/process`` on the Live worker so GPU 0 (BGE) and GPU 1 (GLiNER) overlap.
+        """Call ``/process`` on the V2-C worker for BGE and GLiNER inference.
 
         ``embedding_texts`` must be the exact token-budgeted ``text_embed`` and
         ``entity_texts`` the separately prepared extraction text.  ``texts`` is

@@ -66,11 +66,9 @@ if PRECOMPUTE_MODEL_URL:
 # Only /health is left open; without this token /embed and /rerank return 401.
 REMOTE_MODEL_TOKEN = os.getenv("REMOTE_MODEL_TOKEN", "").strip()
 
-# ─── Live entity intelligence (GLiNER, Live pipeline only) ──────────────────
-# Ingest once, then score eligible Live stories from stored, current entities.
-# Disable the score adjustment independently to roll back without re-ingesting.
-LIVE_ENTITY_EXTRACTION_ENABLED = os.getenv("NEWSREC_LIVE_ENTITY_EXTRACT", "1") == "1"
-LIVE_ENTITY_RANKING_ENABLED = os.getenv("NEWSREC_LIVE_ENTITY_RANK", "1") == "1"
+# Normal Live uses BGE only. V2-C owns its separate entity worker.
+LIVE_ENTITY_EXTRACTION_ENABLED = False
+LIVE_ENTITY_RANKING_ENABLED = False
 # These pins identify existing v1 rows as well as the original worker recipe.
 _GLINER_V1_MODEL = "urchade/gliner_small-v2.1"
 _GLINER_V1_REVISION = "4e091416cf7c3481db542c2a3d26156916f3a47f"

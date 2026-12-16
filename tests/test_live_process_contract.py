@@ -1,10 +1,11 @@
 """Live worker /process contract.
 
-BGE must receive the exact token-budgeted ``text_embed``; GLiNER must receive
-its separately prepared extraction text.  The worker module is executed with
+Live accepts embedding requests only. V2-C uses the exact token-budgeted
+BGE input and separately prepared GLiNER text.  The worker module is executed with
 stubbed neural imports (no GPU, no Kaggle installs) so the real request
 handlers, batching and ordering logic are exercised end to end in-process.
 """
+import os
 import json
 import sys
 import types
@@ -65,10 +66,11 @@ class FakeEntityModel:
                 for t in texts]
 
 
-@pytest.fixture(scope="module")
-def worker():
-    source = WORKER.read_text(encoding="utf-8").replace("\r\n", "\n")
-    assert MARKER in source, "worker layout changed; update the truncation marker"
+    inference = batch_predict_entities
+
+
+def load_worker(source):
+    assert "def process(" in source
     prefix = source.split(MARKER)[0]
 
     fake_st = types.ModuleType("sentence_transformers")
@@ -76,12 +78,34 @@ def worker():
     fake_st.CrossEncoder = object  # not used by the live worker
 
     namespace = {"__name__": "kaggle_live_worker_test", "__file__": str(WORKER)}
-    with patch("subprocess.check_call"), \
+    with patch.dict(os.environ, {"WORKER_TOKEN": "fixture"}), patch("subprocess.check_call"), \
          patch("os.path.exists", return_value=True), \
          patch.dict(sys.modules, {"sentence_transformers": fake_st}):
         exec(compile(prefix, str(WORKER), "exec"), namespace)
-    namespace["entity_model"] = FakeEntityModel()
+    namespace["TOKEN"] = ""
+    if namespace["ENABLE_ENTITIES"]:
+        namespace["entity_model"] = FakeEntityModel()
     return namespace
+
+
+@pytest.fixture(scope="module")
+def worker():
+    return load_worker(WORKER.read_text(encoding="utf8"))
+
+
+@pytest.fixture(scope="module")
+def v2_worker():
+    from api.kaggle_bundle import model_code
+    return load_worker(model_code("v2c"))
+
+
+def test_old_live_worker_disables_entity_requests(worker):
+    assert worker["health"]()["entity_model"] is None
+    for endpoint, request in (("process", worker["ProcessRequest"](texts=["a"], entities=True)),
+                              ("extract", worker["EntityRequest"](texts=["a"]))):
+        with pytest.raises(HTTPException) as error:
+            worker[endpoint](request)
+        assert error.value.status_code == 410
 
 
 def _embedder(worker):
@@ -98,23 +122,23 @@ def test_embed_and_process_produce_equivalent_bge_embeddings(worker):
     process_resp = worker["process"](worker["ProcessRequest"](
         embedding_texts=texts,
         entity_texts=["completely different entity text " * 8] * len(texts),
-        ids=["a", "b", "c"], embed=True, entities=True))
+        ids=["a", "b", "c"], embed=True, entities=False))
     assert len(embed_resp["vectors"]) == len(process_resp["vectors"]) == 3
     np.testing.assert_allclose(
         np.asarray(embed_resp["vectors"]), np.asarray(process_resp["vectors"]),
         rtol=0.0, atol=1e-6)
 
 
-def test_process_routes_each_stage_its_own_texts(worker):
-    worker["entity_model"].calls.clear()
-    _embedder(worker).calls.clear()
+def test_process_routes_each_stage_its_own_texts(v2_worker):
+    v2_worker["entity_model"].calls.clear()
+    _embedder(v2_worker).calls.clear()
     embed_texts = [f"EMBED {i} token-budgeted text" for i in range(4)]
     entity_texts = [f"ENTITY {i} extraction text " * 3 for i in range(4)]
-    worker["process"](worker["ProcessRequest"](
+    v2_worker["process"](v2_worker["ProcessRequest"](
         embedding_texts=embed_texts, entity_texts=entity_texts,
         ids=[str(i) for i in range(4)], embed=True, entities=True))
-    seen_embed = Counter(t for call in _embedder(worker).calls for t in call)
-    seen_entity = Counter(t for call in worker["entity_model"].calls for t in call)
+    seen_embed = Counter(t for call in _embedder(v2_worker).calls for t in call)
+    seen_entity = Counter(t for call in v2_worker["entity_model"].calls for t in call)
     assert seen_embed == Counter(embed_texts)
     assert seen_entity == Counter(entity_texts)
     assert not set(seen_embed) & set(seen_entity)
@@ -134,7 +158,7 @@ def test_long_embedding_texts_are_passed_through_untruncated(worker):
     _embedder(worker).calls.clear()
     long_text = ("Headline " + "description sentence. " * 500)[:10000]
     worker["process"](worker["ProcessRequest"](
-        embedding_texts=[long_text], entity_texts=["short"], embed=True, entities=True))
+        embedding_texts=[long_text], entity_texts=["short"], embed=True, entities=False))
     delivered = [t for call in _embedder(worker).calls for t in call]
     assert delivered == [long_text]
 
@@ -150,13 +174,13 @@ def test_extraction_text_includes_title_description_and_body_sentence():
     assert "The crucial body sentence mentions Mumbai." in text
 
 
-def test_mismatched_ids_length_is_rejected(worker):
+def test_mismatched_ids_length_is_rejected(v2_worker):
     with pytest.raises(HTTPException) as exc:
-        worker["process"](worker["ProcessRequest"](
+        v2_worker["process"](v2_worker["ProcessRequest"](
             embedding_texts=["a", "b"], entity_texts=["x"], ids=["1"], embed=True, entities=True))
     assert exc.value.status_code == 400
     with pytest.raises(HTTPException) as exc:
-        worker["process"](worker["ProcessRequest"](
+        v2_worker["process"](v2_worker["ProcessRequest"](
             embedding_texts=["a"], entity_texts=["x", "y"], ids=["1", "2"], embed=True, entities=True))
     assert exc.value.status_code == 400
 

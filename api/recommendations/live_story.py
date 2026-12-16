@@ -8,7 +8,6 @@ import numpy as np
 
 import config
 from api.recommendations.contracts import RecommendRequest, live_feature_settings
-from api.recommendations.enrichment import apply_live_enrichment
 from db.repository import ArticleRepository, LIVE_PUBLICATION_ZONE
 from src.calibration import ConfidenceCalibrator
 from src.duplicates import distinct_candidates
@@ -173,21 +172,10 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
         cand = eligible[i]
         return cand["qualification"]["class"] == "broader_topic", -cand["final_score"], cand["id"]
 
-    # Keep pre-entity scores and ranks for the evidence drawer.
-    baseline_order = sorted(range(len(eligible)), key=presentation_order)
-    baseline_rank = {int(i): r + 1 for r, i in enumerate(baseline_order)}
+    raw_order = sorted(range(len(eligible)), key=presentation_order)
+    raw_rank = {i: rank + 1 for rank, i in enumerate(raw_order)}
     baseline_scores = {str(c["id"]): round(float(c["final_score"]), 6) for c in eligible}
-
     feature_settings = live_feature_settings(body)
-    entity_runtime, entity_ms = apply_live_enrichment(
-        db, str(source_art.id), eligible, feature_settings, mark_stage
-    )
-
-    if entity_runtime["adjustments"]:
-        raw_order = sorted(baseline_order, key=presentation_order)
-        raw_rank = {i: rank + 1 for rank, i in enumerate(raw_order)}
-    else:
-        raw_order, raw_rank = baseline_order, baseline_rank
     mark_stage("ranking")
     if body.diversify and len(eligible) > 1:
         vector_rows = []
@@ -211,8 +199,6 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
         for idx in order:
             cand = eligible[idx]
             relevance_in = cand["relevance"]
-            if cand.get("entity_adjustment", {}).get("applied"):
-                relevance_in = min(0.99, float(cand["final_score"]))
             confidences[idx] = calibrator.calibrate(
                 relevance_in, agreement_count=min(2, len(cand["branches"])), max_signals=2)
         mark_stage("calibration")
@@ -224,9 +210,9 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
         cand = eligible[idx]
         conf = confidences.get(idx, {})
         displayed = conf["calibrated_prob"] if body.calibrate else round(cand["final_score"], 4)
-        entity_adj = cand.get("entity_adjustment") or {
+        entity_adj = {
             "applied": False, "multiplier": 1.0, "shared": [], "shared_count": 0,
-            "conflicting_labels": [], "reason": entity_runtime["status"],
+            "conflicting_labels": [], "reason": "disabled",
         }
         evidence = {
             "summary": cand["qualification"]["reason"],
@@ -243,7 +229,7 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
             "fusion_rrf": cand["rrf_score"],
             "retrieval_branches": cand["branches"],
             "freshness_reference_date": max_date.isoformat() if body.use_boosts else None,
-            "baseline_rank": baseline_rank.get(idx),
+            "baseline_rank": raw_rank[idx],
             "baseline_score": baseline_scores.get(str(cand["id"])),
             "entity_adjustment": entity_adj,
             "shared_entities": entity_adj.get("shared", []),
@@ -266,7 +252,7 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
         recs.append({
             "article": article, "score": displayed, "boosted_score": round(float(cand["final_score"]), 4),
             "rank": rank, "rank_raw": raw_rank[idx],
-            "baseline_rank": baseline_rank.get(idx),
+            "baseline_rank": raw_rank[idx],
             "entity": entity_adj,
             "confidence_band": conf["band"] if body.calibrate else "RAW",
             "margin": conf.get("margin", 0.0), "agreement_count": min(2, len(cand["branches"])),
@@ -295,11 +281,10 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
     direct_count = sum(r["evidence"]["qualification"] in {"direct_development", "related_feature"} for r in recs)
     mark_stage("evidence_and_response")
     total_ms = (last - started) * 1000
-    entity_diagnostics = dict(entity_runtime)
+    entity_diagnostics = {"enabled": False, "requested": False, "status": "disabled", "adjustments": 0,
+                          "source_entity_count": None, "candidate_coverage": None, "reason": None}
     entity_diagnostics["version"] = config.ENTITY_EXTRACTION_VERSION
     notes = ["Zero-model live article path; eligibility is applied before freshness."]
-    if entity_runtime["status"] != "disabled":
-        notes.append(f"Entity ranking: {entity_runtime['status']}.")
     return {
         "algorithm": body.algorithm,
         "method": "live_story_hybrid", "effective_method": "live_story_hybrid",
@@ -311,13 +296,13 @@ def compute_live_article_recommendations(db, body: RecommendRequest, source_art,
         "best_relevance": recs[0]["boosted_score"] if recs else 0.0,
         "requested_settings": body.requested_live_settings(),
         "effective_settings": {
-            "use_entity_ranking": bool(entity_runtime["enabled"]),
-            "entity_status": entity_runtime["status"],
+            "use_entity_ranking": False,
+            "entity_status": "disabled",
             "entity_strength": feature_settings["entity_strength"],
         },
         "timings": {"total_ms": round(total_ms, 2), "retrieval_ms": round(retrieval_ms, 2),
-                    "entity_ms": round(entity_ms, 3), "entity_status": entity_runtime["status"],
-                    "entity_adjustments": entity_runtime["adjustments"],
+                    "entity_ms": 0.0, "entity_status": "disabled",
+                    "entity_adjustments": 0,
                     "candidate_count": len(candidates), "eligible_count": len(eligible),
                     "algorithm": body.algorithm, "source": "postgresql_live_story", "stages_ms": stages},
         "notes": notes,
