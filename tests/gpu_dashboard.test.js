@@ -33,7 +33,9 @@ test('V2-C previews an anchor before Run live and keeps builds in Computation', 
   const status = {ready:false, initialized:true, can_build:false, reason:'Awaiting publication'};
   const articles = ['North','South'].map((title,i) =>
     ({id:String(i + 1), title, published:'2026-12-01', entities:[], event_keys:[]}));
+  let firePreview, finishRun;
   const sandbox = {
+    setTimeout(fn) { firePreview = fn; },
     window: {}, URL, URLSearchParams, AbortController, AbortSignal, performance,
     document: {getElementById: id => nodes[id], createElement: element, querySelector: element},
     Api:{v2cDatasets:async () => ({datasets:[{id:'city',name:'City', article_count:status.ready ? 2 : 0}]})},
@@ -42,11 +44,13 @@ test('V2-C previews an anchor before Run live and keeps builds in Computation', 
     fetch: async path => {
       const url = new URL(path, 'https://test.invalid');
       requests.push(url);
+      if (url.pathname.endsWith('/recommend')) await new Promise(resolve => { finishRun = resolve; });
       const answers = {
         status:{...status}, filters:{sections:[], years:[{
           year:2026, count:2, first_day:'2026-01-03', last_day:'2026-12-01'
         }]}, articles:{articles}, '1':articles[0],
-        recommend:{source:articles[0], controls:{}, considered:1, rejected:{},
+        preview:{article_id:url.searchParams.get('article_id'), index_built_at:status.built_at, results:[articles[1]]},
+        recommend:{source:articles[0], controls:{ann:true}, considered:1, rejected:{},
           timing_ms:{dispatch_and_checkout:1,retrieve:2,rank:1,server:4},
           results:[{...articles[1],score:0.7,reasons:{cosine:0.7, days_apart:1, weights:{},
             common_terms:[],support_terms:[],entities:[],event_keys:[]}}]},
@@ -100,8 +104,15 @@ test('V2-C previews an anchor before Run live and keeps builds in Computation', 
   assert.deepEqual(target, ['live_city', true, articles[0]]);
   assert.equal(requests.at(-1).searchParams.get('dataset'), 'live_city');
   assert.equal(requests.some(r => r.pathname.endsWith('/recommend')), false);
-  await vc('run').onclick();
+  const full = vc('run').onclick();
   const request = requests.at(-1);
+  await firePreview();
+  assert.equal(requests.at(-1).pathname, '/api/v2c/preview');
+  assert.equal(requests.at(-1).searchParams.get('dataset'), 'city');
+  assert.equal(vc('results').children[0].className, 'vc-preview');
+  assert.equal(vc('run').disabled, true);
+  finishRun();
+  await full;
   assert.equal(request.pathname, '/api/v2c/recommend');
   assert.equal(request.searchParams.get('dataset'), 'city');
   assert.equal(request.searchParams.get('article_id'), '1');
@@ -110,7 +121,17 @@ test('V2-C previews an anchor before Run live and keeps builds in Computation', 
   assert.equal(vc('message').textContent, '');
   assert.equal(vc('results').children.at(-1).className, 'vc-box vc-card');
   assert.equal(vc('history').hidden, false);
+  firePreview = null;
+  const repeat = vc('run').onclick();
+  assert.equal(firePreview, null);
+  finishRun();
+  await repeat;
   vc('list').children[1].onclick();
+  const interrupted = vc('run').onclick();
+  vc('signal-events').onchange();
+  await firePreview();
+  finishRun();
+  await interrupted;
   assert.equal(vc('results').children.length, 0);
   assert.equal(vc('list').children[0]['aria-pressed'], 'false');
   assert.equal(vc('source').children[1].children[1].textContent, 'South');

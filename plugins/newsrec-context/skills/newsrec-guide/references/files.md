@@ -344,7 +344,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | docs/LIVE_PIPLINE_V2.md | Independent Live V2 research, runbook, scale tests and rollout gates. |
 | docs/LIVE_V2_CLUSTERING.md | V2-A through D research, quality and latency comparison, refresh and rollback. |
 | docs/LIVE_V2_TRIALS.md | V2 quality, model trials, 500 ms HTTP measurements and limitations. |
-| docs/LIVE_V2C.md | Live V2-C setup, random sampling, evaluation, JSON export, controls and performance. |
+| docs/LIVE_V2C.md | Live V2-C setup, early results, signal counts, event evidence, sampling, evaluation, export, controls and performance. |
 | docs/operator-ui-audit.md | Visual inventory of operator controls, request and job states, and desktop and mobile captures. |
 | docs/operator-ui-captures.pdf | Bookmarked desktop and mobile screenshots before and after the operator UI changes. |
 | docs/PRECOMPUTE_PERFORMANCE.md | Precompute pipeline performance |
@@ -372,7 +372,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/css/sidebar.css | Styles for sidebar. |
 | frontend/css/tabs.css | Saved and Search panel visibility and discovery styling. |
 | frontend/css/toast.css | Styles for toast. |
-| frontend/css/v2c.css | Shared Live and V2-C cover and panels, V2-C three-column dashboard, anchor list, sticky review bar, inline history, mobile layout and Computation form. |
+| frontend/css/v2c.css | Shared Live and V2-C cover and panels, V2-C three-column dashboard, anchor list, early matches, signal details, sticky review bar, inline history, mobile layout and Computation form. |
 | frontend/css/variables.css | Styles for variables. |
 | frontend/css/workspace.css | Shared palette and navigation across eight views, Overview cover and activity panels, Monitoring badge and header, Settings and reduced motion. |
 
@@ -387,7 +387,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | Path | Contents |
 | --- | --- |
 | frontend/favicon.svg | Application favicon. |
-| frontend/index.html | Overview pipeline architecture controls and detail dialog, separate Recommend, Live and Live V2-C views, backend, Kaggle and Colab tabs, named V2-C forms, Kaggle power and expandable Monitoring sections, IDs, styles and scripts. |
+| frontend/index.html | Overview pipeline architecture controls and detail dialog, separate Recommend, Live and Live V2-C views, backend, Kaggle and Colab tabs, named V2-C forms and event key filter, Kaggle power and expandable Monitoring sections, IDs, styles and scripts. |
 
 ## frontend/js
 
@@ -410,7 +410,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/js/state.js | Shared browser session state and defaults. |
 | frontend/js/tabs.js | Saved recommendations, article lists, Search and dataset selection for random stories. |
 | frontend/js/ui.js | Shared rendering and article evidence drawer. |
-| frontend/js/v2c.js | V2-C databases, filters, paired Live anchors, Run live, GLiNER matches, first report comparisons, ratings, timing, export and Computation-only builds. |
+| frontend/js/v2c.js | V2-C databases, filters, paired Live anchors, Run live, early matches, signal counts, GLiNER matches, first report comparisons, ratings, timing, export and Computation-only builds. |
 
 ## live_pipline_v2
 
@@ -430,11 +430,11 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | live_pipline_v2/ingestion.py | Shared Kaggle and exclusive CLI writer locks, publication_lock, worker contract, inference and legacy import. |
 | live_pipline_v2/jobs.py | Local CSV upload, V2-C build or event refresh, stage counters and progress timestamps. |
 | live_pipline_v2/ranking.py | Check V2 evidence, report shared typed names and score contributions, rank matches and apply optional cluster diversity. |
-| live_pipline_v2/retrieval.py | V2 vector, lexical, cluster and link retrieval with snapshot-checked Studio neighbor reuse, displayed names, index generation and archive timeout. |
+| live_pipline_v2/retrieval.py | V2 vector, lexical, cluster and link retrieval with snapshot-checked Studio neighbor reuse, signal_report, retrieval paths, event keys and archive search breadth. |
 | live_pipline_v2/routes.py | Generic Live V2 read API and shared time and concurrency limits. |
 | live_pipline_v2/scale_fixture.py | Synthetic capacity fixture. Only usable in a new local newsrec_probe_* database. |
 | live_pipline_v2/storage.py | Publish V2 articles, check writer privileges and HNSW availability, index groups and invalidate C snapshots. |
-| live_pipline_v2/studio.py | V2-C databases, status, protected setup, IST years, anchor filters and paging, deadlines, event membership checks and local compute. |
+| live_pipline_v2/studio.py | V2-C databases, status, protected setup, IST years, event key filter, paging, preview, deadlines, event membership checks and local compute. |
 
 ## models/experimental_ranker
 
@@ -566,7 +566,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | Path | Contents |
 | --- | --- |
 | tests/conftest.py | Entry points include models_on. |
-| tests/gpu_dashboard.test.js | Node checks for V2-C anchor selection, recommendations, local article and batch counters, unavailable status, pipeline and provider selection, job controls, secondary status in the header and connectivity. |
+| tests/gpu_dashboard.test.js | Node checks for V2-C anchor selection, provisional and final results, cancellation, local article and batch counters, unavailable status, pipeline and provider selection, job controls, secondary status in the header and connectivity. |
 | tests/monitoring_dashboard.test.js | Node checks for the active V2-C dataset, running and paused jobs, request samples, missing values, stale resources and conditional history columns. |
 | tests/pipeline_guide.test.js | Node tests for the three Overview maps, nested groups, walkthrough controls, component coverage and boost arithmetic. |
 | tests/test_admin_control.py | Regression coverage includes test_admin_status_is_public, test_worker_status_available_without_aws_control. |
@@ -603,4 +603,4 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | tests/test_strategy_e.py | Regression coverage includes test_same_umbrella_same_subsection, test_same_umbrella_diff_subsection. |
 | tests/test_two_pipeline_separation.py | Regression coverage includes test_two_pipeline_table_separation, test_live_manual_ingestion_endpoint. |
 | tests/test_v2c_scale.py | Opt-in 100,000-row V2-C synthetic HTTP and nearest-neighbor checks. |
-| tests/test_v2c_studio.py | Test V2-C setup, counts, relay, restricted publication, recovery, rollback, sampling, controls, GLiNER matches, group evidence, deadlines and worker contract. |
+| tests/test_v2c_studio.py | Test V2-C setup, counts, relay, restricted publication, recovery, rollback, sampling, all eight signals, preview, editorial links, GLiNER matches, group evidence, deadlines and worker contract. |

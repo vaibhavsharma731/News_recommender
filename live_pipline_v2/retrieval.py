@@ -10,8 +10,10 @@ from .ranking import rank
 from .storage import READY
 
 EF_SEARCH = 128
+ARCHIVE_EF_SEARCH = 96
 LIMITS = f"SET LOCAL hnsw.ef_search={EF_SEARCH}; SET LOCAL statement_timeout='350ms';"
-ARCHIVE_LIMITS = f"SET LOCAL hnsw.ef_search={EF_SEARCH}; SET LOCAL statement_timeout='18s';"
+ARCHIVE_LIMITS = f"SET LOCAL hnsw.ef_search={ARCHIVE_EF_SEARCH}; SET LOCAL statement_timeout='18s';"
+PREVIEW_LIMITS = "SET LOCAL statement_timeout='4s';"
 MEMBERSHIPS = """ARRAY(SELECT p.key FROM live_pipline_v2.postings p
                        WHERE p.id=a.id AND left(p.key,4)='~v1:'
                        AND (NOT %(studio)s OR left(p.key,8)='~v1:c:e:') ORDER BY p.key LIMIT 2)"""
@@ -41,7 +43,10 @@ WITH gate AS MATERIALIZED (
     SELECT unnest(%(cached_ids)s::text[]) FROM src s
     WHERE %(ann)s AND s.generation = %(cached_generation)s
 ), hits AS MATERIALIZED (
-    SELECT h.id FROM src s CROSS JOIN LATERAL unnest(s.keys || s.clusters) k(term)
+    SELECT h.id, CASE left(k.term,2)
+        WHEN 'g:' THEN 'events' WHEN 'n:' THEN 'entities'
+        WHEN '~v' THEN 'clusters' ELSE 'keywords' END AS channel
+    FROM src s CROSS JOIN LATERAL unnest(s.keys || s.clusters) k(term)
     CROSS JOIN LATERAL (
         (SELECT id FROM live_pipline_v2.postings
          WHERE key=k.term AND published <= s.published
@@ -56,17 +61,21 @@ WITH gate AS MATERIALIZED (
         WHEN 'g:' THEN %(events)s WHEN 'n:' THEN %(entities)s
         WHEN '~v' THEN %(clusters)s ELSE %(keywords)s END
 ), pool AS MATERIALIZED (
-    SELECT id FROM neighbors UNION SELECT id FROM hits
-    UNION SELECT jsonb_array_elements_text(s.evidence->'links') FROM src s WHERE %(links)s
+    SELECT id, array_agg(DISTINCT channel ORDER BY channel) AS channels FROM (
+        SELECT id, 'ann' AS channel FROM neighbors
+        UNION ALL SELECT id, channel FROM hits
+        UNION ALL SELECT jsonb_array_elements_text(s.evidence->'links'), 'links'
+        FROM src s WHERE %(links)s
+    ) sightings GROUP BY id
 )
 SELECT CASE WHEN g.ok THEN 'source' ELSE 'offline' END AS role,
        s.id,s.title,s.url,s.section,s.published,s.evidence,1::float8 AS cosine,s.clusters,
-       s.generation, ARRAY(SELECT id FROM neighbors) AS neighbor_ids
+       s.generation, ARRAY(SELECT id FROM neighbors) AS neighbor_ids, NULL::text[] AS channels
 FROM gate g LEFT JOIN src s ON true
 UNION ALL
 SELECT 'candidate',a.id,a.title,a.url,a.section,a.published,a.evidence,
        1 - (a.embedding <=> s.embedding),
-       CASE WHEN cardinality(s.clusters)>0 THEN {MEMBERSHIPS} ELSE ARRAY[]::text[] END, NULL, NULL
+       CASE WHEN cardinality(s.clusters)>0 THEN {MEMBERSHIPS} ELSE ARRAY[]::text[] END, NULL, NULL, p.channels
 FROM pool p JOIN live_pipline_v2.articles a ON a.id=p.id CROSS JOIN src s
 WHERE a.id <> s.id AND a.published <= COALESCE(%(asof)s::timestamptz, now())
 """
@@ -74,6 +83,28 @@ WHERE a.id <> s.id AND a.published <= COALESCE(%(asof)s::timestamptz, now())
 
 class Unavailable(Exception):
     pass
+
+
+def signal_report(source, candidates, results):
+    """Count distinct eligible candidates per retrieval path before ranking.
+
+    Scoring is separate. A pair can share a name without either article
+    appearing in the other's bounded name posting list, for example.
+    """
+    by_id = {row["id"]: row for row in candidates}
+    for result in results:
+        row = by_id[result["id"]]
+        result.update(entities=row["evidence"]["names"], event_keys=row["evidence"]["groups"],
+                      retrieved_by=row["channels"])
+    lanes = ("ann", "keywords", "entities", "events", "clusters", "links")
+    scores = dict(entities="entities", events="event", clusters="cluster", links="link",
+                  context="context", freshness="freshness")
+    return {
+        "retrieved": {key: sum(key in row["channels"] for row in candidates) for key in lanes},
+        "scored": {key: sum(result["reasons"]["weights"].get(weight, 0) > 0 for result in results)
+                   for key, weight in scores.items()},
+        "outgoing_links": len(source["evidence"]["links"]),
+    }
 
 
 def params(article_id, as_of=None, controls=Controls(), studio=False):
@@ -84,16 +115,19 @@ def params(article_id, as_of=None, controls=Controls(), studio=False):
 
 
 def recommend(cur, article_id, top_k=5, as_of=None, *, controls=Controls(), studio=False,
-              archive_wait=False):
+              archive_wait=False, preview=False):
     if not 1 <= top_k <= 20:
         raise ValueError("Expected top_k between 1 and 20")
     start = perf_counter()
     limits = ARCHIVE_LIMITS if studio and archive_wait else LIMITS
+    if studio and preview and not controls.ann:
+        limits = PREVIEW_LIMITS
     bindings = params(article_id, as_of, controls, studio)
     cache_key = None
     if studio and controls.ann:
         info = cur.connection.info
-        cache_key = (info.host, info.port, info.dbname, getattr(cur, "dataset_schema", None), str(article_id))
+        cache_key = (info.host, info.port, info.dbname, getattr(cur, "dataset_schema", None),
+                     str(article_id), ARCHIVE_EF_SEARCH if archive_wait else EF_SEARCH)
         with _neighbor_lock:
             cached = _neighbor_cache.get(cache_key)
             if cached:
@@ -115,15 +149,10 @@ def recommend(cur, article_id, top_k=5, as_of=None, *, controls=Controls(), stud
     candidates = [r for r in items if r["role"] == "candidate"]
     fetched = perf_counter()
     results, rejected = rank(source, candidates, top_k, controls=controls)
-    if studio:
-        # Compare stored names only for the displayed articles. No extra database
-        # round trip, even when the user has switched entity scoring off.
-        by_id = {row["id"]: row["evidence"] for row in candidates}
-        for result in results:
-            result["entities"] = by_id[result["id"]]["names"]
+    report = signal_report(source, candidates, results) if studio else None
     end = perf_counter()
     return {
-        **({"index_built_at": source["generation"]} if studio else {}),
+        **({"index_built_at": source["generation"], "signals": report} if studio else {}),
         "source": {**{k: source[k] for k in ("id", "title", "section", "url")},
                    "published": source["published"].isoformat(),
                    "image": source["evidence"].get("image", ""),

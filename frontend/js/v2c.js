@@ -80,7 +80,7 @@ window.V2C = (() => {
     select(picker.value);
     refresh();
   };
-  const filters = ['match','oldest','section','from_day','to_day','grouped'];
+  const filters = ['match','oldest','section','from_day','to_day','grouped','has_event_key'];
   const prompts = {headline:'All headline words', phrase:'Words in this order', id:'Article ID, e.g. 1631'};
   function pairedLive() {
     const live = document.getElementById('hybrid-lab-dataset-select');
@@ -209,7 +209,13 @@ window.V2C = (() => {
     }
   }
   function showAnchor() {
-    el('source').replaceChildren(picture(selected), headline(selected, true));
+    const copy = headline(selected, true);
+    if (selected.event_keys?.length) {
+      const keys = node('div', null, 'vc-tags');
+      for (const key of selected.event_keys) keys.append(node('span', eventName(key)));
+      copy.append(keys);
+    }
+    el('source').replaceChildren(picture(selected), copy);
     highlight();
   }
   function choose(item) {
@@ -349,13 +355,14 @@ window.V2C = (() => {
     row.append(node('span', name), node('b', value));
     parent.append(row);
   }
-  function timing(t, elapsed) {
+  function timing(t, elapsed, preview) {
     el('ms').textContent = ms(elapsed);
     el('ms').classList.toggle('vc-error', elapsed > 500);
     el('bar').style.width = Math.min(100, elapsed / 5) + '%';
     el('budget').textContent = (elapsed <= 500 ? 'Within' : 'Over') + ' 500 ms target · View breakdown';
     const detail = el('timing');
     detail.replaceChildren();
+    if (preview != null) pair(detail, 'Early matches shown', ms(preview));
     pair(detail, 'Dispatch and DB checkout', ms(t.dispatch_and_checkout));
     pair(detail, 'Retrieval and decoding', ms(t.retrieve));
     pair(detail, 'Ranking and filters', ms(t.rank));
@@ -397,7 +404,7 @@ window.V2C = (() => {
     enable();
     if (rerun) return run();
     current = record;
-    timing(record.data.timing_ms, record.elapsed_ms);
+    timing(record.data.timing_ms, record.elapsed_ms, record.preview_ms);
     display(record.data);
     message('Saved run · ' + new Date(record.at).toLocaleString('en-IN') +
       (info?.ready ? ' · Run live for a new measurement.' : ' · Reconnect to the index to run again.'));
@@ -512,9 +519,9 @@ window.V2C = (() => {
     const {source, controls} = data;
     const {entities, event_keys, cluster, weights} = item.reasons;
     const section = node('div', null, 'vc-match');
-    function signal(label, enabled, points, description) {
+    function signal(label, enabled, points, description, missing = 'No match') {
       const block = node('div');
-      pair(block, label, enabled ? '+' + (points || 0).toFixed(3) : 'Off');
+      pair(block, label, !enabled ? 'Off' : points ? '+' + points.toFixed(3) : missing);
       block.append(node('p', description));
       section.append(block);
       return block;
@@ -523,6 +530,8 @@ window.V2C = (() => {
       !controls.entities ? 'Entity matching was off for this run.' :
       entities.length ? 'Both articles share ' + entities.map(typedName).join(', ') +
         '. Each matching name and type adds 0.02, up to 0.04.' :
+      !source.entities.length ? 'The anchor has no stored names.' :
+      !item.entities?.length ? 'This story has no stored names.' :
       'No stored name and type matched across both articles.');
     if (controls.entities && item.entities) {
       for (const [label, list] of [['Anchor only', source.entities], ['Recommendation only', item.entities]]) {
@@ -532,12 +541,15 @@ window.V2C = (() => {
     }
     signal('Event key', controls.events, weights.event, !controls.events ? 'Event keys were off for this run.' :
       event_keys.length ? 'Both articles match ' + event_keys.map(eventName).join(', ') + '.' :
-      'No matching case, exam, election or quarter key.');
+      !source.event_keys.length ? 'The anchor has no case, exam, election or quarter key. It can still belong to an event group.' :
+      !item.event_keys?.length ? 'This story has no event key to match against the anchor.' :
+      'The two articles have different event keys.',
+      !source.event_keys.length ? 'No anchor key' : !item.event_keys?.length ? 'No story key' : 'Different keys');
     const groups = signal('Event group', controls.clusters, weights.cluster,
       !controls.clusters ? 'Event groups were off for this run.' :
       cluster === 'event' ? 'Both articles belong to the same published event group.' :
       source.clustered ? 'This recommendation is outside the anchor’s event group.' :
-      'The anchor has no published event group.');
+      'The anchor has no published event group.', source.clustered ? 'Outside group' : 'Ungrouped anchor');
     if (cluster === 'event' && data.index_built_at) groups.append(groupProof(item, data));
     return section;
   }
@@ -561,6 +573,8 @@ window.V2C = (() => {
     summary.append(node('span', 'Ranking evidence'), node('b', 'Score ' + item.score.toFixed(4)));
     const body = node('div', null, 'vc-evidence');
     body.append(explainMatch(item, data), node('strong', 'Score breakdown'));
+    if (item.retrieved_by) pair(body, 'Found by', controls.filter(([key]) =>
+      item.retrieved_by.includes(key)).map(([,title]) => title).join(', '));
     for (const [name, value] of Object.entries(reasons.weights)) {
       const bar = node('div', null, 'vc-weight');
       const track = node('div');
@@ -581,11 +595,27 @@ window.V2C = (() => {
     card.append(row, rate(index), details);
     return card;
   }
+  function auditSignals(stats, data) {
+    const {retrieved, scored, outgoing_links} = data.signals;
+    stats.append(node('p', 'Found counts candidates before filtering. Boosted counts final stories that gained points. One story can match several signals.'));
+    for (const [key, title] of controls) {
+      const counts = [];
+      if (key in retrieved) counts.push(retrieved[key] + ' found');
+      if (key in scored) counts.push(scored[key] + ' boosted');
+      if (key === 'events' && !data.source.event_keys.length) counts.splice(0, counts.length, 'No anchor key');
+      if (key === 'clusters' && !data.source.clustered) counts.splice(0, counts.length, 'Ungrouped anchor');
+      if (key === 'entities' && !data.source.entities.length) counts.splice(0, counts.length, 'No anchor names');
+      if (key === 'links' && !outgoing_links) counts[0] = 'No outgoing links';
+      pair(stats, title, data.controls[key] ? counts.join(' · ') : 'Off');
+    }
+    stats.append(node('p', 'Vector and headline search find candidates. Similarity and headline overlap still count in the base score. Context and freshness only affect ranking.'));
+  }
   function display(data) {
     const results = el('results');
     const rejected = Object.entries(data.rejected);
     const stats = node('details', null, 'vc-audit');
-    stats.append(node('summary', data.considered + ' candidates · ' + data.results.length + ' shown'));
+    stats.append(node('summary', 'Signal details · ' + data.considered + ' candidates · ' + data.results.length + ' shown'));
+    if (data.signals) auditSignals(stats, data);
     for (const [key, count] of rejected) pair(stats, key.replaceAll('_',' '), count);
     if (!rejected.length) stats.append(node('p', 'No candidates were rejected by the filters.'));
     if (data.source.entities.length) pair(stats, 'Anchor GLiNER names', data.source.entities.map(typedName).join(', '));
@@ -625,6 +655,23 @@ window.V2C = (() => {
     }
     message(data.results.length ? '' : 'No story cleared the evidence checks. Try another source or reset the signals.');
   }
+  async function showPreview(params, signal, start) {
+    const data = await api('preview?' + params, {signal});
+    if (signal.aborted || data.article_id !== selected?.id || !data.results.length ||
+        (indexBuild && data.index_built_at !== indexBuild)) return;
+    const panel = node('section', null, 'vc-preview');
+    panel.append(node('h2', 'Early matches'),
+      node('p', 'Vector search is still running. Stories and order may change.'));
+    for (const item of data.results) {
+      const row = node('div', null, 'vc-story vc-box');
+      row.append(picture(item), headline(item, true));
+      panel.append(row);
+    }
+    el('results').replaceChildren(panel);
+    const elapsed = performance.now() - start;
+    message('Early matches in ' + ms(elapsed) + ' · Finishing the full ranking…');
+    return elapsed;
+  }
   async function run() {
     if (!selected || !info?.ready || el('run').disabled) return;
     invalidate();
@@ -637,6 +684,22 @@ window.V2C = (() => {
     enable();
     message(archive ? 'Searching the archive. A cold index can take up to 20 seconds.' : 'Retrieving and ranking stories…');
     const start = performance.now();
+    let previewTimer, previewMs;
+    const preview = new AbortController();
+    const stopPreview = () => {
+      clearTimeout(previewTimer);
+      preview.abort();
+    };
+    controller.signal.addEventListener('abort', stopPreview, {once:true});
+    const enabled = key => params.get(key) === 'true';
+    // Prioritize the full request. Skip speculative reads on warm reruns.
+    if (archive && enabled('ann') && ['keywords','entities','events','clusters','links'].some(enabled) &&
+        !runs.some(r => r.data.source.id === selected.id && r.data.controls.ann)) {
+      previewTimer = setTimeout(async () => {
+        try { previewMs = await showPreview(params, preview.signal, start); }
+        catch { /* A busy or older server can still return the full ranking. */ }
+      }, 250);
+    }
     try {
       const data = await api('recommend?' + params, {signal:controller.signal});
       const elapsed = performance.now() - start;
@@ -644,16 +707,20 @@ window.V2C = (() => {
       selected = data.source;
       showAnchor();
       current = {at:new Date().toISOString(), limit:Number(params.get('top_k')), elapsed_ms:elapsed,
-        ratings:data.results.map(() => null), data};
+        preview_ms:previewMs, ratings:data.results.map(() => null), data};
       runs.unshift(current);
       if (runs.length > 20) runs.pop();
       el('count').textContent = runs.length;
       renderHistory();
-      timing(data.timing_ms, elapsed);
+      timing(data.timing_ms, elapsed, previewMs);
       display(data);
     } catch (err) {
-      if (!controller.signal.aborted) message(err.message, true);
+      if (!controller.signal.aborted) {
+        el('results').replaceChildren();
+        message(err.message, true);
+      }
     } finally {
+      stopPreview();
       if (runRequest === controller) {
         delete root.dataset.running;
         runRequest = null;

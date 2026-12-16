@@ -487,6 +487,52 @@ def test_neighbor_reuse_expires_when_a_new_snapshot_is_published(local, tmp_path
     assert "003" in matches()
 
 
+def test_studio_signals_and_preview_follow_actual_retrieval(local, tmp_path):
+    engine, client, worker = local
+    path = tmp_path / "linked.csv"
+    path.write_text('''articleId,title,description,postPublishDate,section,linked_ids
+001,Chennai court hears petition 123/2025 on road repair,District roads,2025-03-05T10:00:00Z,City,"[""002""]"
+002,Chennai court delays petition 123/2025 on road repair,District roads,2025-03-06T10:00:00Z,City,[]
+003,Monsoon outlook for coastal towns,Climate,2025-03-07T10:00:00Z,Weather,[]
+''')
+    build.build_c(engine, path)
+    calls = worker.calls
+    articles = client.get("/api/v2c/articles?has_event_key=true").json()["articles"]
+    assert [a["id"] for a in articles] == ["002", "001"]
+    assert all(a["event_keys"] == ["case:123/2025"] for a in articles)
+
+    def run(endpoint="recommend", **params):
+        response = client.get("/api/v2c/" + endpoint, params={"article_id": "001", **params})
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        return response.json()
+
+    data = run(archive_wait=True)
+    best = data["results"][0]
+    assert best["id"] == "002"
+    assert best["event_keys"] == best["reasons"]["event_keys"] == ["case:123/2025"]
+    assert best["reasons"]["weights"]["event"] == .06
+    assert best["reasons"]["weights"]["link"] == .14
+    signals = data["signals"]
+    assert signals["outgoing_links"] == 1
+    assert set(best["retrieved_by"]) == set(signals["retrieved"])
+    assert all(value == 1 for value in signals["scored"].values())
+    assert signals["retrieved"]["ann"] == data["considered"] == 2
+    for key in data["controls"]:
+        other = run(**{key: False})
+        assert other["signals"]["retrieved"].get(key, 0) == 0
+        assert other["signals"]["scored"].get(key, 0) == 0
+        assert key not in other["results"][0]["retrieved_by"]
+    disabled = dict.fromkeys(signals["retrieved"], False)
+    preview = run("preview")
+    assert preview["index_built_at"] == data["index_built_at"]
+    assert [row["id"] for row in preview["results"]] == ["002"]
+    assert "score" not in preview["results"][0]
+    assert not run("preview", **dict(disabled, ann=True))["results"]
+    assert run("preview", **dict(disabled, links=True))["results"] == preview["results"]
+    assert client.get("/api/v2c/preview?article_id=001&dataset=unknown").status_code == 404
+    assert worker.calls == calls
+
+
 def test_event_evidence_uses_published_root_and_rejects_stale_runs(local, tmp_path):
     engine, client, worker = local
     path = tmp_path / "events.csv"

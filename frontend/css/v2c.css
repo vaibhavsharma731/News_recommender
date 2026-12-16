@@ -123,6 +123,9 @@
 #vc-results:not(:empty) { margin-top:28px; }
 .vc-audit { margin:10px 0 14px; }
 .vc-audit summary { padding:6px 2px; }
+.vc-audit .vc-row b { text-align:right; overflow-wrap:anywhere; }
+.vc-preview .vc-story { margin-top:12px; padding:16px; }
+.vc-preview h2 { margin-bottom:4px; }
 .vc-card { margin:0 0 14px; animation:vc-arrive .24s ease-out; }
 @keyframes vc-arrive { from { transform:translateY(5px); opacity:.5; } }
 .vc-tags { display:flex; gap:5px; margin-top:9px; flex-wrap:wrap; }

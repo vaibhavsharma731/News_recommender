@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import os
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta, timezone
 from time import monotonic
 
@@ -216,7 +217,7 @@ async def filters(dataset: str = Query(DEFAULT, pattern=ID)):
 
 
 def search(cur, q, before, last_id, size, section, start, end, grouped, shuffle, avoid,
-           match="auto", oldest=False):
+           match="auto", oldest=False, has_event_key=False):
     if not snapshot(cur)["ready"]:
         raise Unavailable()
     headline = "to_tsvector('simple',a.title) @@ plainto_tsquery('simple',%(q)s)"
@@ -236,14 +237,19 @@ def search(cur, q, before, last_id, size, section, start, end, grouped, shuffle,
         AND (%(section)s='' OR a.section=%(section)s)
         AND (%(start)s IS NULL OR a.published >= %(start)s)
         AND (%(end)s IS NULL OR a.published < %(end)s)
+        AND (NOT %(has_event_key)s OR a.id IN (
+            SELECT id FROM live_pipline_v2.postings
+            WHERE key >= 'g' AND key < 'h' AND left(key,2)='g:'))
         AND (%(grouped)s IS NULL OR %(grouped)s = EXISTS (
             SELECT 1 FROM live_pipline_v2.postings p WHERE p.id=a.id AND left(p.key,8)='~v1:c:e:'))
         AND (%(before)s IS NULL OR (a.published,a.id){compare}(%(before)s,%(last_id)s))
         ORDER BY {order} LIMIT %(limit)s)
-        SELECT id,title,url,section,published,evidence->>'image' AS image
+        SELECT id,title,url,section,published,evidence->>'image' AS image,
+               evidence->'groups' AS event_keys
         FROM picks JOIN live_pipline_v2.articles USING(id) ORDER BY published {direction},id {direction}""",
                 dict(q=q, before=before, last_id=last_id, limit=1 if shuffle else size + 1,
-                     section=section, start=start, end=end, grouped=grouped, avoid=avoid))
+                     section=section, start=start, end=end, grouped=grouped, avoid=avoid,
+                     has_event_key=has_event_key))
     cols = [d.name for d in cur.description]
     rows = [dict(zip(cols, r)) for r in cur.fetchall()]
     return dict(articles=rows[:size], more=len(rows) > size)
@@ -256,7 +262,7 @@ async def articles(q: str = Query("", max_length=160), before: datetime | None =
                    to_day: date | None = None, grouped: bool | None = None,
                    shuffle: bool = False, avoid: str = Query("", max_length=100),
                    match: str = Query("auto", pattern="^(auto|headline|phrase|id)$"),
-                   oldest: bool = False,
+                   oldest: bool = False, has_event_key: bool = False,
                    dataset: str = Query(DEFAULT, pattern=ID)):
     if ("\x00" in q + last_id + section + avoid or bool(before) != bool(last_id)
             or (before and (before.tzinfo is None or shuffle))):
@@ -266,12 +272,13 @@ async def articles(q: str = Query("", max_length=160), before: datetime | None =
     start = datetime.combine(from_day, time.min, IST) if from_day else None
     end = datetime.combine(to_day + timedelta(days=1), time.min, IST) if to_day else None
     return await query(search, q.strip(), before, last_id, size, section.strip(),
-                       start, end, grouped, shuffle, avoid, match, oldest,
+                       start, end, grouped, shuffle, avoid, match, oldest, has_event_key,
                        timeout=CATALOG_SECONDS, dataset=dataset)
 
 
-def lookup(cur, article_id, top_k, controls, archive_wait=False):
-    return recommend(cur, article_id, top_k, controls=controls, studio=True, archive_wait=archive_wait)
+def lookup(cur, article_id, top_k, controls, archive_wait=False, preview=False):
+    return recommend(cur, article_id, top_k, controls=controls, studio=True,
+                     archive_wait=archive_wait, preview=preview)
 
 
 def explain_event(cur, article_id, match_id, generation):
@@ -330,6 +337,20 @@ async def event_evidence(article_id: str = Query(min_length=1, max_length=100),
         raise HTTPException(422, "Choose two different published articles")
     return await query(explain_event, article_id, match_id, generation,
                        timeout=CATALOG_SECONDS, dataset=dataset)
+
+
+@router.get("/preview")
+async def preview(article_id: str = Query(min_length=1, max_length=100),
+                  top_k: int = Query(5, ge=1, le=20), controls: Controls = Depends(),
+                  dataset: str = Query(DEFAULT, pattern=ID)):
+    """Best-effort shortlist while the archive's HNSW search runs."""
+    if not article_id.strip() or "\x00" in article_id:
+        raise HTTPException(422, "Invalid article ID")
+    data = await query(lookup, article_id.strip(), min(top_k, 5), replace(controls, ann=False),
+                       False, True, timeout=CATALOG_SECONDS, dataset=dataset)
+    return {"article_id": data["article_id"], "index_built_at": data["index_built_at"],
+            "results": [{k: item[k] for k in ("id", "title", "published", "section", "url", "image")}
+                        for item in data["results"]]}
 
 
 @router.get("/recommend")

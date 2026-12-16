@@ -1,5 +1,11 @@
 # Runtime observations and evidence
 
+## 17 December 2026 ? Archive performance and evidence checks before release
+
+On Render at `8f1eb26`, the paired 200k run for `1394485` took 9.887 s on the server and 0.695 s with vector search disabled. Event keys and group membership both changed the top five when disabled separately. Other initial full requests ranged from 6.046 to 11.304 s including transfer. These spot checks depend on database cache state.
+
+The laptop paired 200k snapshot contained 199,085 articles with stored typed names, 2,931 with explicit keys, 84,676 grouped articles and no stored editorial links. On 500 sampled anchors and two chosen examples, switching HNSW breadth from 128 to 96 changed three of 1,915 top-five entries and no first results. This comparison measures agreement with the previous approximate search. On a disposable database 22 Studio and 44 V2 tests passed, including a linked pair, all switches and the preview. Fourteen Node checks and a 390 px offline evidence fixture passed.
+
 ## 17 December 2026 — Live and V2-C evidence on Render
 
 GitHub accepted `1299ba3` on `feature/newsrec-trays-worker`. Render had automatic deployment disabled. Monitoring showed idle pipelines before the manual deployment. Render marked the revision live at 01:36 IST. The hosted HTML, V2-C and pipeline guide scripts and styles, Overview script and editor script matched the checkout after newline normalization.
