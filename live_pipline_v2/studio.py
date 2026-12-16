@@ -26,9 +26,9 @@ from .storage import INDEX, READY, init
 
 log = logging.getLogger(__name__)
 LOCAL = {"localhost", "127.0.0.1", "::1"}
-# Catalog reads make multiple round trips to hosted PostgreSQL. Keep the
-# separate, shorter live ranking deadline and the shared concurrency limit.
-CATALOG_SECONDS = 3.0
+# Allow the status check, anchor query and hosted connection round trips.
+# Ranking has a separate deadline and shares the same bounded worker pool.
+CATALOG_SECONDS = 7.0
 # The interactive archive can wait for a cold index on disk. The shared worker
 # limit and the normal serving deadline still apply to their respective paths.
 ARCHIVE_SECONDS = 20.0
@@ -91,7 +91,9 @@ async def query(op, *args, timeout=None, dataset=DEFAULT):
 
 
 def snapshot(cur):
-    cur.execute("SET LOCAL statement_timeout='350ms'; SELECT to_regclass('live_pipline_v2.state')")
+    # Applies to the entire catalog transaction, including the subsequent
+    # filters or article page. A cold partitioned index can exceed 350 ms.
+    cur.execute("SET LOCAL statement_timeout='5s'; SELECT to_regclass('live_pipline_v2.state')")
     if not cur.fetchone()[0]:
         return dict(initialized=False, ready=False, reason="Create the V2-C corpus in Settings")
     cur.execute(f"""SELECT ok, recipe=%(recipe)s AND version=%(version)s, to_jsonb(s)->'snapshot',
@@ -191,9 +193,6 @@ IST = timezone(timedelta(hours=5, minutes=30))
 def sections(cur):
     if not snapshot(cur)["ready"]:
         raise Unavailable()
-    # The snapshot has a short deadline. Archive browsing gets the catalog
-    # budget, independently of the much smaller recommendation deadline.
-    cur.execute("SET LOCAL statement_timeout='2200ms'")
     cur.execute("""SELECT section, extract(year FROM published AT TIME ZONE 'Asia/Kolkata')::int AS yr,
                           count(*), min(published), max(published)
                    FROM live_pipline_v2.articles WHERE published <= now()
@@ -218,7 +217,6 @@ def search(cur, q, before, last_id, size, section, start, end, grouped, shuffle,
            match="auto", oldest=False):
     if not snapshot(cur)["ready"]:
         raise Unavailable()
-    cur.execute("SET LOCAL statement_timeout='2200ms'")
     headline = "to_tsvector('simple',a.title) @@ plainto_tsquery('simple',%(q)s)"
     predicate = {
         "auto": f"a.id=%(q)s OR {headline}",

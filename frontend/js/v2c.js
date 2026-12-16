@@ -61,7 +61,10 @@ window.V2C = (() => {
       if (!active || version !== catalogId) return;
       catalog = datasets;
       for (const picker of pickers) {
-        picker.replaceChildren(...datasets.map(d => new Option(d.name + ' · ' + d.id, d.id)));
+        picker.replaceChildren(...datasets.map(d => {
+          const count = d.article_count == null ? '' : ' · ' + fmt(d.article_count) + ' articles';
+          return new Option(d.name + count + ' · ' + d.id, d.id);
+        }));
         if (!datasets.length) picker.replaceChildren(new Option('Create a database in Settings', ''));
       }
       hasDestination = !!datasets.length;
