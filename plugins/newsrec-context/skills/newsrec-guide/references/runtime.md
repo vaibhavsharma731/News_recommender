@@ -1,5 +1,17 @@
 # Runtime observations and evidence
 
+## Render anchor filters and paired RDS archives, 16 December 2026
+
+Render marked `d4608d2` live at 15:53 IST on `News_recommender` from `feature/newsrec-trays-worker`. Monitoring showed no running imports before the deployment. The hosted HTML, V2-C and archive picker scripts and V2-C stylesheet matched Git. The default V2-C dataset was empty. Choose **Paired archive · 200k** in **Live V2-C**. Its ID is `paired_200k`. The separate Live copy uses `live_paired_200k`. Use **Open same article in Live** after choosing a V2-C anchor. Later uploads and event refreshes in one dataset do not update the other.
+
+The laptop V2-C snapshot covered 200,000 unique articles from 11 July 2004 through 3 December 2018 IST. RDS reported mode C, 2,242,520 postings, 84,676 grouped articles and 28,346 events. The 15 year buckets summed to 200,000 articles. Both copies use eight hash partitions by article ID with a vector index on each partition. This let each index build fit the existing instance's memory budget. The source supplied no editorial links.
+
+The normal Live import checked the model input hash against the laptop V2-C snapshot for every article, reused the original vectors and cached GLiNER results, and rebuilt the Live story signals and search indexes. No GPU inference ran. The operation left the existing Live and V2-C datasets in place.
+
+RDS validation matched all 200,000 IDs, vectors, titles, publication times, sections and URLs. Both sets of vector indexes were valid. Render reported 2,082,611 Live entity records across 199,937 articles, 63 with no entities and zero pending or failed. The new Live snapshot has no CSV upload job. Its article count appears in the dataset list. The prior `LIVE_2` still had 5,001 articles. At validation the paired schemas used 1.228 GiB for V2-C and 2.605 GiB for Live including indexes. The existing 20 GiB allocation and instance size stayed unchanged. The temporary database access rule was removed.
+
+A hosted Chrome check selected 2018 and article `1401904`, then opened the same ID and headline in Live. V2-C returned five recommendations in 9.31 seconds of server time and Live returned ten in 34.04 seconds. Both started with `1400430` and `1400824`. These are individual measurements. The 500 ms V2-C goal remains unmet here. Date bounds, exact ID and headline searches worked. The pickers fit 390, 1090 and 1440 pixel viewports. Some V2-C searches timed out during heavy indexing. Phrase and grouped headline searches passed on repeat. Two job history requests returned HTTP 503 during the browser test. All three datasets returned HTTP 200 on a separate history check.
+
 ## Render Live ranking and dashboard release, 16 December 2026
 
 Render marked `fbb2085` live at 01:08:08 IST on `News_recommender` from `feature/newsrec-trays-worker`. Automatic deployment was off. Before the manual deploy, Monitoring reported no active processing across the three pipelines. The previous Live features response still included the experimental ranker.

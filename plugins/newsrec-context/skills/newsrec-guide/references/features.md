@@ -30,6 +30,10 @@ In model-only mode Pause affects all jobs in the selected pipeline at batch boun
 
 ## Live V2-C dashboard
 
+Filter the anchor by year or inclusive From and Through dates in IST. Live searches headline and description, headline only or exact article ID. V2-C can match headline words, a headline phrase, an exact ID or either headline words or ID. It also supports oldest first and event group filters. The criteria affect anchor selection only. At 100,000 articles or more, V2-C Run live requests the longer archive timeout for cold indexes. The display still compares elapsed time against 500 ms.
+
+**Open same article in Live** appears for a selected V2-C article when a corresponding Live dataset is available. The ID convention is `live_<V2-C ID>`. Use the Live run button to compare. The two datasets are separate snapshots. Subsequent uploads and event refreshes do not sync between them.
+
 Live V2-C reads prepared databases. The left pane searches, filters and samples anchors. Choosing an article or Random shows a preview in the center without requesting recommendations. Run live displays ranked stories below it. The right pane keeps request timing and signal switches. On small screens the panels stack. Run history is collapsed below results after the first completed run. An unpublished database keeps the panels visible and disables selection and Run live. Refresh rechecks the database.
 
 The Live V2-C tab ships with the frontend on both backends. If GET `/api/v2c/status` returns 404, the dashboard explains that the backend is unavailable. In Computation, file selection for a local build, worker settings and refresh of event groups stay hidden until status confirms `can_build`. The published frontend alone does not indicate an online corpus.

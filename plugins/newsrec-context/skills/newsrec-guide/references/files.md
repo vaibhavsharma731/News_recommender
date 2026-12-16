@@ -399,7 +399,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/js/admin.js | Operator settings for connections, storage, named datasets, V2-C article counts, setup and build routing, workers and AWS actions. |
 | frontend/js/api.js | ConnectionManager, selected API origin, admin session, header and activity polling, V2-C setup and request helpers. |
 | frontend/js/app.js | Role routing, laptop compute and Overview diagram deep links, masthead, article shortcuts, connection labels, saved and Live dataset selection and counts. |
-| frontend/js/archive_navigator.js | Shared article search, dates, filters and pagination with optional collapsible filters on Live. |
+| frontend/js/archive_navigator.js | Shared article filters and paging with optional Live search scopes and inclusive date controls. |
 | frontend/js/editor.js | Live dataset availability, three Computation routes, backend pipeline and dataset selection, CSV upload, Live publication, preprocessing and job polling. |
 | frontend/js/evaluator.js | Recommendation evaluation cards and comparison interactions. |
 | frontend/js/gpu.js | Laptop model URLs, local V2-C article and batch progress across URL and backend panels, interactive Colab imports, single Kaggle dashboard, pickup limits and alerts, phase timers, GPU samples, staging, saved and reused rows, controls, quota, header and cached notebook status for Monitoring. |
@@ -412,7 +412,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/js/state.js | Shared browser session state and defaults. |
 | frontend/js/tabs.js | Saved recommendations, article lists, Search and dataset selection for random stories. |
 | frontend/js/ui.js | Shared rendering and article evidence drawer. |
-| frontend/js/v2c.js | V2-C database selector, persistent article list, anchor preview, Run live, presets, evidence, ratings, timing, export and Computation-only builds. |
+| frontend/js/v2c.js | V2-C databases, year and search filters, paired Live anchors, Run live, evidence, ratings, timing, export and Computation-only builds. |
 
 ## live_pipline_v2
 
@@ -432,11 +432,11 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | live_pipline_v2/ingestion.py | Shared Kaggle and exclusive CLI writer locks, publication_lock, worker contract, inference and legacy import. |
 | live_pipline_v2/jobs.py | Local CSV upload, V2-C build or event refresh, stage counters and progress timestamps. |
 | live_pipline_v2/ranking.py | Check V2 evidence, rank matches and apply optional cluster diversity. |
-| live_pipline_v2/retrieval.py | Bounded V2 HNSW, lexical, cluster and editorial-link retrieval. |
+| live_pipline_v2/retrieval.py | Bounded V2 vector, lexical, cluster and link retrieval with optional Studio archive timeout. |
 | live_pipline_v2/routes.py | Generic Live V2 read API and shared time and concurrency limits. |
 | live_pipline_v2/scale_fixture.py | Synthetic capacity fixture. Only usable in a new local newsrec_probe_* database. |
 | live_pipline_v2/storage.py | Publish V2 articles, check writer privileges and HNSW availability, index groups and invalidate C snapshots. |
-| live_pipline_v2/studio.py | V2-C status, named databases, protected initialization, source lookup and sampling, recommendations, timing and local compute. |
+| live_pipline_v2/studio.py | V2-C databases, status, protected setup, IST year counts, anchor filters and paging, ranking deadlines and local compute. |
 
 ## models/experimental_ranker
 
