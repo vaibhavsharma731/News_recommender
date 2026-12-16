@@ -1,6 +1,26 @@
 # Runtime observations and evidence
 
-## 17 December 2026 ? Archive performance and evidence checks before release
+## 17 December 2026 — Render archive speed and signal checks
+
+Render marked `2c9a33b` live at 01:58 IST. Seven hosted dashboard files matched the checkout after newline normalization. In **Live V2-C** the published `paired_200k` index reported 200,000 articles, 84,676 grouped articles and 28,346 groups. The default `v2c` database was unready.
+
+From the laptop, seven pairs of HTTPS requests used **All signals** and top five. The preview started 250 ms after the full request, as in the dashboard. Durations include transfer and JSON decoding from the start of the full request. Rendering and image loads are excluded. Cache state varied. The medians were 1.311 s to early matches and 4.726 s to final results. Server ranking took 2–5 ms. A repeat of `1394485` returned identical results in 0.691 s. Cold vector retrieval can still take several seconds.
+
+| Source ID | Early (s) | Final (s) | GLiNER boosts | Event key boosts | Group boosts |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1394485 | 1.311 | 3.731 | 5 | 3 | 3 |
+| 1401896 | 0.856 | 6.464 | 5 | 0 | 1 |
+| 1401932 | 1.021 | 7.435 | 5 | 0 | 0 |
+| 1401944 | 1.447 | 4.726 | 5 | 0 | 0 |
+| 1401942 | 1.206 | 10.340 | 5 | 0 | 3 |
+| 1401904 | 4.033 | 4.595 | 5 | 0 | 2 |
+| 1396286 | 2.430 | 2.928 | 5 | 4 | 2 |
+
+For all 35 final stories the weights summed to the score within rounding. Shared typed names and event keys matched the stored intersections. **Grouped** and **Has event key** worked together. On `1394485` each switch was disabled in turn and each of the six retrieval paths was run alone. Vector search found 40 candidates, headlines 31, names 19, keys 15, groups 3 and outgoing links 0. Context and freshness boosted all five displayed stories. Turning off either event signal changed the top five. None of the seven sources had outgoing links. The +0.14 link boost was verified only in a disposable database using a CSV with `linked_ids`.
+
+To reproduce a match, search by **Exact article ID** for `1394485`, run **All signals** and open **Ranking evidence** on `1396278`. GLiNER matched BJP and Congress as political parties (+0.040). The Congress 2018 election key added 0.060 and the shared group added 0.055. **Why were these grouped?** showed both comparisons to the first report `1394082` at 0.959064 and 0.925858 against 0.91. An offline 390 px Chrome replay with the hosted recommendation, preview and proof responses verified preview replacement, final ratings, signal counts, evidence expansion and width. Live checks used HTTPS because the in-app browser was unavailable.
+
+## 17 December 2026 — Archive performance and evidence checks before release
 
 On Render at `8f1eb26`, the paired 200k run for `1394485` took 9.887 s on the server and 0.695 s with vector search disabled. Event keys and group membership both changed the top five when disabled separately. Other initial full requests ranged from 6.046 to 11.304 s including transfer. These spot checks depend on database cache state.
 
