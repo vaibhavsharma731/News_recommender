@@ -11,6 +11,8 @@ class _ElementTree(HTMLParser):
         super().__init__()
         self.stack = []
         self.ancestors = {}
+        self.attributes = {}
+        self.labels = {}
         self.duplicates = set()
 
     def handle_starttag(self, tag, attrs):
@@ -20,8 +22,13 @@ class _ElementTree(HTMLParser):
             if element_id in self.ancestors:
                 self.duplicates.add(element_id)
             self.ancestors[element_id] = tuple(item[1] for item in self.stack if item[1])
+            self.attributes[element_id] = attrs
         if tag not in self.VOID:
             self.stack.append((tag, element_id))
+
+    def handle_data(self, data):
+        if self.stack and self.stack[-1][0] == "button" and data.strip():
+            self.labels[self.stack[-1][1]] = data.strip()
 
     def handle_endtag(self, tag):
         for index in range(len(self.stack) - 1, -1, -1):
@@ -45,18 +52,31 @@ def test_editor_and_admin_controls_have_distinct_parents():
     assert "editor-view" not in tree.ancestors["admin-view"]
 
 
-def test_live_recommendations_have_a_separate_workspace():
+def test_precompute_live_v2c_and_search_have_separate_workspaces():
     html = (Path(__file__).parents[1] / "frontend" / "index.html").read_text(encoding="utf-8")
     tree = _ElementTree()
     tree.feed(html)
     parents = tree.ancestors
 
-    assert parents["role-btn-live"] == parents["role-btn-reader"] == parents["role-btn-v2c"]
-    assert parents["live-view"] == parents["reader-view"] == parents["v2c-view"]
+    for button, view in (
+        ("role-btn-reader", "reader-view"),
+        ("role-btn-live", "live-view"),
+        ("role-btn-v2c", "v2c-view"),
+        ("nav-btn-search", "search-view"),
+    ):
+        assert parents[button] == parents["nav-btn-overview"]
+        assert parents[view] == parents["overview-view"]
+        assert tree.attributes[button]["aria-controls"] == view
+        assert "role-view" in tree.attributes[view]["class"].split()
+    assert tree.labels["role-btn-reader"] == "Precompute"
+    assert tree.labels["nav-btn-search"] == "Search"
+    assert "Recommend" not in tree.labels.values()
     for control in ("hybrid-lab-dataset-select", "live-picker", "live-top-k", "live-run", "live-results"):
         assert "live-view" in parents[control]
     for control in ("precomp-picker", "top-k-slider", "use-diversity"):
         assert "reader-view" in parents[control]
+    for control in ("search-query-input", "search-dataset-select", "search-results-grid", "randomizer-feed"):
+        assert "search-view" in parents[control]
     assert "tab-hybrid-lab" not in parents
 
 

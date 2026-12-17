@@ -5,9 +5,6 @@
   letter-spacing: -.03em;
 }
 
-.tab-panel { display: none; }
-.tab-panel.active { display: block; animation: fadeIn 0.16s ease; }
-
 /* ─── Saved Recommendations Workbench Controls Bar ─────────────────────── */
 .precomp-toolbar-bar {
   display: flex;

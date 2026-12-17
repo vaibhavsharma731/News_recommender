@@ -1,5 +1,5 @@
 /**
- * tabs.js — Discover tab switching, Precomputed Newspaper Editorial Preview, and Semantic Search.
+ * tabs.js — Precompute editorial preview and archive search. app.js handles navigation.
  */
 
 const Tabs = (() => {
@@ -27,25 +27,6 @@ const Tabs = (() => {
 
   const escHtml = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
-  // ─── TAB NAVIGATION ─────────────────────────────────────────────────────────
-  function switchTab(tabName) {
-    document.querySelectorAll('.tab-panel').forEach(panel => {
-      panel.classList.toggle('active', panel.id === `tab-${tabName}`);
-    });
-
-    State.set({activeTab: tabName, activeDataset: State.get().activePrecompDataset});
-    const readerViewEl = document.getElementById('reader-view');
-    if (readerViewEl) readerViewEl.dataset.tab = tabName;
-    if (tabName === 'search') window.shuffleRandomizer?.();
-    window.syncNewsroomHeader?.();
-
-    if (tabName === 'similar') {
-      buildFeed();
-    } else if (tabName === 'editor') {
-      if (window.Editor) Editor.refreshDbHealth();
-    }
-  }
 
   // ─── PRECOMPUTED EDITORIAL PREVIEW ──────────────────────────────────────────
 
@@ -491,7 +472,7 @@ const Tabs = (() => {
     }
 
     const banner = document.getElementById('reader-empty-banner');
-    if (!feedArticles.length) {
+    if (!feedArticles.length && !pinnedArticleForFeed) {
       if (banner) banner.classList.remove('hidden');
       feed.innerHTML = '<div class="empty-state"><div class="empty-icon">≡</div><h3>No source articles found</h3><p>Clear or broaden the section and date filters, or select a cached dataset.</p></div>';
       markFeedEnd();
@@ -522,8 +503,9 @@ const Tabs = (() => {
     }
   }
 
-  async function populateArticlePicker() {
-    feedArticles = [];
+  async function populateArticlePicker(article = null) {
+    // Keep a story opened from Search or Overview at the top when the feed arrives.
+    pinnedArticleForFeed = article;
     return buildFeed();
   }
 
@@ -531,10 +513,6 @@ const Tabs = (() => {
   async function performSearch(query) {
     if (!query || !query.trim()) return;
     query = query.trim();
-
-    if (State.get().activeTab !== 'search') {
-      switchTab('search');
-    }
 
     const searchInput = document.getElementById('search-query-input');
     if (searchInput) searchInput.value = query;
@@ -602,18 +580,13 @@ const Tabs = (() => {
   function debouncedSearch(query) {
     clearTimeout(searchDebounceTimer);
     if (!query || !query.trim()) return;
-    searchDebounceTimer = setTimeout(() => performSearch(query), 320);
+    searchDebounceTimer = setTimeout(() => {
+      if (!document.getElementById('search-view').classList.contains('hidden')) performSearch(query);
+    }, 320);
   }
 
   function selectArticle(article) {
     if (!article) return;
-    const { activeTab } = State.get();
-    if (activeTab !== 'similar') {
-      pinnedArticleForFeed = article;
-      switchTab('similar');
-      return;
-    }
-
     const input = document.getElementById('story-finder-input');
     const clearBtn = document.getElementById('story-finder-clear');
     const dropdown = document.getElementById('story-finder-dropdown');
@@ -829,7 +802,8 @@ const Tabs = (() => {
     if (!select || !container) return;
     searchControls = createDiscoveryFilters(container, filters => {
       searchFilters = filters;
-      State.set({searchFilters: {...filters}, searchDataset});
+      State.set({searchFilters: {...filters}, searchDataset,
+        ...(State.get().activeTab === 'search' ? {activeDataset: searchDataset} : {})});
       ++searchVersion;
       const q = document.getElementById('search-query-input')?.value?.trim();
       if (q && State.get().activeTab === 'search') debouncedSearch(q);
@@ -924,7 +898,7 @@ const Tabs = (() => {
   }
 
   return {
-    init, switchTab, performSearch, populateArticlePicker, buildFeed, reloadCurrentTab,
+    init, performSearch, populateArticlePicker, buildFeed, reloadCurrentTab,
     populateCategoryPills, selectCategory, applyModelSwitch, selectArticle, clearArticlesCache,
     setSimilarDataset, buildFeedWidget, renderWidgetRecs,
     get _allArticlesCache() { return feedArticles; },

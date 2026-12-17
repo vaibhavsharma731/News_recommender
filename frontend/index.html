@@ -108,10 +108,10 @@
       <nav class="wb-subnav" aria-label="Primary sections">
         <div class="wb-subnav-links">
           <button type="button" class="wb-nav-tab active" id="nav-btn-overview" data-wb-section="overview"><svg class="desk-icon" aria-hidden="true"><use href="#desk-overview"/></svg>Overview</button>
-          <button type="button" class="wb-nav-tab" id="role-btn-reader" data-wb-section="reader"><svg class="desk-icon" aria-hidden="true"><use href="#desk-book"/></svg>Recommend</button>
+          <button type="button" class="wb-nav-tab" id="role-btn-reader" data-wb-section="reader" aria-controls="reader-view"><svg class="desk-icon" aria-hidden="true"><use href="#desk-layers"/></svg>Precompute</button>
           <button type="button" class="wb-nav-tab" id="role-btn-live" data-wb-section="live" aria-controls="live-view"><svg class="desk-icon" aria-hidden="true"><use href="#desk-radio"/></svg>Live</button>
-          <button type="button" class="wb-nav-tab" id="role-btn-v2c" data-wb-section="v2c"><svg class="desk-icon" aria-hidden="true"><use href="#desk-network"/></svg>Live V2-C</button>
-          <button type="button" class="wb-nav-tab" id="nav-btn-search" data-wb-section="search"><svg class="desk-icon" aria-hidden="true"><use href="#desk-search"/></svg>Search</button>
+          <button type="button" class="wb-nav-tab" id="role-btn-v2c" data-wb-section="v2c" aria-controls="v2c-view"><svg class="desk-icon" aria-hidden="true"><use href="#desk-network"/></svg>Live V2-C</button>
+          <button type="button" class="wb-nav-tab" id="nav-btn-search" data-wb-section="search" aria-controls="search-view"><svg class="desk-icon" aria-hidden="true"><use href="#desk-search"/></svg>Search</button>
           <button type="button" class="wb-nav-tab" id="role-btn-editor" data-wb-section="editor"><svg class="desk-icon" aria-hidden="true"><use href="#desk-data"/></svg>Computation</button>
           <button type="button" class="wb-nav-tab" id="role-btn-monitor" data-wb-section="monitor"><svg class="desk-icon" aria-hidden="true"><use href="#desk-activity"/></svg>Monitoring<span id="mon-job-count" hidden></span></button>
         </div>
@@ -178,7 +178,7 @@
             <section class="home-panel" aria-label="Recent articles">
               <div class="home-panel-head">
                 <h2>Recent articles</h2>
-                <button type="button" class="btn btn-sm" id="ov-goto-discover"><span>Open Recommend</span> <svg class="desk-icon" aria-hidden="true"><use href="#desk-arrow"/></svg></button>
+                <button type="button" class="btn btn-sm" id="ov-goto-discover"><span>Open Precompute</span> <svg class="desk-icon" aria-hidden="true"><use href="#desk-arrow"/></svg></button>
               </div>
               <div id="home-recent-articles-list" class="home-recent-list">
                 <div class="home-recent-empty">Loading recent articles…</div>
@@ -250,11 +250,10 @@
         </div>
       </section>
 
-      <!-- ═══ 2. RECOMMEND / SEARCH WORKSTATIONS ══════════════════ -->
-      <section id="reader-view" class="role-view hidden" data-tab="similar" aria-label="Recommend workstation">
-        <!-- Recommend Split-Pane Workspace -->
+      <!-- Precompute keeps the reader role for saved navigation preferences. -->
+      <section id="reader-view" class="role-view hidden" aria-labelledby="role-btn-reader">
         <div class="recommend-workstation" id="recommend-workstation">
-          <!-- Task-Specific Scrollable Article Browser (Hidden in Search or when collapsed) -->
+          <!-- Collapsible article browser -->
           <aside class="wb-article-browser" id="wb-article-browser" aria-label="Article Browser">
             <div class="wb-browser-header">
               <div class="wb-browser-title-group">
@@ -288,8 +287,7 @@
               </div>
             </div>
 
-            <!-- ── Tab 1: Saved Recommendations ── -->
-            <div class="tab-panel active" id="tab-similar">
+            <div id="tab-similar">
               <div class="precomp-toolbar-bar">
                 <div class="precomp-toolbar-controls">
                   <label class="wb-inline-field" for="similar-precomp-dataset-select">
@@ -385,8 +383,10 @@
           </div>
         </div>
 
-        <!-- ── Top-Level Section: Search Workstation ── -->
-        <div class="tab-panel" id="tab-search">
+      </section>
+
+      <section id="search-view" class="role-view hidden" aria-labelledby="nav-btn-search">
+        <div id="tab-search">
           <div class="search-workspace-header">
             <div>
               <span class="desk-eyebrow">Article discovery</span>
@@ -1210,7 +1210,7 @@
                     <p id="completion-summary-text">Articles and precomputed recommendations persisted cleanly.</p>
                   </div>
                 </div>
-                <button id="btn-switch-to-reader" class="btn-switch-reader" type="button">View in Recommend</button>
+                <button id="btn-switch-to-reader" class="btn-switch-reader" type="button">View in Precompute</button>
               </div>
 
               <!-- Ingestion Jobs History -->

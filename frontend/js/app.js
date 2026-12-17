@@ -106,7 +106,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.documentElement.setAttribute('data-theme', 'light');
   localStorage.setItem('newsrec_theme', 'light');
 
-  // ─── 2. RECOMMEND WORKSTATION SPLIT-PANE CONTROLS ─────────────────────────
+  // ─── 2. PRECOMPUTE SPLIT-PANE CONTROLS ───────────────────────────────────
   const workstationEl = document.getElementById('recommend-workstation');
   const toggleBrowserBtn = document.getElementById('wb-toggle-browser-btn');
   const closeBrowserBtn = document.getElementById('wb-close-browser-btn');
@@ -172,7 +172,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   let headerTargetSelect = null;
 
   function resolveHeaderContext() {
-    const tab = State.get().activeTab;
     if (currentRole === 'overview') {
       const hasCached = Boolean(precompSelectTab?.value);
       return {
@@ -182,11 +181,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         showDataset: true,
       };
     }
-    if (currentRole === 'search' || (currentRole === 'reader' && tab === 'search')) {
+    if (currentRole === 'search') {
       return { title: 'Search', label: 'Search DB', sourceSelect: document.getElementById('search-dataset-select'), showDataset: true };
     }
     if (currentRole === 'reader') {
-      return { title: 'Recommend · Saved', label: 'Saved DB', sourceSelect: precompSelectTab, showDataset: true };
+      return { title: 'Precompute', label: 'Saved DB', sourceSelect: precompSelectTab, showDataset: true };
     }
     if (currentRole === 'live') {
       return { title: 'Live', sourceSelect: null, showDataset: false };
@@ -238,7 +237,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const key = live ? 'activeLiveDataset' : 'activePrecompDataset';
     const activeTab = State.get().activeTab;
     const changed = State.get()[key] !== id;
-    const active = live ? activeTab === 'live' : activeTab !== 'live';
+    const active = live ? activeTab === 'live' : activeTab === 'similar';
     if (!live && changed) State.set({activeSection: ''});
     const selectors = live ? [liveSelectTab] : [precompSelectTab, precompSelectSidebar];
     selectors.forEach(select => { if (select) select.value = id; });
@@ -433,6 +432,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const overviewView = document.getElementById('overview-view');
     const editorView = document.getElementById('editor-view');
     const readerView = document.getElementById('reader-view');
+    const searchView = document.getElementById('search-view');
     const monitorView = document.getElementById('monitoring-view');
     const adminView = document.getElementById('admin-view');
     const readerEmptyBanner = document.getElementById('reader-empty-banner');
@@ -463,7 +463,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     window.checkReaderDatabaseState = refreshReaderStatus;
 
-    async function setAppRole(role) {
+    async function setAppRole(role, article = null) {
       const normalized = ['overview', 'reader', 'live', 'search', 'editor', 'monitor', 'admin', 'v2c'].includes(role)
         ? role
         : 'overview';
@@ -497,7 +497,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (normalized === 'v2c') V2C.activate();
       else window.V2C?.deactivate();
       editorView?.classList.toggle('hidden', !isEditor);
-      readerView?.classList.toggle('hidden', !(isReader || isSearch));
+      readerView.classList.toggle('hidden', !isReader);
+      searchView.classList.toggle('hidden', !isSearch);
       monitorView?.classList.toggle('hidden', !isMonitor);
       adminView?.classList.toggle('hidden', !isAdmin);
 
@@ -522,11 +523,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       } else if (isLive) {
         State.set({activeTab: 'live', activeDataset: State.get().activeLiveDataset});
       } else if (isSearch) {
-        Tabs.switchTab('search');
+        State.set({activeTab: 'search', activeDataset: document.getElementById('search-dataset-select').value});
+        refreshRandomizerContext();
       } else if (isReader) {
-        if (State.get().activeTab !== 'similar') Tabs.switchTab('similar');
+        State.set({activeTab: 'similar', activeDataset: State.get().activePrecompDataset});
         refreshReaderStatus().catch(e => console.warn(e.message));
-        Tabs.populateArticlePicker();
+        Tabs.populateArticlePicker(article);
       }
       syncNewsroomHeader();
       if (isReader || isLive || isSearch || normalized === 'v2c') {
@@ -557,9 +559,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
       if (select.value !== id) applyReaderDataset(live, id);
-      setAppRole(live ? 'live' : 'reader');
+      setAppRole(live ? 'live' : 'reader', article);
       if (live) HybridLab.selectArticle(article);
-      else Tabs.selectArticle(article);
     };
     window.refreshReaderAfterIngest = (type, id) => {
       const live = type === 'live';
@@ -581,11 +582,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     Overview.bindNavigation(setAppRole);
     btnEmptyGotoEditor?.addEventListener('click', () => setAppRole('editor'));
 
-    // Also sync header when Computation switches between Cached & Live
+    // These workspaces can use named datasets even when the default store is empty.
     const savedRole = localStorage.getItem('app_role');
-    const initialRole = ['live', 'v2c', 'monitor', 'admin'].includes(savedRole) ? savedRole : (!statusData || statusData.database_empty || statusData.total_articles === 0)
-      ? 'overview'
-      : (savedRole || 'overview');
+    const independentRole = ['reader', 'search', 'live', 'v2c', 'monitor', 'admin'].includes(savedRole);
+    const empty = !statusData || statusData.database_empty || statusData.total_articles === 0;
+    const initialRole = empty && !independentRole ? 'overview' : (savedRole || 'overview');
     const localCompute = new URLSearchParams(location.search).get('compute');
     if (['precompute', 'live', 'v2c'].includes(localCompute) && ConnectionManager.usesLaptop()) {
       window.GpuDesk.settings(localCompute);

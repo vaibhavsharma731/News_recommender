@@ -1,5 +1,9 @@
 # Runtime observations and evidence
 
+## 17 December 2026 — Separate Precompute and Search tabs
+
+Local Chrome tests used the same sample API responses with the previous and updated dashboard at widths of 320, 390 and 1440 pixels. The sampled controls on both pages retained their dimensions and horizontal positions. Checks covered the four article tabs, separate dataset selections, a search query, a random story opened in Precompute, page reloads and the Overview shortcut. These checks used local frontend files.
+
 ## 17 December 2026 — Render archive speed and signal checks
 
 Render marked `2c9a33b` live at 01:58 IST. Seven hosted dashboard files matched the checkout after newline normalization. In **Live V2-C** the published `paired_200k` index reported 200,000 articles, 84,676 grouped articles and 28,346 groups. The default `v2c` database was unready.

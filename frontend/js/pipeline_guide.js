@@ -97,9 +97,9 @@ const PipelineGuide = (() => {
         'Relevance weight 0.91 · Similarity penalty starts above 0.76'),
       box('chart', 'Confidence calibration', 'Blend, agreement and gap', 'Calibration uses the original blend, the number of signals that agree and the gap to the next score. It keeps confidence separate from the boosted ranking.',
         'A large editorial boost can change rank without inflating the underlying evidence.'),
-      box('db', 'Save rankings', 'PostgreSQL · top 10', 'Store the top matches, raw and diverse ranks, and reusable pair scores in PostgreSQL. Recommend can now read the list immediately. Future imports revisit affected older stories.',
+      box('db', 'Save rankings', 'PostgreSQL · top 10', 'Store the top matches, raw and diverse ranks, and reusable pair scores in PostgreSQL. Precompute can now read the list immediately. Future imports revisit affected older stories.',
         'Default list size · 10 saved matches per source when enough qualify.', 'store'),
-      box('list', 'Recommend', 'Read the saved list',
+      box('list', 'Precompute', 'Read the saved list',
         'When an article is opened, the application looks up its stored recommendations. The expensive pair comparisons already ran during import.',
         'Default list size · 10 saved matches per source when enough qualify.', 'end')),
   ];

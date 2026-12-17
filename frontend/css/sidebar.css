@@ -1,4 +1,4 @@
-/* ─── Task-Specific Split-Pane Recommend Workstation ─────────────────────── */
+/* Precompute article browser and saved recommendations */
 .recommend-workstation {
   display: grid;
   grid-template-columns: 316px minmax(0, 1fr);
@@ -13,11 +13,6 @@
 .recommend-workstation.browser-collapsed .wb-article-browser,
 .recommend-workstation.wb-fullwidth-active .wb-article-browser {
   display: none;
-}
-
-/* Hide split-pane Recommend chrome when Search primary route is active */
-#reader-view[data-tab="search"] .recommend-workstation {
-  display: none !important;
 }
 
 .wb-article-browser {

@@ -15,7 +15,7 @@ The dashboard exposes only primary Kaggle jobs. Secondary worker fields remain f
 
 For interrupted managed direct V2-C imports, trace `NEWSREC_KAGGLE_V2C_CHECKPOINTS` from `api/kaggle_jobs.py` through `live_pipline_v2/checkpoints.py`. Check the Computation counters for confirmed saves and reused rows separately from published articles.
 
-On the laptop and Render, Recommend opens saved matches, Live opens the registered Live dataset, and Live V2-C uses a separate database. Start at `setAppRole` in `frontend/js/app.js`. For Live ranking and timing follow `frontend/js/hybrid_lab.js`. Data imports stay in Computation.
+The dashboard has four separate tabs for reading articles. Precompute opens saved matches, Live opens the registered Live dataset, Live V2-C uses a separate database and Search queries a cached or Live dataset. The saved role for Precompute is still `reader`. Start at `setAppRole` in `frontend/js/app.js`. For Live ranking and timing follow `frontend/js/hybrid_lab.js`. Data imports stay in Computation.
 
 For the Overview architecture maps on both backends, follow `#pipeline-walkthrough`, `PipelineGuide.mount` in `frontend/js/pipeline_guide.js` and the [operator controls](references/features.md#operator-controls). The grouped diagrams explain each pipeline’s default article path. Play walkthrough reveals and explains each step. Live uses BGE without GLiNER or XGBoost. The separate Live V2-C worker still extracts entities. Use Monitoring for current job counts.
 

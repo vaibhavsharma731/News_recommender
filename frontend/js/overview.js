@@ -12,7 +12,7 @@ const Overview = (() => {
       const activeDataset = activePrecompDataset || activeLiveDataset || '';
       const liveOnly = !activePrecompDataset && !!activeLiveDataset;
       const openRecent = document.getElementById('ov-goto-discover');
-      openRecent.querySelector('span').textContent = liveOnly ? 'Open Live' : 'Open Recommend';
+      openRecent.querySelector('span').textContent = liveOnly ? 'Open Live' : 'Open Precompute';
       openRecent.onclick = () => setAppRole(liveOnly ? 'live' : 'reader');
       const [registry, history, articleResponse] = await Promise.all([
         Api.listDatasets().catch(() => null),

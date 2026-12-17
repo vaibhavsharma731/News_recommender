@@ -370,7 +370,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/css/rightpanel.css | Styles for rightpanel. |
 | frontend/css/search.css | Styles for search. |
 | frontend/css/sidebar.css | Styles for sidebar. |
-| frontend/css/tabs.css | Saved and Search panel visibility and discovery styling. |
+| frontend/css/tabs.css | Precompute and Search controls and discovery styling. |
 | frontend/css/toast.css | Styles for toast. |
 | frontend/css/v2c.css | Shared Live and V2-C cover and panels, V2-C three-column dashboard, anchor list, early matches, signal details, sticky review bar, inline history, mobile layout and Computation form. |
 | frontend/css/variables.css | Styles for variables. |
@@ -387,7 +387,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | Path | Contents |
 | --- | --- |
 | frontend/favicon.svg | Application favicon. |
-| frontend/index.html | Overview pipeline architecture controls and detail dialog, separate Recommend, Live and Live V2-C views, backend, Kaggle and Colab tabs, named V2-C forms and event key filter, Kaggle power and expandable Monitoring sections, IDs, styles and scripts. |
+| frontend/index.html | Overview pipeline architecture controls and detail dialog, separate Precompute, Live, Live V2-C and Search views, backend, Kaggle and Colab tabs, named V2-C forms and event key filter, Kaggle power and expandable Monitoring sections, IDs, styles and scripts. |
 
 ## frontend/js
 
@@ -396,7 +396,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/js/activity.js | Active jobs, dataset-matched V2-C article counts, average rate, heartbeat age, worker status, index publication, idle summary, traffic and navigation badge. |
 | frontend/js/admin.js | Operator settings for connections, storage, named datasets, V2-C article counts, setup and build routing, workers and AWS actions. |
 | frontend/js/api.js | ConnectionManager, selected API origin, admin session, header and activity polling, V2-C setup and request helpers. |
-| frontend/js/app.js | Role routing, laptop compute and Overview diagram deep links, masthead, article shortcuts, connection labels, saved and Live dataset selection and counts. |
+| frontend/js/app.js | Top-level workspace navigation, laptop compute and Overview diagram deep links, masthead, article shortcuts, connection labels and dataset selection. |
 | frontend/js/archive_navigator.js | Shared article filters and paging with optional Live search scopes and inclusive date controls. |
 | frontend/js/editor.js | Live dataset availability, three Computation routes, backend pipeline and dataset selection, CSV upload, Live publication, preprocessing and job polling. |
 | frontend/js/evaluator.js | Recommendation evaluation cards and comparison interactions. |
@@ -404,11 +404,11 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/js/hero.js | Hero panel and its data rendering. |
 | frontend/js/hybrid_lab.js | Standalone Live article selection, result count, retrieval controls, coverage, timings and ranking evidence. |
 | frontend/js/monitoring.js | Visible-page polling, measured server resources, stale samples, storage tables, reader response times, run filters, trends and recorded stage details. |
-| frontend/js/overview.js | Overview registry counts, recent articles routed to Recommend or Live, processing history, navigation, architecture map startup and initial fragment alignment. |
+| frontend/js/overview.js | Overview registry counts, recent articles routed to Precompute or Live, processing history, navigation, architecture map startup and initial fragment alignment. |
 | frontend/js/pipeline_guide.js | Overview maps for Precompute, Live and Live V2-C with grouped steps, boost examples, detail dialogs and a narrated walkthrough. |
 | frontend/js/request_activity.js | Show overlapping browser API calls in the shared masthead and exclude intentional cancellations from failures. |
 | frontend/js/state.js | Shared browser session state and defaults. |
-| frontend/js/tabs.js | Saved recommendations, article lists, Search and dataset selection for random stories. |
+| frontend/js/tabs.js | Saved article feed, pinned stories from Overview and Search, archive queries and Search dataset selection. |
 | frontend/js/ui.js | Shared rendering and article evidence drawer. |
 | frontend/js/v2c.js | V2-C databases, filters, paired Live anchors, Run live, early matches, signal counts, GLiNER matches, first report comparisons, ratings, timing, export and Computation-only builds. |
 
@@ -576,7 +576,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | tests/test_dataset_isolation.py | Regression coverage includes test_public_schema_is_not_a_dataset, test_create_and_isolate_dataset. |
 | tests/test_deploy_notebooks.py | Check notebook pairs, generated Colab code, routes and opt-in authentication. |
 | tests/test_engine_v2.py | Regression coverage includes test_copy_filter_keeps_distinct_followup, test_bm25_matches_hand_calculation_and_updates_transactionally. |
-| tests/test_frontend_layout_structure.py | DOM regression checks for separate editor and admin panels, the Live workspace and the Overview pipeline architecture maps below activity. |
+| tests/test_frontend_layout_structure.py | DOM checks for independent Precompute, Live, Live V2-C and Search workspaces, editor and admin panels and Overview maps. |
 | tests/test_gpu_control.py | Notebook pairing, Kaggle adapter contract, controls and checkpoint tests. |
 | tests/test_industrial_live_pipeline.py | Regression coverage includes test_recommendation_cache_ttl_and_hits, test_industrial_hybrid_candidate_retrieval. |
 | tests/test_kaggle_jobs.py | Colab job lifecycle, manual Kaggle and Colab proof and disconnect validation, A/B power, CSV reservations, direct writer isolation, concurrent publication, CPU checks, stop races, packaging and release tests. |
