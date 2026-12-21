@@ -989,6 +989,6 @@ window.V2C = (() => {
       cancelSearch();
       if (runRequest) invalidate();
     },
-    select, dataset: () => datasetId
+    select, dataset: () => datasetId, refreshComparison: enable
   };
 })();

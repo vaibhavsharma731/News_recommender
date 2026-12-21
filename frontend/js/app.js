@@ -287,6 +287,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       select.disabled = !datasets.length;
     }
     applyReaderDataset(live, id);
+    if (live && currentRole === 'v2c') V2C.refreshComparison();
     if (live && unavailable) showLiveStats(null, 'Could not load Live datasets. Check the connection and reload.');
     if (currentRole === 'overview') Overview.refresh();
   };
@@ -420,13 +421,29 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     }
 
-    Tabs.init();
-    HybridLab.init();
-    HybridLab.setDataset('');
-    precompPicker = createArchivePicker(document.getElementById('precomp-picker'), Tabs.selectArticle);
-    precompPicker.setDataset(State.get().activePrecompDataset);
-    if (typeof Tabs.populateCategoryPills === 'function') {
-      Tabs.populateCategoryPills(sections);
+    // These desks load separate catalogs, feeds and the editor's article inspector.
+    // A direct visit to V2-C only needs its own publication and article picker.
+    let otherDesksReady = false;
+    async function loadComparisonTargets() {
+      // The comparison button needs the names of registered Live datasets only.
+      const {datasets} = await Api.listDatasets('live', false);
+      if (otherDesksReady || currentRole !== 'v2c') return;
+      liveSelectTab.replaceChildren(...datasets.map(d => new Option(d.name, d.id)));
+      liveSelectTab.value = '';
+      V2C.refreshComparison();
+    }
+
+    function initOtherDesks() {
+      if (otherDesksReady) return;
+      otherDesksReady = true;
+      Tabs.init();
+      HybridLab.init();
+      HybridLab.setDataset('');
+      precompPicker = createArchivePicker(document.getElementById('precomp-picker'), Tabs.selectArticle);
+      precompPicker.setDataset(State.get().activePrecompDataset);
+      Tabs.populateCategoryPills?.(sections);
+      Hero.init().catch(e => console.warn('Hero init skipped:', e.message));
+      Editor.init().catch(e => console.warn('Editor init skipped:', e.message));
     }
 
     const overviewView = document.getElementById('overview-view');
@@ -439,11 +456,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const btnEmptyGotoEditor = document.getElementById('btn-empty-goto-editor');
 
     Monitoring.init();
-    setTimeout(() => {
-      Hero.init().catch(e => console.warn('Hero init skipped:', e.message));
-      Editor.init().catch(e => console.warn('Editor init skipped:', e.message));
-      if (typeof AdminControl !== 'undefined') AdminControl.init();
-    }, 50);
+    if (typeof AdminControl !== 'undefined') AdminControl.init();
 
     async function refreshReaderStatus() {
       const id = State.get().activePrecompDataset;
@@ -470,6 +483,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       currentRole = normalized;
       const app = document.getElementById('app');
       app.dataset.desk = normalized;
+      if (normalized !== 'v2c' && location.hash === '#v2c') {
+        history.replaceState(history.state, '', location.pathname + location.search);
+      }
+      if (normalized !== 'v2c' && normalized !== 'overview') initOtherDesks();
       window.GpuDesk?.header();
 
       const isOverview = normalized === 'overview';
@@ -494,8 +511,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       overviewView?.classList.toggle('hidden', !isOverview);
       document.getElementById('live-view').classList.toggle('hidden', !isLive);
       document.getElementById('v2c-view')?.classList.toggle('hidden', normalized !== 'v2c');
-      if (normalized === 'v2c') V2C.activate();
-      else window.V2C?.deactivate();
+      if (normalized === 'v2c') {
+        V2C.activate();
+        if (!otherDesksReady) loadComparisonTargets().catch(e => console.warn('Live comparison unavailable:', e.message));
+      } else window.V2C?.deactivate();
       editorView?.classList.toggle('hidden', !isEditor);
       readerView.classList.toggle('hidden', !isReader);
       searchView.classList.toggle('hidden', !isSearch);
@@ -516,7 +535,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       if (isOverview) {
         updateEdition();
-        Overview.refresh();
+        Overview.refresh().then(() => {
+          if (currentRole === 'overview') initOtherDesks();
+        });
       } else if (isEditor) {
         Editor.route();
         Editor.refreshDbHealth();
@@ -542,6 +563,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     window.setAppRole = setAppRole;
+    window.addEventListener('hashchange', () => {
+      if (location.hash === '#v2c' && currentRole !== 'v2c') setAppRole('v2c');
+    });
     document.getElementById('ov-btn-v2c').onclick = () => setAppRole('v2c');
     document.querySelectorAll('[data-open-v2c]').forEach(button => {
       button.addEventListener('click', () => {
@@ -553,6 +577,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       setAppRole('reader');
     };
     window.openArticleRecommendations = (id, live, article) => {
+      initOtherDesks();
       const select = live ? liveSelectTab : precompSelectTab;
       if (![...select.options].some(option => option.value === id)) {
         showToast('This dataset is unavailable. Refresh the page to reload datasets.', 'warn');
@@ -583,7 +608,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     btnEmptyGotoEditor?.addEventListener('click', () => setAppRole('editor'));
 
     // These workspaces can use named datasets even when the default store is empty.
-    const savedRole = localStorage.getItem('app_role');
+    const savedRole = location.hash === '#v2c' ? 'v2c' : localStorage.getItem('app_role');
     const independentRole = ['reader', 'search', 'live', 'v2c', 'monitor', 'admin'].includes(savedRole);
     const empty = !statusData || statusData.database_empty || statusData.total_articles === 0;
     const initialRole = empty && !independentRole ? 'overview' : (savedRole || 'overview');

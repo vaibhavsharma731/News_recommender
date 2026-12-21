@@ -809,7 +809,7 @@ const Tabs = (() => {
       if (q && State.get().activeTab === 'search') debouncedSearch(q);
     }, {sortMode: 'semantic', defaultSort: 'relevance'});
     try {
-      const response = await Api.listDatasets();
+      const response = await Api.listDatasets(null, false);
       const datasets = (response.datasets || []).filter(item => ['cached', 'live'].includes(item.pipeline_type));
       select.replaceChildren(...datasets.map(item => {
         const option = new Option(item.name + ' [' + item.pipeline_type + ']', item.id);

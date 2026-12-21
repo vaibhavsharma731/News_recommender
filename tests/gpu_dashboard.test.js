@@ -51,6 +51,7 @@ test('V2-C previews an anchor before Run live and keeps builds in Computation', 
         }]}, articles:{articles}, '1':articles[0],
         preview:{article_id:url.searchParams.get('article_id'), index_built_at:status.built_at, results:[articles[1]]},
         recommend:{source:articles[0], controls:{ann:true}, considered:1, rejected:{},
+          saved_neighbors:url.searchParams.get('saved_neighbors') === 'true', vector_source:'hnsw', hnsw_ef:24,
           timing_ms:{dispatch_and_checkout:1,retrieve:2,rank:1,server:4},
           results:[{...articles[1],score:0.7,reasons:{cosine:0.7, days_apart:1, weights:{},
             common_terms:[],support_terms:[],entities:[],event_keys:[]}}]},
@@ -117,6 +118,7 @@ test('V2-C previews an anchor before Run live and keeps builds in Computation', 
   assert.equal(request.searchParams.get('dataset'), 'city');
   assert.equal(request.searchParams.get('article_id'), '1');
   assert.equal(request.searchParams.get('archive_wait'), 'true');
+  assert.equal(request.searchParams.get('saved_neighbors'), 'true');
   assert.equal(request.searchParams.get('top_k'), '5');
   assert.equal(vc('message').textContent, '');
   assert.equal(vc('results').children.at(-1).className, 'vc-box vc-card');
@@ -126,6 +128,22 @@ test('V2-C previews an anchor before Run live and keeps builds in Computation', 
   assert.equal(firePreview, null);
   finishRun();
   await repeat;
+  vc('saved-neighbors').checked = false;
+  vc('saved-neighbors').onchange();
+  for (let i = 0; i < 2; i++) {
+    firePreview = null;
+    const fresh = vc('run').onclick();
+    assert.equal(requests.at(-1).searchParams.get('saved_neighbors'), 'false');
+    assert.equal(typeof firePreview, 'function');
+    finishRun();
+    await fresh;
+  }
+  vc('signal-ann').checked = false;
+  vc('signal-ann').onchange();
+  assert.equal(vc('saved-neighbors').disabled, true);
+  vc('default').onclick();
+  assert.equal(vc('saved-neighbors').disabled, false);
+  assert.equal(vc('saved-neighbors').checked, true);
   vc('list').children[1].onclick();
   const interrupted = vc('run').onclick();
   vc('signal-events').onchange();

@@ -239,11 +239,20 @@ async def status(request: Request, dataset: str = Query(DEFAULT, pattern=ID)):
 
 
 IST = timezone(timedelta(hours=5, minutes=30))
+# Keep just the last fully published catalog per process. The readiness and
+# registration checks still run on every request, including after publication.
+_last_filters = (None, None)
 
 
 def sections(cur):
-    if not snapshot(cur)["ready"]:
+    global _last_filters
+    state = snapshot(cur)
+    if not state["ready"]:
         raise Unavailable()
+    key = (engine, cur.dataset_schema, state.get("built_at"), state.get("articles"))
+    cached_key, cached = _last_filters
+    if state.get("built_at") and key == cached_key:
+        return cached
     cur.execute("""SELECT section, extract(year FROM published AT TIME ZONE 'Asia/Kolkata')::int AS yr,
                           count(*), min(published), max(published)
                    FROM live_pipline_v2.articles WHERE published <= now()
@@ -256,7 +265,11 @@ def sections(cur):
                               last_day=last.astimezone(IST).date()))
         elif name and len(sections) < 150:
             sections.append(dict(name=name, count=count))
-    return dict(years=years, sections=sections)
+    result = dict(years=years, sections=sections)
+    # Scheduled stories can become visible without a new build.
+    if state.get("built_at") and sum(row["count"] for row in years) == state.get("articles"):
+        _last_filters = (key, result)
+    return result
 
 
 @router.get("/filters")

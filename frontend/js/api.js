@@ -423,9 +423,11 @@ const Api = (() => {
   }
 
   /** Dataset Management Endpoints */
-  async function listDatasets(pipelineType = null) {
-    const params = pipelineType ? `?pipeline_type=${encodeURIComponent(pipelineType)}` : '';
-    return _fetch(`/datasets${params}`);
+  async function listDatasets(pipelineType = null, counts = true) {
+    const params = new URLSearchParams();
+    if (pipelineType) params.set('pipeline_type', pipelineType);
+    if (!counts) params.set('counts', 'false');
+    return _fetch('/datasets' + (params.toString() ? '?' + params : ''));
   }
 
   async function getDataset(id) {

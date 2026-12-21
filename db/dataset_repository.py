@@ -114,12 +114,15 @@ class DatasetRepository:
         return stats
 
     @staticmethod
-    def list_datasets(db: Session, pipeline_type: Optional[str] = None) -> List[Dict[str, Any]]:
-        """Lists all registered datasets with live storage, embedding, and recommendation metrics."""
+    def list_datasets(db: Session, pipeline_type: Optional[str] = None, *,
+                      counts: bool = True) -> List[Dict[str, Any]]:
+        """List registered datasets. Pickers can skip the per-schema storage scans."""
         query = db.query(Dataset)
         if pipeline_type:
             query = query.filter(Dataset.pipeline_type == pipeline_type)
         datasets = query.order_by(Dataset.is_protected.desc(), Dataset.created_at.asc()).all()
+        if not counts:
+            return [dict(id=d.id, name=d.name, pipeline_type=d.pipeline_type) for d in datasets]
         result = []
         for d in datasets:
             d_dict = d.to_dict()

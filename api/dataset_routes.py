@@ -36,7 +36,7 @@ class CloneDatasetPayload(BaseModel):
 
 
 @router.get("")
-def list_datasets(pipeline_type: Optional[str] = None):
+def list_datasets(pipeline_type: Optional[str] = None, counts: bool = True):
     """List each registry independently so a stopped RDS cannot hide Supabase."""
     split = connection.cached_engine is not None
     if not split:
@@ -51,7 +51,7 @@ def list_datasets(pipeline_type: Optional[str] = None):
             with connection.use_store(store), connection.SessionLocal() as db:
                 connection.set_search_path(db, "public")
                 requested_type = ("cached" if store == "cached" else "live") if split else pipeline_type
-                rows = DatasetRepository.list_datasets(db, pipeline_type=requested_type)
+                rows = DatasetRepository.list_datasets(db, pipeline_type=requested_type, counts=counts)
                 for row in rows:
                     row["database_store"] = "supabase" if store == "cached" else "primary"
                 datasets.extend(rows)

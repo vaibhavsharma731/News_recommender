@@ -166,3 +166,9 @@ def test_api_datasets_pipeline_type_filter():
     assert res_live.status_code == 200
     live_ds = res_live.json()["datasets"]
     assert all(d.get("pipeline_type") == "live" for d in live_ds)
+
+    lightweight = client.get("/api/datasets?pipeline_type=live&counts=false")
+    assert lightweight.status_code == 200
+    assert lightweight.json()["datasets"] == [
+        {k: row[k] for k in ("id", "name", "pipeline_type", "database_store")} for row in live_ds
+    ]

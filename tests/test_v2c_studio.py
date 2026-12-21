@@ -628,6 +628,39 @@ def test_archive_cosine_search_across_blocks():
         list(nearest(np.zeros((2, 3))))
 
 
+def test_filter_counts_follow_publication_and_skip_scheduled_articles(local, tmp_path, monkeypatch):
+    engine, client, _ = local
+    path = tmp_path / "stories.csv"
+    path.write_text(CSV)
+    build.build_c(engine, path)
+    scans = []
+    execute = studio.DatasetCursor.execute
+
+    def count_scans(cur, statement, *args, **kwargs):
+        if "GROUP BY GROUPING SETS" in str(statement):
+            scans.append(cur.dataset_schema)
+        return execute(cur, statement, *args, **kwargs)
+
+    monkeypatch.setattr(studio.DatasetCursor, "execute", count_scans)
+
+    def years():
+        return [row["year"] for row in client.get("/api/v2c/filters").json()["years"]]
+
+    assert years() == years() == [2025]
+    assert len(scans) == 1
+    path.write_text(CSV + "003,Chennai council funds repairs to road network,City work,2024-03-06T10:00:00Z,,City\n")
+    build.build_c(engine, path)
+    assert years() == years() == [2025, 2024]
+    assert len(scans) == 2
+    # CSV builds reject scheduled articles. Simulate a legacy publication.
+    with cursor(engine) as cur:
+        cur.execute("""UPDATE live_pipline_v2.articles SET published='2099-03-06' WHERE id='003';
+                       UPDATE live_pipline_v2.state
+                       SET snapshot=jsonb_set(snapshot,'{built_at}',to_jsonb(clock_timestamp()))""")
+    assert years() == years() == [2025]
+    assert len(scans) == 4
+
+
 def test_neighbor_reuse_expires_when_a_new_snapshot_is_published(local, tmp_path):
     engine, client, _ = local
     path = tmp_path / "stories.csv"
