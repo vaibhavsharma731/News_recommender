@@ -145,7 +145,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | --- | --- |
 | api/__init__.py | Python package initializer. |
 | api/admin_routes.py | Protected operational controls for the NewsRec deployment. |
-| api/dataset_routes.py | Dataset management REST API routes. |
+| api/dataset_routes.py | Registry management API and optional lightweight listings for Search and V2-C comparison. |
 | api/editor_routes.py | Editor endpoints, Live CSV ingestion, manual publication, embedding preprocessing and historical entity status. |
 | api/gpu_routes.py | Provider-bound local Kaggle and Colab URL pairing, notebook controls, explicit Start power opt-in, A/B transport selection, release checks and model-worker exclusion, verified pairing and header states. |
 | api/kaggle_bundle.py | Interactive Colab V2-C import and private Kaggle notebook, reviewed sources, pre-install stop check, direct database secrets or one-job HTTPS access. |
@@ -281,7 +281,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | --- | --- |
 | db/__init__.py | Python package initializer. |
 | db/connection.py | Database connection, session management, and extension initialization. |
-| db/dataset_repository.py | DatasetRepository — CRUD and schema isolation manager for NewsRec datasets. |
+| db/dataset_repository.py | Dataset CRUD, schema isolation, optional per-schema metrics and lightweight registry lists. |
 | db/entities.py | Versioned entity storage for historical Live imports and offline tools. |
 | db/job_cancel.py | Cached ingestion cancellation and per-job inference activity. |
 | db/kaggle_queue.py | A/B power, runs, claims, article ID reservations, temporary CSV and relay payloads and shutdown. |
@@ -344,7 +344,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | docs/LIVE_PIPLINE_V2.md | Independent Live V2 research, runbook, scale tests and rollout gates. |
 | docs/LIVE_V2_CLUSTERING.md | V2-A through D research, quality and latency comparison, refresh and rollback. |
 | docs/LIVE_V2_TRIALS.md | V2 quality, model trials, 500 ms HTTP measurements and limitations. |
-| docs/LIVE_V2C.md | Live V2-C setup, archive neighbor preparation, early results, signal counts, event evidence, sampling, evaluation, export, controls and performance. |
+| docs/LIVE_V2C.md | Live V2-C setup, archive preparation and fresh HNSW comparisons, early results, signal counts, event evidence, sampling, evaluation, export, controls and performance. |
 | docs/operator-ui-audit.md | Visual inventory of operator controls, request and job states, and desktop and mobile captures. |
 | docs/operator-ui-captures.pdf | Bookmarked desktop and mobile screenshots before and after the operator UI changes. |
 | docs/PRECOMPUTE_PERFORMANCE.md | Precompute pipeline performance |
@@ -395,8 +395,8 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | --- | --- |
 | frontend/js/activity.js | Active jobs, dataset-matched V2-C article counts, average rate, heartbeat age, worker status, index publication, idle summary, traffic and navigation badge. |
 | frontend/js/admin.js | Operator settings for connections, storage, named datasets, V2-C article counts, setup and build routing, workers and AWS actions. |
-| frontend/js/api.js | ConnectionManager, selected API origin, admin session, header and activity polling, V2-C setup and request helpers. |
-| frontend/js/app.js | Top-level workspace navigation, laptop compute and Overview diagram deep links, masthead, article shortcuts, connection labels and dataset selection. |
+| frontend/js/api.js | ConnectionManager, selected API origin, admin session, header and activity polling, lightweight dataset lists, V2-C setup and request helpers. |
+| frontend/js/app.js | Workspace navigation, V2-C direct startup, deferred loading of other desks, laptop compute and Overview diagram links, masthead, article shortcuts, connection labels and dataset selection. |
 | frontend/js/archive_navigator.js | Shared article filters and paging with optional Live search scopes and inclusive date controls. |
 | frontend/js/editor.js | Live dataset availability, three Computation routes, backend pipeline and dataset selection, CSV upload, Live publication, preprocessing and job polling. |
 | frontend/js/evaluator.js | Recommendation evaluation cards and comparison interactions. |
@@ -408,9 +408,9 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/js/pipeline_guide.js | Overview maps for Precompute, Live and Live V2-C with grouped steps, boost examples, detail dialogs and a narrated walkthrough. |
 | frontend/js/request_activity.js | Show overlapping browser API calls in the shared masthead and exclude intentional cancellations from failures. |
 | frontend/js/state.js | Shared browser session state and defaults. |
-| frontend/js/tabs.js | Saved article feed, pinned stories from Overview and Search, archive queries and Search dataset selection. |
+| frontend/js/tabs.js | Saved article feed, pinned stories from Overview and Search, archive queries and Search dataset selection without storage scans. |
 | frontend/js/ui.js | Shared rendering and article evidence drawer. |
-| frontend/js/v2c.js | V2-C databases, filters, paired Live anchors, saved neighbor timing, Run live, early matches, signal counts, GLiNER matches, first report comparisons, ratings, timing, export and Computation-only builds. |
+| frontend/js/v2c.js | V2-C databases, filters, paired Live anchors, saved similarities switch and actual retrieval method, Run live, early matches, signal counts, GLiNER matches, first report comparisons, ratings, timing, export and Computation-only builds. |
 
 ## live_pipline_v2
 
@@ -431,11 +431,11 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | live_pipline_v2/ingestion.py | Shared Kaggle and exclusive CLI writer locks, publication_lock, worker contract, inference and legacy import. |
 | live_pipline_v2/jobs.py | Local CSV upload, V2-C build or event refresh, stage counters and progress timestamps. |
 | live_pipline_v2/ranking.py | Check V2 evidence, report shared typed names and score contributions, rank matches and apply optional cluster diversity. |
-| live_pipline_v2/retrieval.py | V2 vector, lexical, cluster and link retrieval with generation-checked archive and process neighbor reuse, signal_report, retrieval paths, event keys and archive search breadth. |
+| live_pipline_v2/retrieval.py | V2 vector, lexical, cluster and link retrieval with fresh HNSW or generation-checked archive and process neighbor reuse, signal_report, retrieval paths, event keys and archive search breadth. |
 | live_pipline_v2/routes.py | Generic Live V2 read API and shared time and concurrency limits. |
 | live_pipline_v2/scale_fixture.py | Synthetic capacity fixture. Only usable in a new local newsrec_probe_* database. |
 | live_pipline_v2/storage.py | Publish V2 articles, check writer privileges and HNSW availability, index groups and invalidate C snapshots. |
-| live_pipline_v2/studio.py | V2-C databases, hosted read pool, status, protected setup, IST years, event key filter, paging, preview, deadlines, event membership checks and local compute. |
+| live_pipline_v2/studio.py | V2-C databases, hosted reads with inline registration and HNSW depth, status, protected setup, cached filters for fully visible publications, IST years, event key filter, paging, preview, deadlines, event membership checks and local compute. |
 
 ## models/experimental_ranker
 
@@ -567,7 +567,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | Path | Contents |
 | --- | --- |
 | tests/conftest.py | Entry points include models_on. |
-| tests/gpu_dashboard.test.js | Node checks for V2-C anchor selection, provisional and final results, cancellation, local article and batch counters, unavailable status, pipeline and provider selection, job controls, secondary status in the header and connectivity. |
+| tests/gpu_dashboard.test.js | Node checks for V2-C anchor selection, saved and forced HNSW repeats, provisional and final results, cancellation, local article and batch counters, unavailable status, pipeline and provider selection, job controls, secondary status in the header and connectivity. |
 | tests/monitoring_dashboard.test.js | Node checks for the active V2-C dataset, running and paused jobs, request samples, missing values, stale resources and conditional history columns. |
 | tests/pipeline_guide.test.js | Node tests for the three Overview maps, nested groups, walkthrough controls, component coverage and boost arithmetic. |
 | tests/test_admin_control.py | Regression coverage includes test_admin_status_is_public, test_worker_status_available_without_aws_control. |
@@ -602,6 +602,6 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | tests/test_split_storage.py | Regression coverage includes test_default_dataset_routes_to_cached_storage, test_default_reader_status_is_empty_until_supabase_dataset_exists. |
 | tests/test_stage2_regression.py | Regression coverage includes test_quota_scaling, test_dense_only_rank_restriction. |
 | tests/test_strategy_e.py | Regression coverage includes test_same_umbrella_same_subsection, test_same_umbrella_diff_subsection. |
-| tests/test_two_pipeline_separation.py | Regression coverage includes test_two_pipeline_table_separation, test_live_manual_ingestion_endpoint. |
+| tests/test_two_pipeline_separation.py | Test table isolation, manual Live ingestion and full and lightweight registry filtering. |
 | tests/test_v2c_scale.py | Opt-in 100,000-row V2-C synthetic HTTP and nearest-neighbor checks. |
-| tests/test_v2c_studio.py | Test V2-C setup, archive reuse and invalidation, hosted reads, counts, relay, restricted publication, recovery, rollback, sampling, all eight signals, preview, editorial links, GLiNER matches, group evidence, deadlines and worker contract. |
+| tests/test_v2c_studio.py | Test V2-C setup, forced HNSW, archive reuse and invalidation, hosted reads, published filter counts, relay, restricted publication, recovery, rollback, sampling, all eight signals, preview, editorial links, GLiNER matches, group evidence, deadlines and worker contract. |

@@ -1,5 +1,31 @@
 # Runtime observations and evidence
 
+## 22 December 2026 - Live V2-C saved similarities and HNSW
+
+Render deployed `d24db92` as `dep-dckn70k0916s73etke7g` at 00:16 IST. In Edge, opening `/#v2c` and restoring V2-C on reload made no full dataset, editor article or database inspector requests. For `1139893`, the dashboard reported 882 ms with saved IDs. Forced HNSW showed early matches at 671 ms, finished at 4,128 ms and took 1,150 and 386 ms on repeats. The first three positions agreed and the two methods shared four of five results. Starting from Overview with `618461`, the dashboard reported 812 ms with saved IDs and 3,294 ms with HNSW. Both runs produced one result. Filter and full recommendation requests succeeded. The dashboard cancelled outstanding previews when full results arrived. These are individual observations including network time.
+
+The deployed browser checks also covered history review and rerun, reset, disabling vector search, 390 and 1,440 pixel layouts and switching to Editor, Search, Reader, Live, Overview and back to V2-C. The paired Live comparison opened article 203764 in live_paired_200k with the matching headline.
+
+In Edge with `13f437a`, opening V2-C immediately from Overview overlapped multiple full dataset scans, article pages and the editor inspector with V2-C's filters and searches. The first forced HNSW request for `73949` took 11.1 seconds. Another browser run for `34651` took 12.8 seconds with saved IDs and 12.3 seconds with forced HNSW. Optional previews and a filter request returned 503, while both full recommendation requests completed. With unrelated requests paused for the same anchor and V2-C filters enabled, the two times were 586 and 669 ms. This included a possible warm database effect.
+
+The laptop ran 76 Python checks for V2, Studio and frontend layout, two separate dataset isolation and registry checks, and 14 Node tests. The registry tests used a second disposable PostgreSQL database with pgvector. Studio tests cover changing generations, a partially visible catalog, saved ID reuse, forced search, publication and hosted registry checks. The invalid-input case produced the existing date parsing warning.
+
+Render release `13f437a` went live as `dep-dckn0r0u01pc73fjqe60` at 00:03 IST. The `paired_200k` RDS snapshot remained ready. The automatic setting returned `hnsw_ef=24` when forced live. A sequential test alternated methods across 30 random articles (seed 7676321) using the same API client, all signals, five results and `archive_wait=true`. The previous and automatic depths both used `saved_neighbors=false`. Each row covers the first request for ten different articles during this test. The database page cache was left alone.
+
+| Method | Median server | Median client | Client range |
+| --- | ---: | ---: | ---: |
+| HNSW depth 96 | 5,767 ms | 5,911 ms | 4,419 to 8,679 ms |
+| Automatic HNSW depth 24 | 2,283 ms | 2,399 ms | 1,838 to 4,216 ms |
+| Saved IDs | 510 ms | 645 ms | 485 to 1,635 ms |
+
+Median server ranking took under 3 ms for each method. The server spent most of its time retrieving and decoding data. Only one of the 30 first requests finished within 500 ms on the client. Rechecking the ten automatic HNSW anchors with saved IDs and comparing both modes on `73949`, `34651` and `49704` yielded 13 identical ordered lists (60 results, one empty list). All 46 requests succeeded. For `34651`, results included November 2014, January 2015 and April 2018. This snapshot ends on 3 December 2018 IST.
+
+On 21 December, Render release `d2cb4b8` added **Use saved similarities** and the actual source in results and timings. The deployed `paired_200k` dataset was ready with 200,000 articles and a readable neighbor table. The first 18 articles used all six request orders across saved IDs and forced HNSW depths 64 and 96. The final ordered lists agreed on all 18, including three empty lists. March 2015 article `49704` returned matches from November 2014 through November 2018. A separate run added 36 unseen articles. Taking only the first request for each of the 54 distinct articles, median client times were 825 ms for saved IDs, 5,465 ms for depth 64 and 6,062 ms for 96 (18 different articles per mode). A saved-only sequence of 12 other articles had a 567 ms median. At peak during the first comparison, CloudWatch recorded about 888 RDS reads per second averaged over a minute. One Edge run with forced depth 64 took 17.6 seconds.
+
+The laptop comparison used 300 anchors sampled with seed 321060 and exact cosine shortlists on the matching 200,000 vectors. With a temporary eight-way PostgreSQL hash partition by article ID, median vector lookup fell from 113.0 ms at depth 96 to 43.0 ms at depth 24. At 24, recall of the exact nearest 40 was 96.6%. After full ranking, 289 of 300 ordered lists matched exactly and 1,178 of 1,190 reference IDs appeared for their respective anchors. At 96 the corresponding counts were 298 lists and 1,188 IDs. These measure agreement with exhaustive retrieval. Editorial relevance needs separate judgments.
+
+On the laptop single-index table, depth 64 took a median 1.92 ms with 95.9% recall of the nearest 40, versus 2.33 ms and 97.4% at 96. Temporary IVFFlat with 200 lists and 15 probes took 47.6 ms with 95.4% recall. These vector-only timings include the local SQL call. No IVFFlat index or new partitions were created on RDS.
+
 ## 21 December 2026 - Old-article coverage on live V2-C
 
 Render deploy `5a9e64f` went live as `dep-dckl1mcs728c73bofqkg`. RDS status for `paired_200k` remained ready at 200,000 articles with the saved neighbor table readable. This snapshot ends on 3 December 2018 IST, so stories published later are not available until they are added to the dataset.
