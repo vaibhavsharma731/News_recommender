@@ -222,7 +222,7 @@ const PipelineGuide = (() => {
         'Use the requested article’s vector, evidence and event membership to look for other reports. Only the enabled searches run.',
         'The retrieval switches apply to this request.'),
       group('Six ways to find related articles', [
-        box('vector', 'Vector search', 'HNSW · up to 41', 'For an article request, the HNSW index finds nearby vectors. This approximate nearest neighbour search is one way into the candidate pool.',
+        box('vector', 'Vector search', 'Saved IDs or live HNSW', 'The “Use saved similarities” switch lets you reuse IDs from the current archive or a recent search. Switch it off to run a fresh HNSW search on every request. Both methods rank the candidates live.',
           'The ANN branch asks for up to 41 neighbours, which can include the source itself.'),
         box('search', 'Keywords', 'Terms and bigrams',
           'Look up reports that share distinctive words or adjacent word pairs with the source.', postingWindow),

@@ -162,6 +162,12 @@ window.V2C = (() => {
   }
   function enable() {
     const keys = controls.map(([key]) => key).filter(key => el('signal-' + key).checked);
+    const saved = el('saved-neighbors');
+    saved.disabled = !keys.includes('ann');
+    el('saved-hint').textContent = saved.disabled ? 'Enable Vector search to choose a method.'
+      : !saved.checked ? 'Off · Run a fresh HNSW search every time.'
+      : info?.has_neighbor_table ? 'On · Use saved IDs when current. Otherwise search live.'
+      : 'On · Reuse recent searches. Otherwise run HNSW.';
     el('enabled').textContent = keys.length + '/' + controls.length;
     presets.forEach(([, preset], i) => {
       const matches = keys.length === preset.length && preset.every(key => keys.includes(key));
@@ -357,14 +363,20 @@ window.V2C = (() => {
     row.append(node('span', name), node('b', value));
     parent.append(row);
   }
-  function timing(t, elapsed, preview, prepared) {
+  function vectorMethod(data) {
+    const names = {saved:'Saved IDs', cache:'Recent search', off:'Vectors off', hnsw:'Live HNSW'};
+    return names[data.vector_source] || (data.archive_neighbors ? 'Saved IDs' : 'Method unavailable');
+  }
+  function timing(data, elapsed, preview) {
+    const t = data.timing_ms;
     el('ms').textContent = ms(elapsed);
     el('ms').classList.toggle('vc-error', elapsed > 500);
     el('bar').style.width = Math.min(100, elapsed / 5) + '%';
     el('budget').textContent = (elapsed <= 500 ? 'Within' : 'Over') + ' 500 ms target · View breakdown';
     const detail = el('timing');
     detail.replaceChildren();
-    if (prepared) pair(detail, 'Vector search', 'Saved neighbor IDs');
+    pair(detail, 'Vector search', vectorMethod(data));
+    if (data.hnsw_ef) pair(detail, 'HNSW search depth', data.hnsw_ef);
     if (preview != null) pair(detail, 'Early matches shown', ms(preview));
     pair(detail, 'Dispatch and DB checkout', ms(t.dispatch_and_checkout));
     pair(detail, 'Retrieval and decoding', ms(t.retrieve));
@@ -403,11 +415,12 @@ window.V2C = (() => {
     choose(record.data.source);
     el('source').scrollIntoView({block:'center'});
     el('limit').value = record.limit;
+    el('saved-neighbors').checked = record.data.saved_neighbors !== false;
     for (const [key] of controls) el('signal-' + key).checked = record.data.controls[key];
     enable();
     if (rerun) return run();
     current = record;
-    timing(record.data.timing_ms, record.elapsed_ms, record.preview_ms, record.data.archive_neighbors);
+    timing(record.data, record.elapsed_ms, record.preview_ms);
     display(record.data);
     message('Saved run · ' + new Date(record.at).toLocaleString('en-IN') +
       (info?.ready ? ' · Run live for a new measurement.' : ' · Reconnect to the index to run again.'));
@@ -440,7 +453,7 @@ window.V2C = (() => {
       const enabled = controls.filter(([key]) => data.controls[key]).map(([,title]) => title);
       const signals = enabled.length === controls.length ? 'All signals' : enabled.join(', ');
       copy.append(node('p', [new Date(record.at).toLocaleTimeString('en-IN'), signals, 'Top ' + record.limit,
-        ms(record.elapsed_ms), reviewed(record)].join(' · ')));
+        vectorMethod(data), ms(record.elapsed_ms), reviewed(record)].join(' · ')));
       const actions = node('div', null, 'vc-tools');
       const again = button('Run again', () => restore(record, true));
       again.disabled = !info?.ready;
@@ -649,7 +662,7 @@ window.V2C = (() => {
       search(false, 'run');
     });
     next.id = 'vc-next';
-    const latency = button(ms(current.elapsed_ms), () => {
+    const latency = button(vectorMethod(data) + ' · ' + ms(current.elapsed_ms), () => {
       el('time').open = true;
       el('time').scrollIntoView({block:'center'});
     });
@@ -685,12 +698,17 @@ window.V2C = (() => {
     invalidate();
     const controller = runRequest = new AbortController();
     const params = new URLSearchParams({article_id:selected.id, top_k:el('limit').value});
-    const archive = info.articles >= 100000;
+    const archive = info.articles >= 100000 || info.has_neighbor_table;
     if (archive) params.set('archive_wait', 'true');
+    const saved = el('saved-neighbors').checked;
+    params.set('saved_neighbors', saved);
+    const prepared = saved && info.has_neighbor_table;
     for (const [key] of controls) params.set(key, el('signal-' + key).checked);
     root.dataset.running = 'true';
     enable();
-    message(archive && !info.has_neighbor_table ? 'Searching the archive. A cold index can take up to 20 seconds.' : 'Retrieving and ranking stories…');
+    message(archive && !prepared && params.get('ann') === 'true'
+      ? 'Searching the archive with HNSW. A cold index can take up to 20 seconds.'
+      : 'Retrieving and ranking stories…');
     const start = performance.now();
     let previewTimer, previewMs;
     const preview = new AbortController();
@@ -700,13 +718,15 @@ window.V2C = (() => {
     };
     controller.signal.addEventListener('abort', stopPreview, {once:true});
     const enabled = key => params.get(key) === 'true';
-    // Prioritize the full request. Skip speculative reads on warm reruns.
+    // Only a run with reuse enabled can warm the recent-search cache.
+    const repeated = saved && runs.some(r => r.data.source.id === selected.id &&
+      r.data.controls.ann && r.data.saved_neighbors);
     if (archive && enabled('ann') && ['keywords','entities','events','clusters','links'].some(enabled) &&
-        !runs.some(r => r.data.source.id === selected.id && r.data.controls.ann)) {
+        !repeated) {
       previewTimer = setTimeout(async () => {
         try { previewMs = await showPreview(params, preview.signal, start); }
         catch { /* A busy or older server can still return the full ranking. */ }
-      }, info.has_neighbor_table ? 600 : 250);
+      }, prepared ? 600 : 250);
     }
     try {
       const data = await api('recommend?' + params, {signal:controller.signal});
@@ -720,7 +740,7 @@ window.V2C = (() => {
       if (runs.length > 20) runs.pop();
       el('count').textContent = runs.length;
       renderHistory();
-      timing(data.timing_ms, elapsed, previewMs, data.archive_neighbors);
+      timing(data, elapsed, previewMs);
       display(data);
     } catch (err) {
       if (!controller.signal.aborted) {
@@ -848,15 +868,22 @@ window.V2C = (() => {
       enable();
     }
   }
-  for (const [key, title, hint] of controls) {
+  function addSwitch(id, title, hint) {
     const label = node('label');
     const copy = node('span');
-    copy.append(node('b', title), node('small', hint));
+    const help = node('small', hint);
+    copy.append(node('b', title), help);
     const input = node('input');
-    Object.assign(input, {id:'vc-signal-' + key, type:'checkbox', checked:true, onchange:invalidate});
+    Object.assign(input, {id:'vc-' + id, type:'checkbox', checked:true, onchange:invalidate});
     input.setAttribute('role','switch');
+    input.setAttribute('aria-label',title);
     label.append(copy, input);
     el('switches').append(label);
+    return help;
+  }
+  for (const [key, title, hint] of controls) {
+    addSwitch('signal-' + key, title, hint);
+    if (key === 'ann') addSwitch('saved-neighbors', 'Use saved similarities', '').id = 'vc-saved-hint';
   }
   for (const [label, keys] of presets) {
     el('presets').append(button(label, () => {
@@ -929,6 +956,7 @@ window.V2C = (() => {
   el('limit').onchange = invalidate;
   el('default').onclick = () => {
     for (const [key] of controls) el('signal-' + key).checked = true;
+    el('saved-neighbors').checked = true;
     el('limit').value = '5';
     invalidate();
   };

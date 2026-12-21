@@ -10,9 +10,9 @@ from .ranking import rank
 from .storage import READY
 
 EF_SEARCH = 128
-ARCHIVE_EF_SEARCH = 96
+ARCHIVE_EF_SEARCH = 64
 LIMITS = f"SET LOCAL hnsw.ef_search={EF_SEARCH}; SET LOCAL statement_timeout='350ms';"
-ARCHIVE_LIMITS = f"SET LOCAL hnsw.ef_search={ARCHIVE_EF_SEARCH}; SET LOCAL statement_timeout='18s';"
+ARCHIVE_LIMITS = "SET LOCAL hnsw.ef_search=%(archive_ef)s; SET LOCAL statement_timeout='18s';"
 PREVIEW_LIMITS = "SET LOCAL statement_timeout='4s';"
 MEMBERSHIPS = """ARRAY(SELECT p.key FROM live_pipline_v2.postings p
                        WHERE p.id=a.id AND left(p.key,4)='~v1:'
@@ -96,8 +96,9 @@ SQL = retrieval_sql()
 SAVED_IDS = """(SELECT n.ids FROM live_pipline_v2.archive_neighbors n
                 WHERE n.id=a.id AND n.generation=g.generation)"""
 ARCHIVE_SQL = retrieval_sql(SAVED_IDS)
-NAMED_ARCHIVE_SQL = retrieval_sql(SAVED_IDS, """AND EXISTS (
-    SELECT FROM public.newsrec_v2c_datasets WHERE id=%(dataset)s)""")
+REGISTRY = "AND EXISTS (SELECT FROM public.newsrec_v2c_datasets WHERE id=%(dataset)s)"
+NAMED_SQL = retrieval_sql(registry=REGISTRY)
+NAMED_ARCHIVE_SQL = retrieval_sql(SAVED_IDS, REGISTRY)
 
 
 class Unavailable(Exception):
@@ -134,29 +135,32 @@ def params(article_id, as_of=None, controls=Controls(), studio=False):
 
 
 def recommend(cur, article_id, top_k=5, as_of=None, *, controls=Controls(), studio=False,
-              archive_wait=False, preview=False, verify_dataset=None):
+              archive_wait=False, preview=False, verify_dataset=None,
+              saved_neighbors=True, archive_ef=ARCHIVE_EF_SEARCH):
     if not 1 <= top_k <= 20:
         raise ValueError("Expected top_k between 1 and 20")
     start = perf_counter()
-    limits = ARCHIVE_LIMITS if studio and archive_wait else LIMITS
+    archive = studio and archive_wait
+    limits = ARCHIVE_LIMITS if archive else LIMITS
+    ef_search = archive_ef if archive else EF_SEARCH
     if studio and preview and not controls.ann:
         limits = PREVIEW_LIMITS
     bindings = params(article_id, as_of, controls, studio)
+    bindings["archive_ef"] = ef_search
     cache_key = None
-    if studio and controls.ann:
+    # A forced HNSW request must neither consume nor seed the repeat cache.
+    if studio and controls.ann and saved_neighbors:
         info = cur.connection.info
         cache_key = (info.host, info.port, info.dbname, getattr(cur, "dataset_schema", None),
-                     str(article_id), ARCHIVE_EF_SEARCH if archive_wait else EF_SEARCH)
+                     str(article_id), ef_search)
         with _neighbor_lock:
             cached = _neighbor_cache.get(cache_key)
             if cached:
                 bindings["cached_generation"], bindings["cached_ids"] = cached
-    prepared = studio and archive_wait and controls.ann and getattr(cur, "archive_neighbors", False)
+    prepared = archive and controls.ann and saved_neighbors and getattr(cur, "archive_neighbors", False)
     statement = ARCHIVE_SQL if prepared else SQL
     if verify_dataset is not None:
-        if not prepared:
-            raise ValueError("Inline registration requires an archive lookup")
-        statement = NAMED_ARCHIVE_SQL
+        statement = NAMED_ARCHIVE_SQL if prepared else NAMED_SQL
         bindings["dataset"] = verify_dataset
     cur.execute(limits + statement, bindings)
     columns = [d.name for d in cur.description]
@@ -166,7 +170,15 @@ def recommend(cur, article_id, top_k=5, as_of=None, *, controls=Controls(), stud
         raise Unavailable("V2 index is not active")
     if source["id"] is None:
         raise LookupError("No published V2 article with this ID")
-    if cache_key and source["generation"] and not source["prepared"]:
+    if not controls.ann:
+        vector_source = "off"
+    elif source["prepared"]:
+        vector_source = "saved"
+    elif source["generation"] is not None and source["generation"] == bindings["cached_generation"]:
+        vector_source = "cache"
+    else:
+        vector_source = "hnsw"
+    if cache_key and source["generation"] and vector_source != "saved":
         with _neighbor_lock:
             _neighbor_cache[cache_key] = (source["generation"], source["neighbor_ids"])
             _neighbor_cache.move_to_end(cache_key)
@@ -179,7 +191,9 @@ def recommend(cur, article_id, top_k=5, as_of=None, *, controls=Controls(), stud
     end = perf_counter()
     return {
         **({"index_built_at": source["generation"], "signals": report,
-            "archive_neighbors": source["prepared"]} if studio else {}),
+            "archive_neighbors": source["prepared"], "saved_neighbors": saved_neighbors,
+            "vector_source": vector_source,
+            "hnsw_ef": ef_search if vector_source == "hnsw" else None} if studio else {}),
         "source": {**{k: source[k] for k in ("id", "title", "section", "url")},
                    "published": source["published"].isoformat(),
                    "image": source["evidence"].get("image", ""),

@@ -108,6 +108,9 @@
 #vc-switches { margin-top:10px; border-bottom:1px solid var(--vc-line); }
 #vc-switches label { padding:10px 0; border-top:1px solid #ebebe4; cursor:pointer; font-size:.88rem; }
 #vc-switches label b { font-weight:600; }
+#vc-switches label:has(#vc-saved-neighbors) { padding-left:14px; background:linear-gradient(var(--vc-line),var(--vc-line)) left center/2px 65% no-repeat; }
+#vc-switches label:has(:disabled) { opacity:.65; cursor:default; }
+#vc-switches input:disabled { cursor:default; }
 #vc-switches small { color:var(--vc-muted); display:block; font-size:.8rem; margin-top:1px; }
 #vc-switches input { flex:none; appearance:none; width:36px; height:21px; background:#adb7b2; border:none; border-radius:20px; padding:3px; cursor:pointer; transition:background .2s; }
 #vc-switches input::after { content:''; display:block; width:15px; height:15px; background:#fff; border-radius:50%; transition:transform .2s; }

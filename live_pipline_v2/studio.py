@@ -25,7 +25,7 @@ from .clustering import affinity, anchor, group_key
 from .controls import Controls
 from .ingestion import cursor, recipe, writer
 from .jobs import current_job, start_job
-from .retrieval import Unavailable, recommend
+from .retrieval import ARCHIVE_EF_SEARCH, EF_SEARCH, Unavailable, recommend
 from .routes import bounded
 from .storage import INDEX, READY, init
 
@@ -324,27 +324,32 @@ async def articles(q: str = Query("", max_length=160), before: datetime | None =
                        timeout=CATALOG_SECONDS, dataset=dataset)
 
 
-def lookup(cur, article_id, top_k, controls, archive_wait=False, preview=False, *,
-           dataset, start, deadline):
+def lookup(cur, article_id, top_k, controls, archive_wait=False, preview=False,
+           saved_neighbors=True, archive_ef=ARCHIVE_EF_SEARCH, *, dataset, start, deadline):
     def fetch(verify_dataset=None):
         checked_out = monotonic()
         if checked_out >= deadline:
             raise Unavailable()
         result = recommend(cur, article_id, top_k, controls=controls, studio=True,
-                           archive_wait=archive_wait, preview=preview, verify_dataset=verify_dataset)
+                           archive_wait=archive_wait, preview=preview, verify_dataset=verify_dataset,
+                           saved_neighbors=saved_neighbors, archive_ef=archive_ef)
         result["timing_ms"]["dispatch_and_checkout"] = round((checked_out - start) * 1000, 3)
         return result
 
-    hosted = bool(os.getenv("RENDER")) and dataset != DEFAULT and archive_wait and controls.ann
-    if hosted and cur.dataset_schema in _archive_schemas:
-        cur.archive_neighbors = True
+    hosted = bool(os.getenv("RENDER")) and dataset != DEFAULT
+    use_archive = archive_wait and controls.ann and saved_neighbors
+    # Only the optional table needs discovery. Live HNSW and preview can
+    # validate the selected dataset in the retrieval statement immediately.
+    if hosted and (not use_archive or cur.dataset_schema in _archive_schemas):
+        cur.archive_neighbors = use_archive
         try:
             return fetch(dataset)
-        except (psycopg2.errors.UndefinedTable, psycopg2.errors.InsufficientPrivilege, Unavailable):
+        except (psycopg2.errors.UndefinedTable, psycopg2.errors.InvalidSchemaName,
+                psycopg2.errors.InsufficientPrivilege, Unavailable):
             # Recheck access after an unregistration, table removal or privilege change.
             _archive_schemas.discard(cur.dataset_schema)
-    require_dataset(cur, dataset, archive=archive_wait and controls.ann)
-    if hosted and cur.archive_neighbors:
+    require_dataset(cur, dataset, archive=use_archive)
+    if hosted and use_archive and cur.archive_neighbors:
         _archive_schemas.add(cur.dataset_schema)
     return fetch()
 
@@ -424,11 +429,14 @@ async def preview(article_id: str = Query(min_length=1, max_length=100),
 @router.get("/recommend")
 async def run_live(response: Response, article_id: str = Query(min_length=1, max_length=100),
                    top_k: int = Query(5, ge=1, le=20), controls: Controls = Depends(),
-                   dataset: str = Query(DEFAULT, pattern=ID), archive_wait: bool = False):
+                   dataset: str = Query(DEFAULT, pattern=ID), archive_wait: bool = False,
+                   saved_neighbors: bool = True,
+                   archive_ef: int = Query(ARCHIVE_EF_SEARCH, ge=41, le=EF_SEARCH)):
     if not article_id.strip() or "\x00" in article_id:
         raise HTTPException(422, "Invalid article ID")
     with serving("v2c") as sample:
-        result = await query(lookup, article_id.strip(), top_k, controls, archive_wait,
+        result = await query(lookup, article_id.strip(), top_k, controls, archive_wait, False,
+                             saved_neighbors, archive_ef,
                              timeout=ARCHIVE_SECONDS if archive_wait else None, dataset=dataset)
         sample["count"] = len(result["results"])
     response.headers["Server-Timing"] = ", ".join(

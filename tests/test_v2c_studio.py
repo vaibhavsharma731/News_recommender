@@ -484,6 +484,8 @@ def test_prepared_archive_checks_snapshot_and_keeps_live_ranking(local, tmp_path
 
     original = run()
     assert not original["archive_neighbors"]
+    assert original["vector_source"] == "hnsw"
+    assert run()["vector_source"] == "cache"
     assert not client.get("/api/v2c/status").json()["has_neighbor_table"]
     assert archive_neighbors.build(engine, "v2c") == 2
     # A replica can have the same timestamp and count but different content.
@@ -502,6 +504,17 @@ def test_prepared_archive_checks_snapshot_and_keeps_live_ranking(local, tmp_path
         assert client.get("/api/v2c/status").json()["has_neighbor_table"]
         fast = run()
         assert fast["archive_neighbors"]
+        assert fast["saved_neighbors"] and fast["vector_source"] == "saved"
+        assert fast["hnsw_ef"] is None
+        for depth in (64, 96, 64):
+            live = run(saved_neighbors=False, archive_ef=depth)
+            assert not live["saved_neighbors"] and not live["archive_neighbors"]
+            assert live["vector_source"] == "hnsw" and live["hnsw_ef"] == depth
+            assert live["results"] == original["results"]
+        assert run(ann=False, saved_neighbors=False)["vector_source"] == "off"
+        assert run(saved_neighbors=False, archive_wait=False)["hnsw_ef"] == 128
+        for depth in (40, 129):
+            assert client.get("/api/v2c/recommend", params={**params, "archive_ef": depth}).status_code == 422
         assert fast["signals"] == original["signals"]
         assert fast["results"] == original["results"]
         assert not run(archive_wait=False)["archive_neighbors"]
@@ -549,6 +562,10 @@ def test_hosted_archive_revalidates_registration_and_recovers(local, tmp_path, m
                 pytest.fail("registration should be checked inside retrieval SQL")
             m.setattr(studio, "registered", unexpected)
             assert client.get(url, params=params).json()["archive_neighbors"]
+            direct = dict(params, saved_neighbors=False)
+            assert client.get(url, params=direct).json()["vector_source"] == "hnsw"
+            assert client.get(url, params=direct).json()["vector_source"] == "hnsw"
+            assert client.get("/api/v2c/preview", params=params).status_code == 200
             connection = studio.read_engine().raw_connection()
             stale = connection.driver_connection
             connection.close()
@@ -556,12 +573,15 @@ def test_hosted_archive_revalidates_registration_and_recovers(local, tmp_path, m
             assert client.get(url, params=params).json()["archive_neighbors"]
         with cursor(engine, name) as cur:
             cur.execute("DROP TABLE live_pipline_v2.archive_neighbors")
-        assert not client.get(url, params=params).json()["archive_neighbors"]
+        assert client.get(url, params=params).json()["vector_source"] == "hnsw"
+        assert client.get(url, params=params).json()["vector_source"] == "cache"
         archive_neighbors.build(engine, name)
         assert client.get(url, params=params).json()["archive_neighbors"]
         with cursor(engine) as cur:
             cur.execute("DELETE FROM public.newsrec_v2c_datasets WHERE id=%s", (name,))
         assert client.get(url, params=params).status_code == 404
+        assert client.get(url, params=direct).status_code == 404
+        assert client.get(url, params=dict(direct, dataset="unknown")).status_code == 404
     finally:
         studio.read_engine().dispose()
         studio.hosted_reads.cache_clear()
