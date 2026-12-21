@@ -9,7 +9,7 @@ window.V2C = (() => {
   };
   new ResizeObserver(updateOffset).observe(chrome);
   const controls = [
-    ['ann', 'Vector search', 'Find candidates with BGE and HNSW'],
+    ['ann', 'Vector search', 'Find stories with similar BGE embeddings'],
     ['keywords', 'Headline search', 'Retrieve by words and phrases'],
     ['entities', 'Entity matches', 'Retrieve and score shared GLiNER names'],
     ['events', 'Event keys', 'Match case IDs, exams and time periods'],
@@ -355,13 +355,14 @@ window.V2C = (() => {
     row.append(node('span', name), node('b', value));
     parent.append(row);
   }
-  function timing(t, elapsed, preview) {
+  function timing(t, elapsed, preview, prepared) {
     el('ms').textContent = ms(elapsed);
     el('ms').classList.toggle('vc-error', elapsed > 500);
     el('bar').style.width = Math.min(100, elapsed / 5) + '%';
     el('budget').textContent = (elapsed <= 500 ? 'Within' : 'Over') + ' 500 ms target · View breakdown';
     const detail = el('timing');
     detail.replaceChildren();
+    if (prepared) pair(detail, 'Vector search', 'Saved neighbor IDs');
     if (preview != null) pair(detail, 'Early matches shown', ms(preview));
     pair(detail, 'Dispatch and DB checkout', ms(t.dispatch_and_checkout));
     pair(detail, 'Retrieval and decoding', ms(t.retrieve));
@@ -404,7 +405,7 @@ window.V2C = (() => {
     enable();
     if (rerun) return run();
     current = record;
-    timing(record.data.timing_ms, record.elapsed_ms, record.preview_ms);
+    timing(record.data.timing_ms, record.elapsed_ms, record.preview_ms, record.data.archive_neighbors);
     display(record.data);
     message('Saved run · ' + new Date(record.at).toLocaleString('en-IN') +
       (info?.ready ? ' · Run live for a new measurement.' : ' · Reconnect to the index to run again.'));
@@ -661,7 +662,7 @@ window.V2C = (() => {
         (indexBuild && data.index_built_at !== indexBuild)) return;
     const panel = node('section', null, 'vc-preview');
     panel.append(node('h2', 'Early matches'),
-      node('p', 'Vector search is still running. Stories and order may change.'));
+      node('p', 'Full ranking is still running. Stories and order may change.'));
     for (const item of data.results) {
       const row = node('div', null, 'vc-story vc-box');
       row.append(picture(item), headline(item, true));
@@ -682,7 +683,7 @@ window.V2C = (() => {
     for (const [key] of controls) params.set(key, el('signal-' + key).checked);
     root.dataset.running = 'true';
     enable();
-    message(archive ? 'Searching the archive. A cold index can take up to 20 seconds.' : 'Retrieving and ranking stories…');
+    message(archive && !info.has_neighbor_table ? 'Searching the archive. A cold index can take up to 20 seconds.' : 'Retrieving and ranking stories…');
     const start = performance.now();
     let previewTimer, previewMs;
     const preview = new AbortController();
@@ -698,7 +699,7 @@ window.V2C = (() => {
       previewTimer = setTimeout(async () => {
         try { previewMs = await showPreview(params, preview.signal, start); }
         catch { /* A busy or older server can still return the full ranking. */ }
-      }, 250);
+      }, info.has_neighbor_table ? 600 : 250);
     }
     try {
       const data = await api('recommend?' + params, {signal:controller.signal});
@@ -712,7 +713,7 @@ window.V2C = (() => {
       if (runs.length > 20) runs.pop();
       el('count').textContent = runs.length;
       renderHistory();
-      timing(data.timing_ms, elapsed, previewMs);
+      timing(data.timing_ms, elapsed, previewMs, data.archive_neighbors);
       display(data);
     } catch (err) {
       if (!controller.signal.aborted) {

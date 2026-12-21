@@ -4,11 +4,13 @@ import logging
 import os
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta, timezone
+from functools import lru_cache
 from time import monotonic
 
 import numpy as np
 import psycopg2
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from sqlalchemy import create_engine
 from sqlalchemy.exc import SQLAlchemyError
 from pydantic import BaseModel, Field
 
@@ -58,9 +60,24 @@ async def protect(request: Request, response: Response):
 router = APIRouter(prefix="/api/v2c", tags=["Live V2-C"], dependencies=[Depends(protect)])
 
 
-def require_dataset(cur, dataset):
+@lru_cache(maxsize=1)
+def hosted_reads(primary):
+    # Studio uses schema-qualified SQL. Avoid the application pool's per-checkout
+    # search_path transaction, BEGIN and COMMIT across regions. Each lookup sends
+    # SET LOCAL and its SELECT together in one implicit PostgreSQL transaction.
+    return create_engine(primary.url, isolation_level="AUTOCOMMIT", pool_pre_ping=True,
+                         pool_size=4, max_overflow=4, pool_timeout=1,
+                         connect_args={"connect_timeout": 4, "options":
+                                       "-c default_transaction_read_only=on -c statement_timeout=5000"})
+
+
+def read_engine():
+    return hosted_reads(engine) if os.getenv("RENDER") else engine
+
+
+def require_dataset(cur, dataset, *, archive=False):
     try:
-        if registered(cur, dataset):
+        if registered(cur, dataset, archive=archive):
             return
     except psycopg2.errors.UndefinedTable:
         pass
@@ -68,8 +85,8 @@ def require_dataset(cur, dataset):
 
 
 def read(op, args, start, dataset, deadline):
-    with cursor(engine, dataset) as cur:
-        require_dataset(cur, dataset)
+    with cursor(read_engine(), dataset) as cur:
+        require_dataset(cur, dataset, archive=op is lookup)
         checked_out = monotonic()
         if checked_out >= deadline:
             raise Unavailable()
@@ -101,17 +118,18 @@ def snapshot(cur):
         return dict(initialized=False, ready=False, reason="Create the V2-C corpus in Settings")
     cur.execute(f"""SELECT ok, recipe=%(recipe)s AND version=%(version)s, to_jsonb(s)->'snapshot',
                           to_regclass('live_pipline_v2.v2_hnsw') IS NULL
-                          AND NOT EXISTS (SELECT FROM live_pipline_v2.articles)
+                          AND NOT EXISTS (SELECT FROM live_pipline_v2.articles),
+                          has_table_privilege(to_regclass('live_pipline_v2.archive_neighbors'), 'SELECT')
                    FROM live_pipline_v2.state s CROSS JOIN ({READY}) availability""",
                 dict(version=VERSION, recipe=recipe()))
-    active, compatible, info, needs_index = cur.fetchone() or (False, False, None, False)
+    active, compatible, info, needs_index, neighbors = cur.fetchone() or (False, False, None, False, False)
     if not compatible:
         return dict(initialized=True, compatible=False, ready=False, reason="Incompatible model versions. Use a fresh V2 database")
     if not active or not info or info["mode"] != "c":
         if needs_index:
             return dict(initialized=True, needs_index=True, ready=False, reason="Prepare the empty V2-C index in Settings")
         return dict(initialized=True, ready=False, reason="V2-C corpus created · awaiting publication")
-    return dict(initialized=True, ready=True, **info)
+    return dict(initialized=True, ready=True, has_neighbor_table=bool(neighbors), **info)
 
 
 def can_initialize(request):
@@ -133,7 +151,7 @@ class NewDataset(BaseModel):
 
 @router.get("/datasets")
 def datasets(request: Request, counts: bool = False):
-    with cursor(engine) as cur:
+    with cursor(read_engine()) as cur:
         return {"datasets": catalog(cur, counts=counts), "can_initialize": can_initialize(request)}
 
 
@@ -343,7 +361,7 @@ async def event_evidence(article_id: str = Query(min_length=1, max_length=100),
 async def preview(article_id: str = Query(min_length=1, max_length=100),
                   top_k: int = Query(5, ge=1, le=20), controls: Controls = Depends(),
                   dataset: str = Query(DEFAULT, pattern=ID)):
-    """Best-effort shortlist while the archive's HNSW search runs."""
+    """Best-effort shortlist while the full archive lookup runs."""
     if not article_id.strip() or "\x00" in article_id:
         raise HTTPException(422, "Invalid article ID")
     data = await query(lookup, article_id.strip(), min(top_k, 5), replace(controls, ann=False),

@@ -467,6 +467,73 @@ def test_corpus_setup_is_guarded_and_non_destructive(local, monkeypatch):
     assert not client.get("/api/v2c/status").json()["compatible"]
 
 
+def test_prepared_archive_checks_snapshot_and_keeps_live_ranking(local, tmp_path, monkeypatch):
+    from live_pipline_v2 import archive_neighbors
+
+    engine, client, worker = local
+    path = tmp_path / "archive.csv"
+    path.write_text(CSV)
+    build.build_c(engine, path)
+    params = dict(article_id="001", archive_wait=True, keywords=False, clusters=False,
+                  entities=False, events=False, links=False)
+
+    def run(**overrides):
+        response = client.get("/api/v2c/recommend", params={**params, **overrides})
+        assert response.status_code == 200
+        return response.json()
+
+    original = run()
+    assert not original["archive_neighbors"]
+    assert not client.get("/api/v2c/status").json()["has_neighbor_table"]
+    assert archive_neighbors.build(engine, "v2c") == 2
+    # A replica can have the same timestamp and count but different content.
+    with pytest.raises(ValueError, match="embeddings changed"), cursor(engine) as cur:
+        generation, _ = archive_neighbors.generation(cur)
+        ids, vectors = archive_neighbors.read_vectors(cur)
+        vectors[0, 0] += 1
+        archive_neighbors.install(cur, None, generation, ids, vectors)
+    calls = worker.calls
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.setenv("NEWSREC_V2C_ENABLED", "1")
+    try:
+        with cursor(studio.read_engine()) as cur:
+            cur.execute("SHOW transaction_read_only")
+            assert cur.fetchone() == ("on",)
+        assert client.get("/api/v2c/status").json()["has_neighbor_table"]
+        fast = run()
+        assert fast["archive_neighbors"]
+        assert fast["signals"] == original["signals"]
+        assert fast["results"] == original["results"]
+        assert not run(archive_wait=False)["archive_neighbors"]
+        assert run(ann=False)["results"] == []
+        assert run(freshness=False)["results"][0]["score"] < fast["results"][0]["score"]
+        assert client.get("/api/v2c/preview", params=params).json()["results"] == []
+        assert client.get("/api/v2c/recommend", params={**params, "dataset": "unknown"}).status_code == 404
+        assert worker.calls == calls
+        with cursor(engine) as cur:
+            cur.execute("DELETE FROM live_pipline_v2.archive_neighbors WHERE id='001'")
+        assert not run()["archive_neighbors"]
+        assert archive_neighbors.build(engine, "v2c") == 2
+        path.write_text(CSV + "003,Chennai council funds repairs to road network,City,2025-03-06T10:00:00Z,,City\n")
+        build.build_c(engine, path)
+        updated = run()
+        assert not updated["archive_neighbors"]
+        assert "003" in {row["id"] for row in updated["results"]}
+    finally:
+        studio.read_engine().dispose()
+        studio.hosted_reads.cache_clear()
+
+
+def test_archive_cosine_search_across_blocks():
+    from live_pipline_v2.archive_neighbors import nearest
+
+    vectors = np.array([[2., 0.], [-1., 0.], [1., 1.], [0., 3.], [0., -1.]])
+    rows = np.vstack(list(nearest(vectors, width=2, batch=2)))
+    assert rows[[0, 3]].tolist() == [[0, 2], [3, 2]]
+    with pytest.raises(ValueError):
+        list(nearest(np.zeros((2, 3))))
+
+
 def test_neighbor_reuse_expires_when_a_new_snapshot_is_published(local, tmp_path):
     engine, client, _ = local
     path = tmp_path / "stories.csv"

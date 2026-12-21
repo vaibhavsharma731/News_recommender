@@ -1,6 +1,6 @@
 # Project file catalog
 
-407 application, operations, research, configuration and local artifact paths.
+408 application, operations, research, configuration and local artifact paths.
 Paths are relative to the project root. The catalog omits the navigator itself. The lookup can enumerate installed dependencies, model caches, bytecode and Git internals by filename with --files and --all-files.
 
 ## Repository root
@@ -344,7 +344,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | docs/LIVE_PIPLINE_V2.md | Independent Live V2 research, runbook, scale tests and rollout gates. |
 | docs/LIVE_V2_CLUSTERING.md | V2-A through D research, quality and latency comparison, refresh and rollback. |
 | docs/LIVE_V2_TRIALS.md | V2 quality, model trials, 500 ms HTTP measurements and limitations. |
-| docs/LIVE_V2C.md | Live V2-C setup, early results, signal counts, event evidence, sampling, evaluation, export, controls and performance. |
+| docs/LIVE_V2C.md | Live V2-C setup, archive neighbor preparation, early results, signal counts, event evidence, sampling, evaluation, export, controls and performance. |
 | docs/operator-ui-audit.md | Visual inventory of operator controls, request and job states, and desktop and mobile captures. |
 | docs/operator-ui-captures.pdf | Bookmarked desktop and mobile screenshots before and after the operator UI changes. |
 | docs/PRECOMPUTE_PERFORMANCE.md | Precompute pipeline performance |
@@ -410,7 +410,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/js/state.js | Shared browser session state and defaults. |
 | frontend/js/tabs.js | Saved article feed, pinned stories from Overview and Search, archive queries and Search dataset selection. |
 | frontend/js/ui.js | Shared rendering and article evidence drawer. |
-| frontend/js/v2c.js | V2-C databases, filters, paired Live anchors, Run live, early matches, signal counts, GLiNER matches, first report comparisons, ratings, timing, export and Computation-only builds. |
+| frontend/js/v2c.js | V2-C databases, filters, paired Live anchors, saved neighbor timing, Run live, early matches, signal counts, GLiNER matches, first report comparisons, ratings, timing, export and Computation-only builds. |
 
 ## live_pipline_v2
 
@@ -418,23 +418,24 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | --- | --- |
 | live_pipline_v2/__init__.py | Python package initializer. |
 | live_pipline_v2/__main__.py | Live V2 corpus, clustering, recommendation, evaluation and benchmark commands. |
+| live_pipline_v2/archive_neighbors.py | Build exhaustive cosine shortlists offline and verify the snapshot and vectors before installing IDs for V2-C archive reads. |
 | live_pipline_v2/benchmark.py | Measure database or loopback HTTP lookup times, successes and errors. |
 | live_pipline_v2/build.py | Validate CSV, stage model outputs locally or in RDS and acquire the V2-C publication lock. |
 | live_pipline_v2/checkpoints.py | Managed direct V2-C 10,000-row RDS checkpoints, retry validation, publication and cleanup. |
 | live_pipline_v2/clustering.py | Build or remove chronological event and narrative postings and explain affinity to the first report. |
 | live_pipline_v2/controls.py | Request-scoped retrieval and scoring switches for Live V2-C. |
-| live_pipline_v2/datasets.py | V2-C database registry, validated schema names, scoped SQL and saved article counts with a fallback for missing snapshots. |
+| live_pipline_v2/datasets.py | V2-C database registry, validated schema names, scoped SQL, neighbor table access and saved article counts with a fallback for missing snapshots. |
 | live_pipline_v2/evaluation.py | Replay partial newsroom pair labels. Unjudged results remain unknown. |
 | live_pipline_v2/events.py | Check event conflicts and recurring news bulletins in V2. |
 | live_pipline_v2/evidence.py | Build small, explainable event groups and retrieval keys once per publication. |
 | live_pipline_v2/ingestion.py | Shared Kaggle and exclusive CLI writer locks, publication_lock, worker contract, inference and legacy import. |
 | live_pipline_v2/jobs.py | Local CSV upload, V2-C build or event refresh, stage counters and progress timestamps. |
 | live_pipline_v2/ranking.py | Check V2 evidence, report shared typed names and score contributions, rank matches and apply optional cluster diversity. |
-| live_pipline_v2/retrieval.py | V2 vector, lexical, cluster and link retrieval with snapshot-checked Studio neighbor reuse, signal_report, retrieval paths, event keys and archive search breadth. |
+| live_pipline_v2/retrieval.py | V2 vector, lexical, cluster and link retrieval with generation-checked archive and process neighbor reuse, signal_report, retrieval paths, event keys and archive search breadth. |
 | live_pipline_v2/routes.py | Generic Live V2 read API and shared time and concurrency limits. |
 | live_pipline_v2/scale_fixture.py | Synthetic capacity fixture. Only usable in a new local newsrec_probe_* database. |
 | live_pipline_v2/storage.py | Publish V2 articles, check writer privileges and HNSW availability, index groups and invalidate C snapshots. |
-| live_pipline_v2/studio.py | V2-C databases, status, protected setup, IST years, event key filter, paging, preview, deadlines, event membership checks and local compute. |
+| live_pipline_v2/studio.py | V2-C databases, hosted read pool, status, protected setup, IST years, event key filter, paging, preview, deadlines, event membership checks and local compute. |
 
 ## models/experimental_ranker
 
@@ -603,4 +604,4 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | tests/test_strategy_e.py | Regression coverage includes test_same_umbrella_same_subsection, test_same_umbrella_diff_subsection. |
 | tests/test_two_pipeline_separation.py | Regression coverage includes test_two_pipeline_table_separation, test_live_manual_ingestion_endpoint. |
 | tests/test_v2c_scale.py | Opt-in 100,000-row V2-C synthetic HTTP and nearest-neighbor checks. |
-| tests/test_v2c_studio.py | Test V2-C setup, counts, relay, restricted publication, recovery, rollback, sampling, all eight signals, preview, editorial links, GLiNER matches, group evidence, deadlines and worker contract. |
+| tests/test_v2c_studio.py | Test V2-C setup, archive reuse and invalidation, hosted reads, counts, relay, restricted publication, recovery, rollback, sampling, all eight signals, preview, editorial links, GLiNER matches, group evidence, deadlines and worker contract. |

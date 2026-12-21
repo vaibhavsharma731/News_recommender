@@ -62,13 +62,21 @@ def catalog(cur, *, counts=False):
     return items
 
 
-def registered(cur, dataset):
+def registered(cur, dataset, *, archive=False):
     schema = schema_for(dataset)
-    if dataset == DEFAULT:
+    if dataset == DEFAULT and not archive:
         return True
-    cur.execute("""SELECT 1 FROM public.newsrec_v2c_datasets WHERE id=%s
-                   AND to_regclass(%s) IS NOT NULL""", (dataset, schema + ".state"))
-    return bool(cur.fetchone())
+    # Discover the optional table on the same round trip as registration.
+    query = "SELECT has_table_privilege(to_regclass(%s), 'SELECT')" if archive else "SELECT true"
+    args = [schema + ".archive_neighbors"] if archive else []
+    if dataset != DEFAULT:
+        query += " FROM public.newsrec_v2c_datasets WHERE id=%s AND to_regclass(%s) IS NOT NULL"
+        args.extend([dataset, schema + ".state"])
+    cur.execute(query, args)
+    row = cur.fetchone()
+    if archive:
+        cur.archive_neighbors = bool(row and row[0])
+    return bool(row)
 
 
 def register(cur, dataset, name, description):
