@@ -1,8 +1,16 @@
 # Runtime observations and evidence
 
+## 21 December 2026 - Old-article coverage on live V2-C
+
+Render deploy `5a9e64f` went live as `dep-dckl1mcs728c73bofqkg`. RDS status for `paired_200k` remained ready at 200,000 articles with the saved neighbor table readable. This snapshot ends on 3 December 2018 IST, so stories published later are not available until they are added to the dataset.
+
+For the May 2015 anchor `73949`, the all-signals request returned the same five IDs before and after the release and reported `archive_neighbors=true`. Three post-release warm server times were 271, 132 and 131 ms (median 132 ms); browser elapsed times were 526, 295 and 391 ms. Before and after this change, the warm server time was about 130 ms, so the added date lookup kept the fast path.
+
+With vector search off and headline retrieval on, anchors `34651` and `49704` returned accepted stories published both before and after each anchor. The `49704` results reached from 2014 through December 2018. This exercised date coverage from indexed postings without vector candidates. Local regression tests also passed for a 2015 anchor with a relevant 2014 story and 2025 update, plus a historical request cutoff.
+
 ## 21 December 2026 - Faster Live V2-C archive recommendations on Render
 
-Render serves e28a4b9 for the published RDS dataset paired_200k (200,000 articles). The offline build verified all article IDs and embedding hashes before installing about 124 MiB of per-article neighbor IDs. Live reads validate the registered dataset and fetch its saved IDs in one query; a missing or stale table entry falls back to HNSW.
+Before the date coverage release, Render served e28a4b9 for the published RDS dataset paired_200k (200,000 articles). The offline build verified all article IDs and embedding hashes before installing about 124 MiB of per-article neighbor IDs. Live reads validate the registered dataset and fetch its saved IDs in one query; a missing or stale table entry falls back to HNSW.
 
 With the same seven article IDs and options, all five result IDs stayed identical and in the same order. Median end-to-end laptop request time was 5.227 s on 8c533b7, 0.564 s on 323b283, and 0.437 s on e28a4b9. On the deployed version the seven requests ranged from 0.366 to 0.645 s. A second warm request took 0.229 s. A separate 16-anchor check had a 0.477 s median (0.355-0.560 s); one valid anchor had no eligible results.
 
