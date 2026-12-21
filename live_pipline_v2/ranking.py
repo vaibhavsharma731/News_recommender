@@ -1,5 +1,6 @@
 """Bounded event-aware ranking. Scores are ordering signals, not probabilities."""
 from collections import Counter
+from dataclasses import replace
 from math import sqrt
 import re
 
@@ -116,15 +117,30 @@ def diversify(remaining, previous):
             remaining[i] = (round(value + old - penalty, 6), reasons, item)
 
 
-def rank(source, candidates, top_k, *, allow_diversity=True, controls=Controls()):
+def rank(source, candidates, top_k, *, allow_diversity=True, controls=Controls(), prefer_recent=False):
     accepted = []
     rejected = Counter()
+    # Studio measures freshness against eligible coverage after the relevance
+    # checks. Generic V2 keeps its original distance-to-source score.
+    use_recency = prefer_recent and controls.freshness
+    base_controls = replace(controls, freshness=False) if use_recency else controls
     for item in candidates:
-        scored, reason = score(source, item, controls)
+        scored, reason = score(source, item, base_controls)
         if reason:
             rejected[reason] += 1
         else:
             accepted.append((*scored, item))
+
+    if use_recency and accepted:
+        newest = max(item["published"] for _, _, item in accepted)
+        for i, (value, reasons, item) in enumerate(accepted):
+            # An archive can end years ago. Keep the same ordering as time passes.
+            age = (newest - item["published"]).total_seconds() / 86400
+            bonus = round(.01 * 2 ** (-age / 365), 8)
+            reasons["freshness_age_days"] = round(age, 2)
+            if bonus:
+                reasons["weights"]["freshness"] = bonus
+                accepted[i] = (round(value + bonus, 6), reasons, item)
 
     def order(row):
         return -row[0], -row[2]["published"].timestamp(), row[2]["id"]

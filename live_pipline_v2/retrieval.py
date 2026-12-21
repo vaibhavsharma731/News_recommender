@@ -60,6 +60,12 @@ WITH gate AS MATERIALIZED (
          WHERE key=k.term AND published > s.published
            AND published <= COALESCE(%(asof)s::timestamptz, now())
          ORDER BY published,id LIMIT 4)
+        UNION ALL
+        -- Studio also checks recent updates beyond the first four follow-ups.
+        (SELECT id FROM live_pipline_v2.postings
+         WHERE %(studio)s AND key=k.term AND published > s.published
+           AND published <= COALESCE(%(asof)s::timestamptz, now())
+         ORDER BY published DESC,id DESC LIMIT 2)
     ) h
     WHERE CASE left(k.term,2)
         WHEN 'g:' THEN %(events)s WHEN 'n:' THEN %(entities)s
@@ -168,7 +174,7 @@ def recommend(cur, article_id, top_k=5, as_of=None, *, controls=Controls(), stud
                 _neighbor_cache.popitem(last=False)
     candidates = [r for r in items if r["role"] == "candidate"]
     fetched = perf_counter()
-    results, rejected = rank(source, candidates, top_k, controls=controls)
+    results, rejected = rank(source, candidates, top_k, controls=controls, prefer_recent=studio)
     report = signal_report(source, candidates, results) if studio else None
     end = perf_counter()
     return {

@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 import config
 from live_pipline_v2 import DIM
 from live_pipline_v2.clustering import assign, rebuild
+from live_pipline_v2.controls import Controls
 from live_pipline_v2.evidence import features, posting_keys
 from live_pipline_v2.ingestion import cursor, import_live, process, recipe, verify_worker, writer
 from live_pipline_v2.ranking import rank, score
@@ -30,6 +31,31 @@ def item(key, title, **kwargs):
 def sample(key, title, **kwargs):
     return dict(id=key, title=title, published=NOW, cosine=.88, section="", url="",
                 evidence=features(title, **kwargs))
+
+
+def test_studio_freshness_only_decides_close_matches():
+    source = sample("source", "Court hears petition 123/2014 on road repair")
+    older = sample("older", "Court records petition 123/2014 on road repair")
+    newer = sample("newer", "Court resolves petition 123/2014 on road repair")
+    newer["published"] += timedelta(days=365)
+    newer["cosine"] = older["cosine"] - .005
+
+    def results(**options):
+        return rank(source, [older, newer], 2, **options)[0]
+
+    recent, prior = results(prefer_recent=True)
+    assert [recent["id"], prior["id"]] == ["newer", "older"]
+    assert recent["reasons"]["weights"]["freshness"] == .01
+    assert prior["reasons"]["weights"]["freshness"] == .005
+    assert prior["reasons"]["freshness_age_days"] == 365
+    assert sum(prior["reasons"]["weights"].values()) == pytest.approx(prior["score"], abs=1e-6)
+    off = results(prefer_recent=True, controls=Controls(freshness=False))
+    assert off[0]["id"] == "older"
+    assert all("freshness" not in r["reasons"]["weights"] for r in off)
+    assert results()[0]["reasons"]["weights"]["freshness"] == .10
+
+    newer["cosine"] = older["cosine"] - .04
+    assert results(prefer_recent=True)[0]["id"] == "older"
 
 
 @pytest.mark.parametrize("a,b", [

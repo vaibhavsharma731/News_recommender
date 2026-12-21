@@ -6,7 +6,7 @@ V2-C is a separate article-to-article recommendation dashboard for the English c
 
 Unlock **System Settings → Create a dataset or corpus → Live V2-C · Primary**. Enter a display name and a unique ID of up to 40 lowercase letters, digits or underscores, starting with a letter. Choose **Create database**. The index starts empty and unpublished. Setup requires pgvector and operator access. It starts no notebook.
 
-Each database is a separate schema on the same primary PostgreSQL server. The ID `city_1` uses `live_pipline_v2_city_1`. The original `v2c` database uses `live_pipline_v2` and remains the default for old links and the V2 CLI. POST `/api/v2c/datasets` registers new databases. GET lists them. The studio sends `?dataset=city_1` on reads and builds. Each index has its own articles, postings and state. Builds share a writer lock.
+Each database is a separate schema on the same primary PostgreSQL server. The ID `city_1` uses `live_pipline_v2_city_1`. Requests without a dataset and the V2 CLI target the original `live_pipline_v2` schema, which may be absent. POST `/api/v2c/datasets` registers new databases. GET lists them. Studio selects the first available database if the current selection is absent and sends the dataset ID on reads and builds. Use `?dataset=paired_200k` for the paired archive. Each index has its own articles, postings and state. Builds share a writer lock.
 
 The operator routes `POST /api/v2c/datasets` and `POST /api/v2c/initialize` require `can_initialize` from `GET /api/v2c/status`. Local setup uses a loopback connection to the API and local PostgreSQL with `NEWSREC_V2C_COMPUTE=1` (default). Hosted setup requires `NEWSREC_V2C_ENABLED=1`, `NEWSREC_KAGGLE_JOBS=1` and `NEWSREC_KAGGLE_V2C=1`. Verify the prerequisites in the [deployment guide](../deploy/README.md).
 
@@ -109,7 +109,15 @@ To compare an anchor, choose a V2-C database that has a corresponding Live datas
 | Event groups · `clusters` | Retrieve a shared C event and add 0.055 after evidence checks |
 | Editorial links · `links` | Include outgoing linked stories and recognize links in either direction when scoring, add 0.14 |
 | Context score · `context` | Add 0.20 times normalized title and lead overlap |
-| Freshness score · `freshness` | Add up to 0.10, decaying with the gap between publication dates |
+| Freshness score · `freshness` | Add up to 0.01 for newer coverage. The bonus halves for every 365 days behind the newest eligible match. |
+
+### Reading an old article
+
+Choosing 2015 in the picker limits the articles you can open. A recommendation may come from 2014, 2015 or any later year in the selected archive, up to the request cutoff. **Before anchor** and **After anchor** compare publication times. The latest article in the archive can only have earlier or simultaneous matches.
+
+For each enabled headline, name, event or group key, Studio checks up to five entries at or before the anchor, the next four and the two newest later entries. Repeated IDs count once. Early matches and the full ranking use the same date rules. The full list can change when vector search adds candidates.
+
+Reports separated by years need strong supporting evidence. Among eligible matches, a newer article can overcome a relevance gap of at most 0.01. A story with 0.72 relevance still beats a newer one with 0.70. **Ranking evidence** shows the gap from the anchor separately from the age used for freshness. Switching off freshness removes the bonus. Exact score ties still favor the newer article. The separate event grouping step keeps its own date checks.
 
 Cosine similarity and headline overlap always contribute 0.60 and 0.10 times their respective values. Conflict, weak evidence, age and duplicate checks remain active. Supporting terms can still qualify a match with the context weight off. Prebuilt event groups and some keys incorporate names. For a direct name ablation disable entity matches, event keys and groups together. Complete removal of extraction requires a separate offline experiment. Disabling every candidate source yields an empty list. Scores express relative ranking and can exceed one.
 

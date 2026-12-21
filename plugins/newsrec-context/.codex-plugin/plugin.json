@@ -1,6 +1,6 @@
 {
   "name": "newsrec-context",
-  "version": "1.25.19",
+  "version": "1.25.20",
   "description": "Find the code, configuration, tests and observed deployment state of the Indian Express news recommender.",
   "skills": "./skills/",
   "interface": {

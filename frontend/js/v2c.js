@@ -16,7 +16,7 @@ window.V2C = (() => {
     ['clusters', 'Event groups', 'Retrieve and boost a shared V2-C event'],
     ['links', 'Editorial links', 'Use related stories linked by editors'],
     ['context', 'Context score', 'Weight shared headline and lead terms'],
-    ['freshness', 'Freshness score', 'Reward closer publication dates']
+    ['freshness', 'Freshness score', 'Prefer newer coverage when relevance is close']
   ];
   const labels = {similarity:'Vector similarity', headline:'Headline overlap', context:'Context',
     entities:'Entity match', event:'Event key', link:'Editorial link', freshness:'Freshness', cluster:'Event group'};
@@ -150,12 +150,14 @@ window.V2C = (() => {
     } else fallback();
     return box;
   }
-  function headline(item, linked) {
+  function headline(item, linked, anchor) {
     const copy = node('div', null, 'vc-copy');
     const href = linked && url(item.url);
     const title = node(href ? 'a' : 'strong', item.title, 'vc-title');
     if (href) Object.assign(title, {href, target:'_blank', rel:'noopener noreferrer'});
-    copy.append(node('span', [item.section, date(item.published), '#' + item.id].filter(Boolean).join('  ·  '), 'vc-meta'), title);
+    const gap = Date.parse(item.published) - Date.parse(anchor?.published);
+    const relation = gap > 0 ? 'After anchor' : gap < 0 ? 'Before anchor' : '';
+    copy.append(node('span', [item.section, date(item.published), relation, '#' + item.id].filter(Boolean).join('  ·  '), 'vc-meta'), title);
     return copy;
   }
   function enable() {
@@ -559,7 +561,7 @@ window.V2C = (() => {
     const row = node('div', null, 'vc-story');
     const photo = picture(item);
     photo.append(node('b', String(index + 1).padStart(2,'0')));
-    const copy = headline(item, true);
+    const copy = headline(item, true, data.source);
     const reasons = item.reasons;
     const tags = node('div', null, 'vc-tags');
     const chips = [reasons.cluster === 'event' && 'Same event',
@@ -586,7 +588,12 @@ window.V2C = (() => {
       body.append(bar);
     }
     pair(body, 'Cosine similarity', reasons.cosine.toFixed(4));
-    pair(body, 'Publication gap', reasons.days_apart + ' days');
+    pair(body, 'Time from anchor', reasons.days_apart + ' days');
+    if (reasons.freshness_age_days != null) {
+      const age = reasons.freshness_age_days;
+      pair(body, 'Freshness', age === 0 ? 'Newest eligible match' : age + ' days behind the newest eligible match');
+      body.append(node('p', 'Newer coverage can gain up to 0.01 points. This bonus halves every 365 days.'));
+    }
     for (const [name, values] of [['Headline terms',reasons.common_terms],['Supporting terms',reasons.support_terms]]) {
       if (values.length) pair(body, name, values.join(', '));
     }
@@ -665,7 +672,7 @@ window.V2C = (() => {
       node('p', 'Full ranking is still running. Stories and order may change.'));
     for (const item of data.results) {
       const row = node('div', null, 'vc-story vc-box');
-      row.append(picture(item), headline(item, true));
+      row.append(picture(item), headline(item, true, selected));
       panel.append(row);
     }
     el('results').replaceChildren(panel);

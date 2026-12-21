@@ -177,6 +177,7 @@ const PipelineGuide = (() => {
   ];
 
   // live_pipline_v2/{build,ingestion,clustering,evidence,retrieval,ranking}.py
+  const postingWindow = 'For each key, check up to five reports at or before the anchor, the next four and the two newest later reports.';
   const v2c = [
     stage('Prepare', 'During import',
       box('paper', 'CSV upload', 'New or updated articles',
@@ -224,19 +225,19 @@ const PipelineGuide = (() => {
         box('vector', 'Vector search', 'HNSW · up to 41', 'For an article request, the HNSW index finds nearby vectors. This approximate nearest neighbour search is one way into the candidate pool.',
           'The ANN branch asks for up to 41 neighbours, which can include the source itself.'),
         box('search', 'Keywords', 'Terms and bigrams',
-          'Look up reports that share distinctive words or adjacent word pairs with the source.', 'For each key, take up to five reports at or before the source time and four later ones.'),
+          'Look up reports that share distinctive words or adjacent word pairs with the source.', postingWindow),
         box('entity', 'Entity lookup', 'Name and type',
-          'Retrieve articles that contain the same name with a matching entity label.', 'For each key, take up to five reports at or before the source time and four later ones.'),
+          'Retrieve articles that contain the same name with a matching entity label.', postingWindow),
         box('key', 'Key lookup', 'Explicit events',
-          'Look up articles with a specific event identifier extracted from their headlines.', 'For each key, take up to five reports at or before the source time and four later ones.'),
+          'Look up articles with a specific event identifier extracted from their headlines.', postingWindow),
         box('cluster', 'Group lookup', 'Mode C members',
-          'Look for other articles in the source’s published event group. A singleton has no group to search.', 'For each key, take up to five reports at or before the source time and four later ones.'),
+          'Look for other articles in the source’s published event group. A singleton has no group to search.', postingWindow),
         box('link', 'Linked articles', 'Outgoing IDs',
           'Add the source article’s outgoing editorial links to the candidate pool.',
           'The ranking step can also recognize a reverse link in a candidate found by another search.'),
       ]),
       box('merge', 'Merge candidate IDs', 'Remove source and apply cutoff', 'Also look up keywords, typed names, explicit event keys and event groups. Add outgoing editorial links, merge the IDs and remove the source and anything beyond the time cutoff.',
-        'For each key, take up to five reports at or before the source time and four later ones.', 'merge')),
+        postingWindow, 'merge')),
     stage('Score', 'Per candidate',
       box('filter', 'Conflict and duplicate checks', 'Compare facts, titles and URLs',
         'Exclude conflicting facts and near duplicates, including articles that share a URL with the source.',
@@ -245,7 +246,7 @@ const PipelineGuide = (() => {
         'Filter repeated exam deadline notices and recurring bulletins that look like a single developing story.',
         'Two exam deadline notices more than two days apart can be excluded.'),
       box('filter', 'Evidence checks', 'Reject weak or stale matches',
-        'Test whether the match is timely, specific or corroborated. Older stories need evidence of a lasting connection.',
+        'Test whether the match is timely, specific or corroborated. Reports years apart need evidence of a lasting connection.',
         'An editorial link can pass both checks. A shared event key can support an older connection.'),
       group('Two parts of the base score', [
         box('vector', 'Cosine similarity', 'Weight 0.60',
@@ -262,7 +263,7 @@ const PipelineGuide = (() => {
         boost('key', 'Shared key', 'Add 0.06 once if both articles share a specific event key, such as the same case number and year. This clue comes directly from facts in the headline.', '+', '0.06', 'Matching key'),
         boost('cluster', 'Same group', 'Add 0.055 if both reports belong to the same published C event group. This is separate from an explicit event key, so a pair can earn both additions.', '+', '0.055', 'Shared group'),
         boost('link', 'Editorial link', 'A direct link in either direction adds 0.14 once. Links can come from supplied article IDs or a matched “Also Read” reference. V2-C adds this amount to the score.', '+', '0.14', 'Either direction'),
-        boost('clock', 'Freshness', 'Add up to 0.10 based on the gap between publication dates. The lift halves every 21 days by default, every 3 days for weather or market terms, and every 120 days for case IDs.', '+', '0.05', 'One half-life', 'Up to +0.10'),
+        boost('clock', 'Freshness', 'When relevance is close, prefer newer coverage. The newest eligible match gains 0.01 points. Each 365 days further back halves that bonus.', '+', '0.005', '365 days earlier', 'Up to +0.01'),
       ]),
       box('math', 'Sum the evidence', 'Base + enabled additions', 'Sum the base score and enabled additions. Sort by score and suppress duplicates in the results. V2-C skips popularity and MMR. The total measures ranking evidence and can exceed 1.',
         'Example · 0.600 base + 0.140 link + 0.055 group = 0.795', 'merge')),

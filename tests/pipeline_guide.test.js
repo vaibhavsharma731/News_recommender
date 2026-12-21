@@ -85,10 +85,12 @@ test('editorial multipliers and V2-C additions keep their distinct worked scores
   const calculations = flow => boosts(flow).map(node => node.note.split(' = ').at(-1)).join();
   assert.equal(calculations(pipelines.saved), '0.840,0.660,0.630,0.609,0.624,0.630');
   assert.equal(calculations(pipelines.live), '0.840,0.660,0.630,0.609,0.624');
-  assert.equal(calculations(pipelines.v2c), '0.700,0.640,0.660,0.655,0.740,0.650');
+  assert.equal(calculations(pipelines.v2c), '0.700,0.640,0.660,0.655,0.740,0.605');
   assert.match(boosts(pipelines.live)[4].body, /730 days/);
   assert.match(boosts(pipelines.v2c)[0].metric, /\+0.20/);
-  assert.match(boosts(pipelines.v2c)[5].metric, /\+0.10/);
+  assert.match(boosts(pipelines.v2c)[5].metric, /\+0.01/);
+  assert.match(boosts(pipelines.v2c)[5].body, /newest eligible match/);
+  assert.match(JSON.stringify(pipelines.v2c), /two newest later reports/);
 });
 
 test('each group of components has a visible parent label', () => {

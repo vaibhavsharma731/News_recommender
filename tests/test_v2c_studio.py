@@ -643,6 +643,47 @@ def test_studio_signals_and_preview_follow_actual_retrieval(local, tmp_path):
     assert worker.calls == calls
 
 
+def test_studio_archive_dates_allow_later_coverage_and_respect_as_of(local, tmp_path):
+    from datetime import datetime, timezone
+    from live_pipline_v2.retrieval import recommend
+
+    engine, client, _ = local
+    path = tmp_path / "archive.csv"
+    path.write_text("""articleId,title,description,postPublishDate,section
+001,Chennai court hears petition 123/2014 on road repair,District roads,2015-03-05T10:00:00Z,City
+002,Chennai court records petition 123/2014 on road repair,District roads,2014-03-05T10:00:00Z,City
+011,Chennai court hears petition 111/2014 on road repair,District roads,2016-03-05T10:00:00Z,City
+012,Chennai court hears petition 112/2014 on road repair,District roads,2017-03-05T10:00:00Z,City
+013,Chennai court hears petition 113/2014 on road repair,District roads,2018-03-05T10:00:00Z,City
+014,Chennai court hears petition 114/2014 on road repair,District roads,2019-03-05T10:00:00Z,City
+003,Chennai court resolves petition 123/2014 on road repair,District roads,2025-03-05T10:00:00Z,City
+004,Chennai court rejects petition 789/2014 on road repair,District roads,2025-03-06T10:00:00Z,City
+""")
+    build.build_c(engine, path)
+    page = client.get("/api/v2c/articles", params={"from_day": "2015-01-01", "to_day": "2015-12-31"})
+    assert [a["id"] for a in page.json()["articles"]] == ["001"]
+
+    # Headline retrieval must reach past the first four follow-ups without
+    # help from the vector index, entity names or the exact case key.
+    params = dict(article_id="001", archive_wait=True, ann=False, events=False,
+                  clusters=False, entities=False, links=False)
+    for endpoint in ("preview", "recommend"):
+        response = client.get(f"/api/v2c/{endpoint}", params=params)
+        assert response.status_code == 200
+        assert [r["id"] for r in response.json()["results"]] == ["003", "002"]
+
+    best = response.json()["results"][0]
+    assert best["reasons"]["freshness_age_days"] == 0
+    assert best["reasons"]["weights"]["freshness"] == .01
+    assert best["retrieved_by"] == ["keywords"]
+
+    with cursor(engine) as cur:
+        past = recommend(cur, "001", as_of=datetime(2016, 1, 1, tzinfo=timezone.utc),
+                         studio=True, archive_wait=True)
+    assert [r["id"] for r in past["results"]] == ["002"]
+    assert past["results"][0]["reasons"]["freshness_age_days"] == 0
+
+
 def test_event_evidence_uses_published_root_and_rejects_stale_runs(local, tmp_path):
     engine, client, worker = local
     path = tmp_path / "events.csv"
