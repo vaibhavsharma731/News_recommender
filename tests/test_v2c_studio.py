@@ -467,6 +467,36 @@ def test_corpus_setup_is_guarded_and_non_destructive(local, monkeypatch):
     assert not client.get("/api/v2c/status").json()["compatible"]
 
 
+def test_archive_search_depth_across_hash_partitions(local, tmp_path, monkeypatch):
+    from live_pipline_v2 import retrieval, storage
+
+    engine, client, _ = local
+    # Exercise the same parent/child index layout as the hosted archive.
+    with cursor(engine) as cur:
+        ddl = storage.DDL.split("CREATE INDEX IF NOT EXISTS v2_recent", 1)[0]
+        cur.execute(ddl.rstrip().removesuffix(";") + " PARTITION BY HASH (id)")
+        for i in range(8):
+            cur.execute(f"CREATE TABLE live_pipline_v2.part_{i} PARTITION OF "
+                        f"live_pipline_v2.articles FOR VALUES WITH (MODULUS 8, REMAINDER {i})")
+    path = tmp_path / "partitioned.csv"
+    path.write_text(CSV)
+    build.build_c(engine, path)
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.setenv("NEWSREC_V2C_ENABLED", "1")
+    try:
+        params = dict(article_id="001", archive_wait=True, saved_neighbors=False)
+        for override, expected in [(None, retrieval.HASH_ARCHIVE_EF_SEARCH), (64, 64), (96, 96),
+                                   (None, retrieval.HASH_ARCHIVE_EF_SEARCH)]:
+            query = params if override is None else {**params, "archive_ef": override}
+            result = client.get("/api/v2c/recommend", params=query).json()
+            assert result["vector_source"] == "hnsw"
+            assert result["hnsw_ef"] == expected
+            assert result["signals"]["retrieved"]["ann"] == 1
+    finally:
+        studio.read_engine().dispose()
+        studio.hosted_reads.cache_clear()
+
+
 def test_prepared_archive_checks_snapshot_and_keeps_live_ranking(local, tmp_path, monkeypatch):
     from live_pipline_v2 import archive_neighbors
 
@@ -485,6 +515,7 @@ def test_prepared_archive_checks_snapshot_and_keeps_live_ranking(local, tmp_path
     original = run()
     assert not original["archive_neighbors"]
     assert original["vector_source"] == "hnsw"
+    assert original["hnsw_ef"] == 64
     assert run()["vector_source"] == "cache"
     assert not client.get("/api/v2c/status").json()["has_neighbor_table"]
     assert archive_neighbors.build(engine, "v2c") == 2

@@ -25,7 +25,7 @@ from .clustering import affinity, anchor, group_key
 from .controls import Controls
 from .ingestion import cursor, recipe, writer
 from .jobs import current_job, start_job
-from .retrieval import ARCHIVE_EF_SEARCH, EF_SEARCH, Unavailable, recommend
+from .retrieval import EF_SEARCH, Unavailable, recommend
 from .routes import bounded
 from .storage import INDEX, READY, init
 
@@ -325,7 +325,7 @@ async def articles(q: str = Query("", max_length=160), before: datetime | None =
 
 
 def lookup(cur, article_id, top_k, controls, archive_wait=False, preview=False,
-           saved_neighbors=True, archive_ef=ARCHIVE_EF_SEARCH, *, dataset, start, deadline):
+           saved_neighbors=True, archive_ef=None, *, dataset, start, deadline):
     def fetch(verify_dataset=None):
         checked_out = monotonic()
         if checked_out >= deadline:
@@ -431,7 +431,7 @@ async def run_live(response: Response, article_id: str = Query(min_length=1, max
                    top_k: int = Query(5, ge=1, le=20), controls: Controls = Depends(),
                    dataset: str = Query(DEFAULT, pattern=ID), archive_wait: bool = False,
                    saved_neighbors: bool = True,
-                   archive_ef: int = Query(ARCHIVE_EF_SEARCH, ge=41, le=EF_SEARCH)):
+                   archive_ef: int | None = Query(None, ge=41, le=EF_SEARCH)):
     if not article_id.strip() or "\x00" in article_id:
         raise HTTPException(422, "Invalid article ID")
     with serving("v2c") as sample:

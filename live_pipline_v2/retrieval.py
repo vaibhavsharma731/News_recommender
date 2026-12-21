@@ -11,8 +11,21 @@ from .storage import READY
 
 EF_SEARCH = 128
 ARCHIVE_EF_SEARCH = 64
+HASH_ARCHIVE_EF_SEARCH = 24
 LIMITS = f"SET LOCAL hnsw.ef_search={EF_SEARCH}; SET LOCAL statement_timeout='350ms';"
-ARCHIVE_LIMITS = "SET LOCAL hnsw.ef_search=%(archive_ef)s; SET LOCAL statement_timeout='18s';"
+# PostgreSQL searches each child HNSW index independently before merging
+# distances to find the global 41. Only use a smaller per-index breadth for
+# the tested eight-way hash layout. Set it in the same round trip as retrieval.
+ARCHIVE_LIMITS = f"""
+SET LOCAL statement_timeout='18s';
+SELECT set_config('hnsw.ef_search', COALESCE(%(archive_ef)s, CASE WHEN EXISTS (
+    SELECT FROM pg_partitioned_table p JOIN pg_attribute a
+      ON a.attrelid=p.partrelid AND a.attnum=p.partattrs[0]
+    WHERE p.partrelid='live_pipline_v2.articles'::regclass
+      AND p.partstrat='h' AND p.partnatts=1 AND a.attname='id'
+      AND (SELECT count(*) FROM pg_inherits WHERE inhparent=p.partrelid)=8
+) THEN {HASH_ARCHIVE_EF_SEARCH} ELSE {ARCHIVE_EF_SEARCH} END)::text, true);
+"""
 PREVIEW_LIMITS = "SET LOCAL statement_timeout='4s';"
 MEMBERSHIPS = """ARRAY(SELECT p.key FROM live_pipline_v2.postings p
                        WHERE p.id=a.id AND left(p.key,4)='~v1:'
@@ -81,12 +94,13 @@ WITH gate AS MATERIALIZED (
 SELECT CASE WHEN g.ok THEN 'source' ELSE 'offline' END AS role,
        s.id,s.title,s.url,s.section,s.published,s.evidence,1::float8 AS cosine,s.clusters,
        s.generation, ARRAY(SELECT id FROM neighbors) AS neighbor_ids, NULL::text[] AS channels,
-       s.prepared_ids IS NOT NULL AS prepared
+       s.prepared_ids IS NOT NULL AS prepared,
+       NULLIF(current_setting('hnsw.ef_search',true),'')::int AS hnsw_ef
 FROM gate g LEFT JOIN src s ON true
 UNION ALL
 SELECT 'candidate',a.id,a.title,a.url,a.section,a.published,a.evidence,
        1 - (a.embedding <=> s.embedding),
-       CASE WHEN cardinality(s.clusters)>0 THEN {MEMBERSHIPS} ELSE ARRAY[]::text[] END, NULL, NULL, p.channels, false
+       CASE WHEN cardinality(s.clusters)>0 THEN {MEMBERSHIPS} ELSE ARRAY[]::text[] END, NULL, NULL, p.channels, false, NULL
 FROM pool p JOIN live_pipline_v2.articles a ON a.id=p.id CROSS JOIN src s
 WHERE a.id <> s.id AND a.published <= COALESCE(%(asof)s::timestamptz, now())
 """
@@ -136,7 +150,7 @@ def params(article_id, as_of=None, controls=Controls(), studio=False):
 
 def recommend(cur, article_id, top_k=5, as_of=None, *, controls=Controls(), studio=False,
               archive_wait=False, preview=False, verify_dataset=None,
-              saved_neighbors=True, archive_ef=ARCHIVE_EF_SEARCH):
+              saved_neighbors=True, archive_ef=None):
     if not 1 <= top_k <= 20:
         raise ValueError("Expected top_k between 1 and 20")
     start = perf_counter()
@@ -193,7 +207,7 @@ def recommend(cur, article_id, top_k=5, as_of=None, *, controls=Controls(), stud
         **({"index_built_at": source["generation"], "signals": report,
             "archive_neighbors": source["prepared"], "saved_neighbors": saved_neighbors,
             "vector_source": vector_source,
-            "hnsw_ef": ef_search if vector_source == "hnsw" else None} if studio else {}),
+            "hnsw_ef": source["hnsw_ef"] if vector_source == "hnsw" else None} if studio else {}),
         "source": {**{k: source[k] for k in ("id", "title", "section", "url")},
                    "published": source["published"].isoformat(),
                    "image": source["evidence"].get("image", ""),
