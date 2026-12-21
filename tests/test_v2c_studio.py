@@ -524,6 +524,49 @@ def test_prepared_archive_checks_snapshot_and_keeps_live_ranking(local, tmp_path
         studio.hosted_reads.cache_clear()
 
 
+def test_hosted_archive_revalidates_registration_and_recovers(local, tmp_path, monkeypatch):
+    from live_pipline_v2 import archive_neighbors
+
+    engine, client, _ = local
+    monkeypatch.setenv("NEWSREC_ADMIN_TOKEN", "test-admin")
+    name = "archive_test"
+    params = dict(dataset=name, article_id="001", archive_wait=True)
+    response = client.post("/api/v2c/datasets", json=dict(id=name, name="Test archive"),
+                           headers={"X-Admin-Token": "test-admin"})
+    assert response.status_code == 201
+    path = tmp_path / "archive.csv"
+    path.write_text(CSV)
+    build.build_c(engine, path, dataset_id=name)
+    archive_neighbors.build(engine, name)
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.setenv("NEWSREC_V2C_ENABLED", "1")
+    monkeypatch.setattr(studio, "_archive_schemas", set())
+    url = "/api/v2c/recommend"
+    try:
+        assert client.get("/api/v2c/status", params={"dataset": name}).json()["has_neighbor_table"]
+        with monkeypatch.context() as m:
+            def unexpected(*args, **kwargs):
+                pytest.fail("registration should be checked inside retrieval SQL")
+            m.setattr(studio, "registered", unexpected)
+            assert client.get(url, params=params).json()["archive_neighbors"]
+            connection = studio.read_engine().raw_connection()
+            stale = connection.driver_connection
+            connection.close()
+            stale.close()
+            assert client.get(url, params=params).json()["archive_neighbors"]
+        with cursor(engine, name) as cur:
+            cur.execute("DROP TABLE live_pipline_v2.archive_neighbors")
+        assert not client.get(url, params=params).json()["archive_neighbors"]
+        archive_neighbors.build(engine, name)
+        assert client.get(url, params=params).json()["archive_neighbors"]
+        with cursor(engine) as cur:
+            cur.execute("DELETE FROM public.newsrec_v2c_datasets WHERE id=%s", (name,))
+        assert client.get(url, params=params).status_code == 404
+    finally:
+        studio.read_engine().dispose()
+        studio.hosted_reads.cache_clear()
+
+
 def test_archive_cosine_search_across_blocks():
     from live_pipline_v2.archive_neighbors import nearest
 

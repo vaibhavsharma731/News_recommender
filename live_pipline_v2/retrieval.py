@@ -24,13 +24,13 @@ _neighbor_lock = Lock()
 NEIGHBOR_CACHE_SIZE = 512
 
 
-def retrieval_sql(prepared="NULL::text[]"):
+def retrieval_sql(prepared="NULL::text[]", registry=""):
     return f"""
 WITH gate AS MATERIALIZED (
     SELECT ok AND (NOT %(studio)s OR (
         to_jsonb(st)->'snapshot'->>'mode'='c' AND st.recipe=%(recipe)s
     )) AS ok, to_jsonb(st)->'snapshot'->>'built_at' AS generation
-    FROM ({READY}) availability CROSS JOIN live_pipline_v2.state st WHERE st.singleton LIMIT 1
+    FROM ({READY}) availability CROSS JOIN live_pipline_v2.state st WHERE st.singleton {registry} LIMIT 1
 ), src AS MATERIALIZED (
     SELECT a.*, g.generation, {prepared} AS prepared_ids,
            CASE WHEN %(clusters)s THEN {MEMBERSHIPS}
@@ -87,8 +87,11 @@ WHERE a.id <> s.id AND a.published <= COALESCE(%(asof)s::timestamptz, now())
 
 
 SQL = retrieval_sql()
-ARCHIVE_SQL = retrieval_sql("""(SELECT n.ids FROM live_pipline_v2.archive_neighbors n
-                               WHERE n.id=a.id AND n.generation=g.generation)""")
+SAVED_IDS = """(SELECT n.ids FROM live_pipline_v2.archive_neighbors n
+                WHERE n.id=a.id AND n.generation=g.generation)"""
+ARCHIVE_SQL = retrieval_sql(SAVED_IDS)
+NAMED_ARCHIVE_SQL = retrieval_sql(SAVED_IDS, """AND EXISTS (
+    SELECT FROM public.newsrec_v2c_datasets WHERE id=%(dataset)s)""")
 
 
 class Unavailable(Exception):
@@ -125,7 +128,7 @@ def params(article_id, as_of=None, controls=Controls(), studio=False):
 
 
 def recommend(cur, article_id, top_k=5, as_of=None, *, controls=Controls(), studio=False,
-              archive_wait=False, preview=False):
+              archive_wait=False, preview=False, verify_dataset=None):
     if not 1 <= top_k <= 20:
         raise ValueError("Expected top_k between 1 and 20")
     start = perf_counter()
@@ -143,7 +146,13 @@ def recommend(cur, article_id, top_k=5, as_of=None, *, controls=Controls(), stud
             if cached:
                 bindings["cached_generation"], bindings["cached_ids"] = cached
     prepared = studio and archive_wait and controls.ann and getattr(cur, "archive_neighbors", False)
-    cur.execute(limits + (ARCHIVE_SQL if prepared else SQL), bindings)
+    statement = ARCHIVE_SQL if prepared else SQL
+    if verify_dataset is not None:
+        if not prepared:
+            raise ValueError("Inline registration requires an archive lookup")
+        statement = NAMED_ARCHIVE_SQL
+        bindings["dataset"] = verify_dataset
+    cur.execute(limits + statement, bindings)
     columns = [d.name for d in cur.description]
     items = [dict(zip(columns, r)) for r in cur.fetchall()]
     source = next((item for item in items if item["role"] == "source"), None)

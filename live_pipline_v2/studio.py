@@ -14,7 +14,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.exc import SQLAlchemyError
 from pydantic import BaseModel, Field
 
-from .datasets import DEFAULT, ID, catalog, register, registered, schema_for
+from .datasets import DEFAULT, ID, DatasetCursor, catalog, register, registered, schema_for
 
 from api.admin_routes import _authorize
 from db.connection import engine
@@ -65,7 +65,7 @@ def hosted_reads(primary):
     # Studio uses schema-qualified SQL. Avoid the application pool's per-checkout
     # search_path transaction, BEGIN and COMMIT across regions. Each lookup sends
     # SET LOCAL and its SELECT together in one implicit PostgreSQL transaction.
-    return create_engine(primary.url, isolation_level="AUTOCOMMIT", pool_pre_ping=True,
+    return create_engine(primary.url, isolation_level="AUTOCOMMIT",
                          pool_size=4, max_overflow=4, pool_timeout=1,
                          connect_args={"connect_timeout": 4, "options":
                                        "-c default_transaction_read_only=on -c statement_timeout=5000"})
@@ -73,6 +73,28 @@ def hosted_reads(primary):
 
 def read_engine():
     return hosted_reads(engine) if os.getenv("RENDER") else engine
+
+
+def run_read(dataset, operation, deadline):
+    if not os.getenv("RENDER"):
+        with cursor(engine, dataset) as cur:
+            return operation(cur)
+    # The first real query doubles as the pool health check. Retry a broken
+    # connection once, never a SQL error or timeout on a healthy connection.
+    for attempt in range(2):
+        connection = read_engine().raw_connection()
+        try:
+            with connection.cursor(cursor_factory=DatasetCursor) as cur:
+                cur.dataset_schema = schema_for(dataset)
+                return operation(cur)
+        except (psycopg2.OperationalError, psycopg2.InterfaceError):
+            if not connection.closed:
+                raise
+            connection.invalidate()
+            if attempt or monotonic() >= deadline:
+                raise
+        finally:
+            connection.close()
 
 
 def require_dataset(cur, dataset, *, archive=False):
@@ -84,16 +106,24 @@ def require_dataset(cur, dataset, *, archive=False):
     raise HTTPException(404, "Unknown V2-C database. Choose one from Computation.")
 
 
+# A hint about table availability only. The SQL still checks the registry
+# and published generation on every request, even on the single-trip path.
+_archive_schemas = set()
+
+
 def read(op, args, start, dataset, deadline):
-    with cursor(read_engine(), dataset) as cur:
-        require_dataset(cur, dataset, archive=op is lookup)
-        checked_out = monotonic()
-        if checked_out >= deadline:
+    def execute(cur):
+        if op is lookup:
+            return lookup(cur, *args, dataset=dataset, start=start, deadline=deadline)
+        require_dataset(cur, dataset)
+        if monotonic() >= deadline:
             raise Unavailable()
         result = op(cur, *args)
-    if "timing_ms" in result:
-        result["timing_ms"]["dispatch_and_checkout"] = round((checked_out - start) * 1000, 3)
-    return result
+        if op is snapshot and result.get("has_neighbor_table") and os.getenv("RENDER"):
+            _archive_schemas.add(cur.dataset_schema)
+        return result
+
+    return run_read(dataset, execute, deadline)
 
 
 async def query(op, *args, timeout=None, dataset=DEFAULT):
@@ -151,8 +181,8 @@ class NewDataset(BaseModel):
 
 @router.get("/datasets")
 def datasets(request: Request, counts: bool = False):
-    with cursor(read_engine()) as cur:
-        return {"datasets": catalog(cur, counts=counts), "can_initialize": can_initialize(request)}
+    items = run_read(DEFAULT, lambda cur: catalog(cur, counts=counts), monotonic() + CATALOG_SECONDS)
+    return {"datasets": items, "can_initialize": can_initialize(request)}
 
 
 @router.post("/datasets", status_code=201, dependencies=[Depends(_authorize)])
@@ -294,9 +324,29 @@ async def articles(q: str = Query("", max_length=160), before: datetime | None =
                        timeout=CATALOG_SECONDS, dataset=dataset)
 
 
-def lookup(cur, article_id, top_k, controls, archive_wait=False, preview=False):
-    return recommend(cur, article_id, top_k, controls=controls, studio=True,
-                     archive_wait=archive_wait, preview=preview)
+def lookup(cur, article_id, top_k, controls, archive_wait=False, preview=False, *,
+           dataset, start, deadline):
+    def fetch(verify_dataset=None):
+        checked_out = monotonic()
+        if checked_out >= deadline:
+            raise Unavailable()
+        result = recommend(cur, article_id, top_k, controls=controls, studio=True,
+                           archive_wait=archive_wait, preview=preview, verify_dataset=verify_dataset)
+        result["timing_ms"]["dispatch_and_checkout"] = round((checked_out - start) * 1000, 3)
+        return result
+
+    hosted = bool(os.getenv("RENDER")) and dataset != DEFAULT and archive_wait and controls.ann
+    if hosted and cur.dataset_schema in _archive_schemas:
+        cur.archive_neighbors = True
+        try:
+            return fetch(dataset)
+        except (psycopg2.errors.UndefinedTable, psycopg2.errors.InsufficientPrivilege, Unavailable):
+            # Recheck access after an unregistration, table removal or privilege change.
+            _archive_schemas.discard(cur.dataset_schema)
+    require_dataset(cur, dataset, archive=archive_wait and controls.ann)
+    if hosted and cur.archive_neighbors:
+        _archive_schemas.add(cur.dataset_schema)
+    return fetch()
 
 
 def explain_event(cur, article_id, match_id, generation):
