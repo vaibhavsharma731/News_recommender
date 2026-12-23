@@ -1,5 +1,9 @@
 # Runtime observations and evidence
 
+## 23 December 2026 - Live V2-C Design and Anchor pool
+
+Render deployed `f32c7e7` as `dep-dclnitafngtc73d65cc0`. In Chrome at 1440 by 950, Design had a five-second pulse and 37 boxes. Playback highlighted a step. Anchor pool returned 40 stories from `paired_200k`. Selecting one and reopening Design showed the starting article. Separate requests for 1139893 returned five results each with saved IDs and forced HNSW at depth 24 before this release.
+
 ## 22 December 2026 - Live V2-C saved similarities and HNSW
 
 Render deployed `d24db92` as `dep-dckn70k0916s73etke7g` at 00:16 IST. In Edge, opening `/#v2c` and restoring V2-C on reload made no full dataset, editor article or database inspector requests. For `1139893`, the dashboard reported 882 ms with saved IDs. Forced HNSW showed early matches at 671 ms, finished at 4,128 ms and took 1,150 and 386 ms on repeats. The first three positions agreed and the two methods shared four of five results. Starting from Overview with `618461`, the dashboard reported 812 ms with saved IDs and 3,294 ms with HNSW. Both runs produced one result. Filter and full recommendation requests succeeded. The dashboard cancelled outstanding previews when full results arrived. These are individual observations including network time.
