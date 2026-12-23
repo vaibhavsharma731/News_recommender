@@ -278,7 +278,7 @@ async def filters(dataset: str = Query(DEFAULT, pattern=ID)):
 
 
 def search(cur, q, before, last_id, size, section, start, end, grouped, shuffle, avoid,
-           match="auto", oldest=False, has_event_key=False):
+           match="auto", oldest=False, has_event_key=False, pool=False):
     if not snapshot(cur)["ready"]:
         raise Unavailable()
     headline = "to_tsvector('simple',a.title) @@ plainto_tsquery('simple',%(q)s)"
@@ -291,7 +291,7 @@ def search(cur, q, before, last_id, size, section, start, end, grouped, shuffle,
     direction, compare = ("ASC", ">") if oldest else ("DESC", "<")
     # Draw across all eligible IDs, fetching the larger evidence only for the winners.
     # Deprioritise the last pick so a single matching article is still selectable.
-    order = "(a.id = %(avoid)s), random()" if shuffle else f"a.published {direction}, a.id {direction}"
+    order = "(a.id = %(avoid)s), random()" if shuffle or pool else f"a.published {direction}, a.id {direction}"
     cur.execute(f"""WITH picks AS (
         SELECT a.id FROM live_pipline_v2.articles a WHERE a.published <= now()
         AND ({predicate})
@@ -308,7 +308,7 @@ def search(cur, q, before, last_id, size, section, start, end, grouped, shuffle,
         SELECT id,title,url,section,published,evidence->>'image' AS image,
                evidence->'groups' AS event_keys
         FROM picks JOIN live_pipline_v2.articles USING(id) ORDER BY published {direction},id {direction}""",
-                dict(q=q, before=before, last_id=last_id, limit=1 if shuffle else size + 1,
+                dict(q=q, before=before, last_id=last_id, limit=1 if shuffle else size if pool else size + 1,
                      section=section, start=start, end=end, grouped=grouped, avoid=avoid,
                      has_event_key=has_event_key))
     cols = [d.name for d in cur.description]
@@ -321,19 +321,19 @@ async def articles(q: str = Query("", max_length=160), before: datetime | None =
                    last_id: str = Query("", max_length=100), size: int = Query(12, ge=1, le=40),
                    section: str = Query("", max_length=160), from_day: date | None = None,
                    to_day: date | None = None, grouped: bool | None = None,
-                   shuffle: bool = False, avoid: str = Query("", max_length=100),
+                   shuffle: bool = False, pool: bool = False, avoid: str = Query("", max_length=100),
                    match: str = Query("auto", pattern="^(auto|headline|phrase|id)$"),
                    oldest: bool = False, has_event_key: bool = False,
                    dataset: str = Query(DEFAULT, pattern=ID)):
     if ("\x00" in q + last_id + section + avoid or bool(before) != bool(last_id)
-            or (before and (before.tzinfo is None or shuffle))):
+            or (pool and shuffle) or (before and (before.tzinfo is None or shuffle or pool))):
         raise HTTPException(422, "Invalid search or page cursor")
     if to_day == date.max or (from_day and to_day and from_day > to_day):
         raise HTTPException(422, "Choose a valid date range in IST")
     start = datetime.combine(from_day, time.min, IST) if from_day else None
     end = datetime.combine(to_day + timedelta(days=1), time.min, IST) if to_day else None
     return await query(search, q.strip(), before, last_id, size, section.strip(),
-                       start, end, grouped, shuffle, avoid, match, oldest, has_event_key,
+                       start, end, grouped, shuffle, avoid, match, oldest, has_event_key, pool,
                        timeout=CATALOG_SECONDS, dataset=dataset)
 
 

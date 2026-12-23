@@ -329,7 +329,7 @@ const PipelineGuide = (() => {
       </section>`).join('');
   }
 
-  function mount(root) {
+  function mount(root, initial = 'saved') {
     if (!root || root.dataset.mounted) return;
     root.dataset.mounted = 'true';
     const map = root.querySelector('.guide-map');
@@ -339,7 +339,9 @@ const PipelineGuide = (() => {
     const jump = root.querySelector('.guide-jump');
     const dialog = root.querySelector('.guide-detail');
     const buttons = root.querySelectorAll('[data-pipeline]');
-    const chrome = document.querySelector('.wb-chrome');
+    const presentation = root.closest('#vc-map');
+    const chrome = !presentation && document.querySelector('.wb-chrome');
+    const detailTitle = dialog.getAttribute('aria-labelledby');
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
     let pipeline, components;
 
@@ -454,7 +456,7 @@ const PipelineGuide = (() => {
       const stage = button.closest('.guide-stage').dataset.stage;
       dialog.querySelector('.guide-explanation').innerHTML = `
         <p class="desk-overline"><i></i>${pipeline.name} / ${stage}</p>
-        <h3 id="guide-detail-title">${node.title}</h3>
+        <h3 id="${detailTitle}">${node.title}</h3>
         <p>${node.body}</p><aside>${node.note}</aside>`;
       dialog.showModal();
     });
@@ -462,7 +464,8 @@ const PipelineGuide = (() => {
       if (event.target === dialog) dialog.close();
     });
 
-    render('saved');
+    render(initial);
+    presentation?.addEventListener('close', showAll);
     const offsets = new ResizeObserver(updateOffsets);
     offsets.observe(toolbar);
     if (chrome) offsets.observe(chrome);

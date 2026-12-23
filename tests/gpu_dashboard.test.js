@@ -78,6 +78,11 @@ test('V2-C previews an anchor before Run live and keeps builds in Computation', 
   await settle();
   assert.equal(vc('compute').hidden, true);
   assert.equal(vc('list').children.length, 2);
+  await vc('pool').onclick();
+  assert.equal(requests.at(-1).searchParams.get('pool'), 'true');
+  assert.equal(requests.at(-1).searchParams.get('size'), '40');
+  assert.equal(vc('pool-note').hidden, false);
+  assert.equal(vc('run').disabled, true);
   vc('year').value = '2026';
   vc('year').onchange();
   await settle();

@@ -177,7 +177,7 @@ window.V2C = (() => {
     const busy = !!runRequest || !!searchRequest?.picking;
     el('run').disabled = !info?.ready || !selected || busy || !canRetrieve;
     el('compare').hidden = !selected || !pairedLive();
-    el('random').disabled = !info?.ready || busy;
+    el('pool').disabled = el('random').disabled = !info?.ready || busy;
     el('limit').disabled = !info?.ready;
     if (el('next')) el('next').disabled = busy || !info?.ready || !canRetrieve;
     el('scope').textContent = canRetrieve ? ''
@@ -297,11 +297,18 @@ window.V2C = (() => {
       return;
     }
     const controller = searchRequest = new AbortController();
+    const pool = pick === 'pool';
+    if (pool) pick = '';
+    if (!pick) el('pool-note').hidden = true;
     controller.picking = !!pick;
     enable();
     const params = new URLSearchParams({q:el('q').value.trim()});
     for (const id of filters) {
       if (el(id).value) params.set(id, el(id).value);
+    }
+    if (pool) {
+      params.set('pool', 'true');
+      params.set('size', '40');
     }
     if (pick) {
       params.set('shuffle', 'true');
@@ -341,6 +348,10 @@ window.V2C = (() => {
         list.append(b);
       }
       highlight();
+      if (pool) {
+        el('pool-note').textContent = 'Random sample of ' + data.articles.length + ' matching stories. Choose an anchor below or press Anchor pool again to resample.';
+        el('pool-note').hidden = false;
+      }
       page = data.articles.at(-1);
       el('more').hidden = !data.more;
       if (more) list.children[list.children.length - data.articles.length]?.focus();
@@ -918,6 +929,29 @@ window.V2C = (() => {
   };
   el('q').onkeydown = event => { if (event.key === 'Escape') cancelSearch(); };
   el('browse').onclick = () => { el('q').value = el('oldest').value = ''; search(); };
+  el('pool').onclick = () => search(false, 'pool');
+  el('design').onclick = () => {
+    const modal = el('map');
+    const scroll = modal.querySelector('.vc-map-scroll');
+    el('map-story').textContent = selected ? 'Starting article ? ' + selected.title
+      : 'Example ? How does a report about a Kohli century lead to coverage of the same match?';
+    if (!scroll.querySelector('.pipeline-guide')) {
+      const guide = document.getElementById('pipeline-walkthrough').cloneNode(true);
+      guide.removeAttribute('id');
+      guide.removeAttribute('aria-labelledby');
+      delete guide.dataset.mounted;
+      guide.className = 'pipeline-guide';
+      guide.querySelector('.guide-head').remove();
+      guide.querySelector('.guide-switch').remove();
+      guide.querySelector('.guide-narration')?.remove();
+      guide.querySelector('.guide-detail').setAttribute('aria-labelledby', 'vc-detail-title');
+      guide.querySelector('.guide-explanation').replaceChildren();
+      scroll.append(guide);
+      PipelineGuide.mount(guide, 'v2c');
+    }
+    modal.showModal();
+    scroll.scrollTop = 0;
+  };
   el('random').onclick = () => search(false, 'pick');
   el('clear').onclick = () => { clearFilters(); search(); };
   el('year').onchange = () => {

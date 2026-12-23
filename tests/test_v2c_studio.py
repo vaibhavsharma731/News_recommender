@@ -14,6 +14,21 @@ from live_pipline_v2.ingestion import cursor
 from live_pipline_v2.storage import web_url
 
 
+def test_anchor_pool_samples_filtered_ids_without_pagination(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    cur = Mock(description=[SimpleNamespace(name="id")])
+    cur.fetchall.return_value = [(str(i),) for i in range(40)]
+    monkeypatch.setattr(studio, "snapshot", lambda cursor: {"ready": True})
+    result = studio.search(cur, "match", None, "", 40, "Sports", None, None,
+                           True, False, "", pool=True)
+    sql, params = cur.execute.call_args.args
+    assert "random()" in sql and params["limit"] == 40
+    assert params["section"] == "Sports" and params["grouped"] and params["q"] == "match"
+    assert len(result["articles"]) == 40 and not result["more"]
+
+
 def test_notebook_matches_live_source():
     artifact = json.loads(TARGET.read_text(encoding="utf8"))
     assert artifact == notebook()
@@ -848,6 +863,9 @@ def test_atomic_build_and_studio(local, tmp_path, monkeypatch):
         return client.get("/api/v2c/articles", params={**pick, **options})
 
     assert sample().json() == {"articles": next_page["articles"], "more": False}
+    assert ids(pool=True, size=40, section="City", grouped=True, from_day="2025-03-05",
+               to_day="2025-03-05") == ["002", "001"]
+    assert sample(pool=True).status_code == 422
     assert sample(q="002").json()["articles"] == [article]
     assert sample(grouped=False).json()["articles"] == []
     assert sample(section="Other").json()["articles"] == []

@@ -624,7 +624,8 @@
             <div class="vc-kicker">Live V2-C</div>
             <h1>Story recommendations</h1>
             <div class="vc-status"><span id="vc-ready" role="status">Checking index…</span>
-              <button type="button" id="vc-refresh">Refresh</button></div>
+              <button type="button" id="vc-refresh">Refresh</button>
+              <button type="button" id="vc-design" aria-haspopup="dialog" aria-controls="vc-map"><svg class="desk-icon" aria-hidden="true"><use href="#desk-network"/></svg>Design</button></div>
           </div>
           <div class="vc-database">
             <label class="vc-destination">Database<select id="vc-dataset" disabled><option value="">Checking databases…</option></select></label>
@@ -642,6 +643,7 @@
                 <h2 id="vc-picker-title">Articles</h2>
                 <div class="vc-tools">
                   <button type="button" id="vc-browse" disabled>Latest</button>
+                  <button type="button" id="vc-pool" disabled title="Sample up to 40 articles from all matching stories">Anchor pool</button>
                   <button type="button" id="vc-random" disabled><svg class="desk-icon" aria-hidden="true"><use href="#desk-shuffle"/></svg>Random</button>
                 </div>
               </div>
@@ -671,6 +673,7 @@
                 <button type="button" class="vc-link" id="vc-clear">Reset filters <span id="vc-filter-count"></span></button>
               </div>
               <p id="vc-range" class="vc-filter-note"></p>
+              <p id="vc-pool-note" class="vc-filter-note" role="status" hidden></p>
               <div id="vc-options">
                 <div id="vc-list" aria-label="Article matches" aria-live="polite">Checking articles…</div>
                 <button id="vc-more" class="vc-link" type="button" hidden>Show more articles ↓</button>
@@ -2192,6 +2195,14 @@
   <script src="/js/admin.js"></script>
   <script src="/js/gpu.js"></script>
   <script src="/js/archive_navigator.js"></script>
+  <dialog id="vc-map" aria-labelledby="vc-map-title">
+    <header><h2 id="vc-map-title">Live V2-C design</h2><form method="dialog"><button autofocus>Close</button></form></header>
+    <div class="vc-map-scroll">
+      <p id="vc-map-story"></p>
+      <p>During import, the system reads each story and groups reports about the same event. When you run live, six searches find possible matches by meaning, words, names, event identifiers, groups and links. The system checks the facts and ranks the strongest matches.</p>
+      <p>Choose a box for details or play the walkthrough. This map shows the default settings.</p>
+    </div>
+  </dialog>
   <script src="/js/pipeline_guide.js"></script>
   <script src="/js/overview.js"></script>
   <script src="/js/v2c.js"></script>
