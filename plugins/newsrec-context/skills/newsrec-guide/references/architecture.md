@@ -1,5 +1,9 @@
 # Architecture and routes
 
+## Workbench retrieval (local checkout)
+
+In api/server.py, _recommend_for_dataset sends cached text-only tfidf and bm25 requests to _compute_db_backed_recommendations before get_recommender. The selected store and schema still apply. Live Hybrid in db/repository.py batches unfiltered HNSW settings with retrieval, discovers article_links alongside the lexical layout and sends shortlisted vectors as base64 instead of PostgreSQL hex. The archive path in live_pipline_v2/retrieval.py disables JIT for the transaction and probes articles by candidate ID through a lateral join. Saved neighbor validation and the fresh Live bypass still apply.
+
 ## Interactive Colab import
 
 `Editor.route` switches between the connected backend, Kaggle and URL. The single Kaggle form controls the primary worker. The header can still show secondary jobs reported by the API. On the URL tab, `gpu-c-role` selects the pipeline for laptop processing with a Kaggle or Colab model worker. `gpu-c-dest` mirrors its backend destination. Manual pairing binds the proof and disconnect to the provider. The collapsible interactive Colab import uses `gpu-c-target` and the primary hosted CSV slot.

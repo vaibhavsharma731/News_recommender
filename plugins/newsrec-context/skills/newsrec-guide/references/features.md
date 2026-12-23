@@ -1,5 +1,9 @@
 # Features and controls
 
+## Workbench search (local checkout)
+
+Lexical Smart (tfidf, also accepted as bm25) can search cached and Live datasets with Model Off. It searches PostgreSQL headline and description fields with a bounded shortlist. A cached search miss reports postgresql_cached_search. Neural search still checks model availability. See tests/test_live_story_ranking.py for cached search and fresh Hybrid checks and tests/test_v2c_studio.py for archive reads.
+
 ## Interactive Colab import
 
 Use Computation → URL for either laptop inference or an interactive Live V2-C import. For laptop inference unlock Settings on Laptop, choose a pipeline, download its standalone notebook and use a runtime you control that allows remote serving. Match WORKER_TOKEN to REMOTE_MODEL_TOKEN, enable START_WORKER, connect the HTTPS trycloudflare.com URL and choose the destination and CSV for Run live. Disconnect restores the previous model. Stop the runtime separately. Managed free Colab users should use the interactive import instead.

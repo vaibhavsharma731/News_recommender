@@ -534,6 +534,13 @@ def test_prepared_archive_checks_snapshot_and_keeps_live_ranking(local, tmp_path
     assert run()["vector_source"] == "cache"
     assert not client.get("/api/v2c/status").json()["has_neighbor_table"]
     assert archive_neighbors.build(engine, "v2c") == 2
+    with cursor(engine) as cur:
+        cur.archive_neighbors = True
+        cur.execute("SET LOCAL jit=on")
+        result = studio.recommend(cur, "001", studio=True, archive_wait=True)
+        assert result["vector_source"] == "saved"
+        cur.execute("SHOW jit")
+        assert cur.fetchone() == ("off",)
     # A replica can have the same timestamp and count but different content.
     with pytest.raises(ValueError, match="embeddings changed"), cursor(engine) as cur:
         generation, _ = archive_neighbors.generation(cur)
@@ -607,7 +614,10 @@ def test_hosted_archive_revalidates_registration_and_recovers(local, tmp_path, m
             def unexpected(*args, **kwargs):
                 pytest.fail("registration should be checked inside retrieval SQL")
             m.setattr(studio, "registered", unexpected)
-            assert client.get(url, params=params).json()["archive_neighbors"]
+            saved = client.get(url, params=params).json()
+            assert saved["archive_neighbors"]
+            assert saved["results"]
+            assert client.get(url, params=params).json()["results"] == saved["results"]
             direct = dict(params, saved_neighbors=False)
             assert client.get(url, params=direct).json()["vector_source"] == "hnsw"
             assert client.get(url, params=direct).json()["vector_source"] == "hnsw"

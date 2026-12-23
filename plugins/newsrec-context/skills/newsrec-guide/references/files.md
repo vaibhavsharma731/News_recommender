@@ -589,7 +589,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | tests/test_live_preprocessing.py | Regression coverage includes test_live_preprocessing_pipeline_b, test_live_preprocessing_ignores_existing_entity_gaps. |
 | tests/test_live_process_contract.py | Regression coverage includes test_old_live_worker_disables_entity_requests, test_embed_and_process_produce_equivalent_bge_embeddings. |
 | tests/test_live_readiness.py | Regression coverage includes test_warming_requires_room_for_all_search_relations_and_reserve, test_startup_uses_database_warmup_without_neural_engine. |
-| tests/test_live_story_ranking.py | Regression coverage includes test_live_replay_preserves_unjudged_results_and_direct_denominator, test_story_order_and_weak_rejection_through_http. |
+| tests/test_live_story_ranking.py | Regression coverage includes test_live_replay_preserves_unjudged_results_and_direct_denominator, test_cached_budget_search_without_models. |
 | tests/test_model_activation.py | Regression coverage includes test_fresh_server_and_monitor_leave_neural_libraries_unloaded, test_off_allows_live_articles_but_guards_neural_work. |
 | tests/test_monitoring_activity.py | Check job progress, API traffic counters, header status and protected activity fields. |
 | tests/test_phase1_discovery.py | Regression coverage includes test_combined_filters_count_and_list_match, test_deterministic_pagination_and_sorting. |

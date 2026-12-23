@@ -79,6 +79,54 @@ def live_dataset():
     invalidate_dataset_runtime(dataset_id)
 
 
+def test_cached_budget_search_without_models(monkeypatch):
+    dataset = "budget_" + uuid.uuid4().hex[:8]
+    monkeypatch.setattr("api.server.get_recommender", lambda *_: pytest.fail("loaded recommender"))
+    monkeypatch.setattr("api.server.require_models", lambda: pytest.fail("required models"))
+    with SessionLocal() as db:
+        ds = DatasetRepository.create_dataset(db, "Budget fixture", dataset_id=dataset)
+    try:
+        with SessionLocal() as db:
+            set_search_path(db, ds["schema_name"])
+            ArticleRepository.bulk_upsert_articles_fast(db, [
+                _row(str(i), f"Union Budget {i}", "Finance coverage", "2025-02-01", None)
+                for i in range(10)
+            ])
+        for method in ("tfidf", "bm25"):
+            response = client.post("/api/recommend", json=dict(
+                dataset=dataset, query="Union Budget", method=method, top_k=10, diversify=False))
+            assert response.status_code == 200, response.text
+            data = response.json()
+            assert data["source"] == "cached"
+            assert data["effective_method"] == "bm25"
+            assert len(data["recommendations"]) == 10
+    finally:
+        with SessionLocal() as db:
+            DatasetRepository.delete_dataset(db, dataset)
+        invalidate_dataset_runtime(dataset)
+
+
+def test_fresh_hybrid_batches_dense_settings(live_dataset):
+    from sqlalchemy import event
+    from db.connection import engine
+
+    statements = []
+
+    def record(conn, cursor, statement, params, context, many):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        response = client.post("/api/recommend", json=dict(
+            dataset=live_dataset, article_id="source", fresh_live_run=True, retrieval_mode="hybrid"))
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+    assert response.status_code == 200, response.text
+    dense = [s for s in statements if "hnsw." in s]
+    assert len(dense) == 1 and "ORDER BY embedding <=>" in dense[0]
+    assert response.json()["recommendations"]
+
+
 def _request(dataset, method="hybrid"):
     return client.post("/api/recommend", json={
         "article_id": "source", "dataset": dataset, "method": method,

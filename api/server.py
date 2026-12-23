@@ -1016,6 +1016,18 @@ def _recommend_for_dataset(body, ds_info):
                           article_id=body.article_id, source='memory_cache')
         return cached_copy
 
+    # Cached lexical queries need only PostgreSQL, even with neural models enabled.
+    if (ds_info.get("pipeline_type") == "cached" and body.query and not body.article_id
+            and body.method.strip().lower() in {"tfidf", "bm25"}):
+        payload = _compute_db_backed_recommendations(body, ds_info)
+        payload["source"] = "cached"
+        payload["engine"] = "PostgreSQL lexical search"
+        payload["timings"]["source"] = "postgresql_cached_search"
+        if payload["recommendations"]:
+            payload["notes"] = ["PostgreSQL lexical search"]
+        _rec_cache.set(cache_key, payload)
+        return payload
+
     # Live datasets always use bounded PostgreSQL HNSW/GIN retrieval.
     if ds_info.get("pipeline_type") == "live":
         try:

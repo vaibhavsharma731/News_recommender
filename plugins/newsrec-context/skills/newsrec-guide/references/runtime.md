@@ -1,5 +1,11 @@
 # Runtime observations and evidence
 
+## 23 December 2026 - Workbench search and latency
+
+Before deployment, Render returned 409 for Union Budget on PRECOMPUTE_1 with tfidf and 10 hits from the Live response cache. Fresh Live Hybrid 1401896 took 14639.85 ms server-side, including 10425.36 dense and 603.78 merge/load. V2-C paired_200k 1139893 used saved neighbors and took 1326 to 2995 ms server-side across four reads.
+
+Local edits only. A disposable PostgreSQL fixture returned ten cached Union Budget hits without models. For 10000 synthetic rows, 30 alternating warm samples per version after two warmups gave median saved V2-C retrieval plus ranking of 16.68 to 11.91 ms (eight hash partitions) and Live candidate retrieval of 23.69 to 22.23 ms (100 lexical matches). A separate 20-sample all-match Live trial went from 155.71 to 160.28 ms. Returned V2-C results and Live candidate order matched the original for each comparison. These are local function timings. Hosted performance after deployment and the browser target remain unverified.
+
 ## 23 December 2026 - Live V2-C Design and Anchor pool
 
 Render deployed `f32c7e7` as `dep-dclnitafngtc73d65cc0`. In Chrome at 1440 by 950, Design had a five-second pulse and 37 boxes. Playback highlighted a step. Anchor pool returned 40 stories from `paired_200k`. Selecting one and reopening Design showed the starting article. Separate requests for 1139893 returned five results each with saved IDs and forced HNSW at depth 24 before this release.

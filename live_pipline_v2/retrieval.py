@@ -18,6 +18,7 @@ LIMITS = f"SET LOCAL hnsw.ef_search={EF_SEARCH}; SET LOCAL statement_timeout='35
 # the tested eight-way hash layout. Set it in the same round trip as retrieval.
 ARCHIVE_LIMITS = f"""
 SET LOCAL statement_timeout='18s';
+SET LOCAL jit=off;
 SELECT set_config('hnsw.ef_search', COALESCE(%(archive_ef)s, CASE WHEN EXISTS (
     SELECT FROM pg_partitioned_table p JOIN pg_attribute a
       ON a.attrelid=p.partrelid AND a.attnum=p.partattrs[0]
@@ -101,7 +102,11 @@ UNION ALL
 SELECT 'candidate',a.id,a.title,a.url,a.section,a.published,a.evidence,
        1 - (a.embedding <=> s.embedding),
        CASE WHEN cardinality(s.clusters)>0 THEN {MEMBERSHIPS} ELSE ARRAY[]::text[] END, NULL, NULL, p.channels, false, NULL
-FROM pool p JOIN live_pipline_v2.articles a ON a.id=p.id CROSS JOIN src s
+-- Keep the bounded pool on the outside even with partitioned archives
+-- and poor cardinality estimates for unnest / JSON links.
+FROM pool p CROSS JOIN LATERAL (
+    SELECT * FROM live_pipline_v2.articles WHERE id=p.id OFFSET 0
+) a CROSS JOIN src s
 WHERE a.id <> s.id AND a.published <= COALESCE(%(asof)s::timestamptz, now())
 """
 

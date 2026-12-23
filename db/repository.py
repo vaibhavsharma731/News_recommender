@@ -3,6 +3,7 @@ Database Repository providing clean CRUD, recommendation persistence,
 and ingestion job management.
 """
 from typing import List, Optional, Dict, Any, Union
+import base64
 import re
 from datetime import date as date_type, datetime, time as datetime_time, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -26,13 +27,14 @@ def publication_year_bounds(year, zone):
 _LIVE_FILTERS = "AND (:exclude IS NULL OR id <> :exclude) AND (:section IS NULL OR section = :section)"
 
 
-def _story_search_columns(db):
-    """Read this schema's search layout once for the focused and relaxed queries."""
-    return set(db.scalars(text("""
-        SELECT attname FROM pg_catalog.pg_attribute
-        WHERE attrelid = to_regclass(format('%I.article_story_search', current_schema()))
-          AND attnum > 0 AND NOT attisdropped
-    """)))
+def _story_search_layout(db):
+    """Discover both optional relations together on the Hybrid path."""
+    return db.execute(text("""
+        SELECT ARRAY(SELECT attname FROM pg_catalog.pg_attribute
+            WHERE attrelid = to_regclass(format('%I.article_story_search', current_schema()))
+              AND attnum > 0 AND NOT attisdropped),
+            to_regclass('article_links') IS NOT NULL
+    """)).one()
 
 
 def live_lexical_query(db, query, *, year_filter="", rank_arms=None, use_weighted=False,
@@ -40,7 +42,7 @@ def live_lexical_query(db, query, *, year_filter="", rank_arms=None, use_weighte
     """Build the lexical branch used by serving and EXPLAIN. Bind exclude, section and limit at execution."""
     params = {"q": query}
     if search_columns is None:
-        search_columns = _story_search_columns(db)
+        search_columns, _ = _story_search_layout(db)
     compact = "document" in search_columns
     has_weighted = use_weighted and "weighted_document" in search_columns
     if compact:
@@ -491,10 +493,11 @@ class ArticleRepository:
             mark_stage("retrieval_setup")
         if vec:
             ef_search = config.LIVE_V2_EF_SEARCH
-            db.execute(text(f"SET LOCAL hnsw.ef_search = {max(40, min(400, ef_search))}"))
+            setup = f"SET LOCAL jit=off; SET LOCAL hnsw.ef_search = {max(40, min(400, ef_search))}; "
             # Ordinary "now" requests shouldn't count 12k rows to choose an index.
             has_vector_filter = bool(section or year or as_of is not None)
             if has_vector_filter:
+                db.execute(text(setup))
                 threshold = int(config.LIVE_EXACT_KNN_MAX_ROWS)
                 pool_probe = int(db.execute(text(f"""
                     SELECT COUNT(*) FROM (
@@ -532,8 +535,9 @@ class ArticleRepository:
                     """
                 vector_params = {**params, "v": vec}
             else:
-                db.execute(text("SET LOCAL hnsw.iterative_scan = 'strict_order'"))
-                vector_sql = f"""
+                # Send settings and the unfiltered scan in one psycopg2 round trip.
+                vector_sql = setup + f"""
+                    SET LOCAL hnsw.iterative_scan = 'strict_order';
                     SELECT id, 1.0 - (embedding <=> CAST(:v AS vector)) AS score,
                            'hnsw'::text AS vector_strategy
                     FROM articles WHERE embedding IS NOT NULL {common}
@@ -547,8 +551,10 @@ class ArticleRepository:
         lexical_rows = []
         identifier_rows = []
         link_rows = []
+        check_links = bool(include_links and source_id)
         if lex_q:
-            search_columns = _story_search_columns(db)
+            search_columns, has_links = _story_search_layout(db)
+            check_links = check_links and has_links
             sql, lex_params = live_lexical_query(
                 db, lex_q, year_filter=year_filter, rank_arms=rank_arms,
                 use_weighted=focus_lexical, search_columns=search_columns,
@@ -582,7 +588,7 @@ class ArticleRepository:
             identifier_rows = rows
             if mark_stage:
                 mark_stage("identifiers")
-        if include_links and source_id and db.execute(text("SELECT to_regclass('article_links')")).scalar():
+        if check_links and (lex_q or db.execute(text("SELECT to_regclass('article_links')")).scalar()):
             rows = db.execute(text(f"""
                 SELECT a.id,
                        1.0::float AS score
@@ -639,7 +645,8 @@ class ArticleRepository:
                               if eval_q and focus_lexical else "0")
         rows = db.execute(text(f"""
             SELECT id,title,description,section,subsection,date,url,image,page_views,unique_users,
-                   linked_ids,is_live,vector_send(embedding) AS embedding,story_identifiers,story_terms,story_election_years,story_events,
+                   linked_ids,is_live,encode(vector_send(embedding), 'base64') AS embedding,
+                   story_identifiers,story_terms,story_election_years,story_events,
                    {lexical_projection} AS exact_lexical
             FROM articles WHERE id = ANY(:ids)
         """), {"ids": ids, "lex_q": eval_q, "lexical_ids": lexical_ids, "eval_mult": eval_mult}).fetchall()
@@ -662,7 +669,7 @@ class ArticleRepository:
                 "page_views": int(r.page_views or 0), "unique_users": int(r.unique_users or 0),
                 "linked_ids": r.linked_ids, "is_live": bool(r.is_live),
                 # pgvector binary format: two int16 header fields, then network-order float32s.
-                "embedding": (np.frombuffer(r.embedding, dtype=">f4", offset=4).astype(np.float32)
+                "embedding": (np.frombuffer(base64.b64decode(r.embedding), dtype=">f4", offset=4).astype(np.float32)
                               if r.embedding is not None else None),
                 "story_identifiers": r.story_identifiers or [], "story_terms_list": r.story_terms or [],
                 "story_election_years": r.story_election_years or [],
