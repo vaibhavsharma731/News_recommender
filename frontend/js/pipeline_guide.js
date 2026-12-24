@@ -329,7 +329,100 @@ const PipelineGuide = (() => {
       </section>`).join('');
   }
 
+  function mountDesign(root) {
+    const routes = ['v2c', 'saved', 'live'];
+    let route = routes[0], stageIndex = 0, index = 0, timer;
+    root.innerHTML = `
+      <header class="flow-head">
+        <div><small>DESIGN / ARTICLE RECOMMENDATIONS</small><h1>From article to recommendations</h1></div>
+        <div class="flow-routes" role="group" aria-label="Pipeline">${routes.map(id =>
+          `<button data-route="${id}">${pipelines[id].name}</button>`).join('')}</div>
+        <p></p>
+      </header>
+      <div class="flow-track" role="group" aria-label="Stages"></div>
+      <div class="flow-body">
+        <aside>
+          <div class="flow-controls"><button data-move="-1" aria-label="Previous step">&larr;</button>
+            <button class="flow-play">Play</button><button data-move="1" aria-label="Next step">&rarr;</button></div>
+          <article aria-live="polite"></article>
+        </aside>
+        <div class="flow-map"></div>
+      </div>`;
+    const get = selector => root.querySelector(selector);
+    const play = get('.flow-play');
+    const stages = () => pipelines[route].stages;
+    const steps = () => stages()[stageIndex].rows.flat();
+    const last = () => stageIndex === stages().length - 1 && index === steps().length - 1;
+    function pause() {
+      clearInterval(timer);
+      timer = null;
+      play.textContent = last() ? 'Replay' : 'Play';
+    }
+    function explain() {
+      const item = steps()[index];
+      root.querySelectorAll('[data-step]').forEach(b =>
+        b.setAttribute('aria-pressed', String(+b.dataset.step === index)));
+      get('article').innerHTML = `<small>${stages()[stageIndex].name} / ${index + 1} of ${steps().length}</small>
+        <h2>${item.title}</h2><p>${item.body}</p><footer>${item.note}</footer>`;
+      get('[data-move="-1"]').disabled = !stageIndex && !index;
+      get('[data-move="1"]').disabled = last();
+      if (last() || !timer) pause();
+    }
+    function draw() {
+      const pipeline = pipelines[route];
+      get('header p').textContent = pipeline.summary;
+      root.querySelectorAll('[data-route]').forEach(b =>
+        b.setAttribute('aria-pressed', String(b.dataset.route === route)));
+      get('.flow-track').innerHTML = pipeline.stages.map((s, i) =>
+        `<button data-stage="${i}" aria-pressed="${stageIndex === i}"><b>0${i+1} &middot; ${s.name}</b>${s.caption}</button>`).join('');
+      let n = 0;
+      get('.flow-map').innerHTML = stages()[stageIndex].rows.map(row =>
+        `<div class="flow-row">${row.label ? `<small>${row.label}</small>` : ''}
+          ${row.map(item => `<button data-step="${n++}">${icon(icons[item.icon])}
+            <span><b>${item.title}</b>${item.metric}</span></button>`).join('')}</div>`).join('');
+      explain();
+    }
+    function advance(direction) {
+      index += direction;
+      if (index >= 0 && index < steps().length) return explain();
+      stageIndex += direction;
+      index = direction > 0 ? 0 : steps().length - 1;
+      draw();
+    }
+    root.onclick = event => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      if (button === play && timer) return pause();
+      pause();
+      const {route: id, stage, step, move} = button.dataset;
+      if (move) return advance(+move);
+      if (step !== undefined) {
+        index = +step;
+        explain();
+        if (get('aside').getBoundingClientRect().top < 0) get('aside').scrollIntoView({block:'center'});
+        return;
+      }
+      if (button === play) {
+        if (last()) { stageIndex = index = 0; draw(); }
+        play.textContent = 'Pause';
+        timer = setInterval(() => advance(1), 8500);
+        return;
+      }
+      if (id) route = id;
+      stageIndex = Number(stage || 0);
+      index = 0;
+      draw();
+      if (!id) get('[data-stage="' + stageIndex + '"]').focus({preventScroll:true});
+    };
+    new MutationObserver(() => {
+      if (root.classList.contains('hidden')) pause();
+    }).observe(root, {attributes:true, attributeFilter:['class']});
+    document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+    draw();
+  }
+
   function mount(root, initial = 'saved') {
+    if (initial === 'design') return mountDesign(root);
     if (!root || root.dataset.mounted) return;
     root.dataset.mounted = 'true';
     const map = root.querySelector('.guide-map');

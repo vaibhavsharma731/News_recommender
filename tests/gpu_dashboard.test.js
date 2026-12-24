@@ -78,6 +78,9 @@ test('V2-C previews an anchor before Run live and keeps builds in Computation', 
   await settle();
   assert.equal(vc('compute').hidden, true);
   assert.equal(vc('list').children.length, 2);
+  assert.equal(requests.at(-1).searchParams.has('pool'), false);
+  vc('filtered').onclick();
+  assert.equal(vc('filter-panel').hidden, false);
   await vc('pool').onclick();
   assert.equal(requests.at(-1).searchParams.get('pool'), 'true');
   assert.equal(requests.at(-1).searchParams.get('size'), '40');
@@ -88,6 +91,18 @@ test('V2-C previews an anchor before Run live and keeps builds in Computation', 
   await settle();
   assert.equal(requests.at(-1).searchParams.get('from_day'), '2026-01-03');
   assert.equal(requests.at(-1).searchParams.get('to_day'), '2026-12-01');
+  vc('all').onclick();
+  await settle();
+  assert.equal(requests.at(-1).searchParams.has('from_day'), false);
+  Object.assign(vc('list'), {scrollHeight:500, clientHeight:300, scrollTop:190});
+  vc('more').hidden = false;
+  vc('list').onscroll();
+  await settle();
+  assert.equal(requests.at(-1).searchParams.get('last_id'), '2');
+  assert.equal(vc('list').children.length, 4);
+  vc('filtered').onclick();
+  await settle();
+  assert.equal(requests.at(-1).searchParams.get('from_day'), '2026-01-03');
   const count = requests.length;
   vc('from_day').value = '2026-12-02';
   vc('from_day').onchange();

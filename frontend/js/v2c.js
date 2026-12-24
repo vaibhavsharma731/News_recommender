@@ -283,12 +283,32 @@ window.V2C = (() => {
     el('q').placeholder = 'Headline or article ID';
     el('filter-count').textContent = '';
   }
-  async function search(more = false, pick = '') {
+  let browsing = true;
+  function switchPicker(all) {
+    if (all === browsing) return;
+    browsing = all;
+    el('all').setAttribute('aria-pressed', String(all));
+    el('filtered').setAttribute('aria-pressed', String(!all));
+    el('filter-panel').hidden = all;
+    el('all-note').hidden = !all;
+    el('list').replaceChildren();
+    el('more').hidden = true;
+    search();
+  }
+  el('all').onclick = () => switchPicker(true);
+  el('filtered').onclick = () => switchPicker(false);
+  el('list').onscroll = () => {
+    const list = el('list');
+    if (browsing && !searchRequest && !el('more').hidden &&
+        list.scrollHeight - list.clientHeight - list.scrollTop < 240) search(true, '', true);
+  };
+
+  async function search(more = false, pick = '', auto = false) {
     clearTimeout(timer);
     searchRequest?.abort();
     if (!active || embedded || !info?.ready) return;
     const from = el('from_day'), to = el('to_day');
-    if (!from.validity.valid || !to.validity.valid || (from.value && to.value && from.value > to.value)) {
+    if (!browsing && (!from.validity.valid || !to.validity.valid || (from.value && to.value && from.value > to.value))) {
       cancelSearch();
       el('more').hidden = true;
       el('list').textContent = from.value && to.value && from.value > to.value
@@ -302,8 +322,8 @@ window.V2C = (() => {
     if (!pick) el('pool-note').hidden = true;
     controller.picking = !!pick;
     enable();
-    const params = new URLSearchParams({q:el('q').value.trim()});
-    for (const id of filters) {
+    const params = new URLSearchParams(browsing ? {} : {q:el('q').value.trim()});
+    if (!browsing) for (const id of filters) {
       if (el(id).value) params.set(id, el(id).value);
     }
     if (pool) {
@@ -354,6 +374,7 @@ window.V2C = (() => {
       }
       page = data.articles.at(-1);
       el('more').hidden = !data.more;
+      if (auto) return;
       if (more) list.children[list.children.length - data.articles.length]?.focus();
       else list.scrollTop = 0;
     } catch (err) {
@@ -906,8 +927,9 @@ window.V2C = (() => {
   el('export').onclick = exportHistory;
   el('back').onclick = () => window.setAppRole('v2c');
   el('change').onclick = () => {
-    el('q').focus({preventScroll:true});
-    el('search-form').scrollIntoView({block:'start'});
+    const target = browsing ? el('list').querySelector('[aria-pressed=true],button') || el('all') : el('q');
+    target.focus({preventScroll:true});
+    target.scrollIntoView({block:'start'});
   };
   el('tune').onclick = () => {
     el('default').focus({preventScroll:true});

@@ -190,6 +190,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (currentRole === 'live') {
       return { title: 'Live', sourceSelect: null, showDataset: false };
     }
+    if (currentRole === 'design') return {title:'Design', sourceSelect:null, showDataset:false};
     if (currentRole === 'v2c') {
       return { title: 'Live V2-C', sourceSelect: null, showDataset: false };
     }
@@ -477,7 +478,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     window.checkReaderDatabaseState = refreshReaderStatus;
 
     async function setAppRole(role, article = null) {
-      const normalized = ['overview', 'reader', 'live', 'search', 'editor', 'monitor', 'admin', 'v2c'].includes(role)
+      const normalized = ['overview', 'reader', 'live', 'search', 'editor', 'monitor', 'admin', 'design', 'v2c'].includes(role)
         ? role
         : 'overview';
       currentRole = normalized;
@@ -486,7 +487,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (normalized !== 'v2c' && location.hash === '#v2c') {
         history.replaceState(history.state, '', location.pathname + location.search);
       }
-      if (normalized !== 'v2c' && normalized !== 'overview') initOtherDesks();
+      if (normalized !== 'v2c' && normalized !== 'overview' && normalized !== 'design') initOtherDesks();
       window.GpuDesk?.header();
 
       const isOverview = normalized === 'overview';
@@ -511,6 +512,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       overviewView?.classList.toggle('hidden', !isOverview);
       document.getElementById('live-view').classList.toggle('hidden', !isLive);
       document.getElementById('v2c-view')?.classList.toggle('hidden', normalized !== 'v2c');
+      const design = document.getElementById('design-view');
+      design.classList.toggle('hidden', normalized !== 'design');
+      if (normalized === 'design' && !design.childElementCount) PipelineGuide.mount(design, 'design');
       if (normalized === 'v2c') {
         V2C.activate();
         if (!otherDesksReady) loadComparisonTargets().catch(e => console.warn('Live comparison unavailable:', e.message));
@@ -552,7 +556,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         Tabs.populateArticlePicker(article);
       }
       syncNewsroomHeader();
-      if (isReader || isLive || isSearch || normalized === 'v2c') {
+      if (isReader || isLive || isSearch || normalized === 'design' || normalized === 'v2c') {
         const tab = document.querySelector('.wb-nav-tab.active');
         const group = tab.parentElement;
         const link = tab.getBoundingClientRect();
@@ -609,7 +613,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // These workspaces can use named datasets even when the default store is empty.
     const savedRole = location.hash === '#v2c' ? 'v2c' : localStorage.getItem('app_role');
-    const independentRole = ['reader', 'search', 'live', 'v2c', 'monitor', 'admin'].includes(savedRole);
+    const independentRole = ['reader', 'search', 'live', 'v2c', 'monitor', 'admin', 'design'].includes(savedRole);
     const empty = !statusData || statusData.database_empty || statusData.total_articles === 0;
     const initialRole = empty && !independentRole ? 'overview' : (savedRole || 'overview');
     const localCompute = new URLSearchParams(location.search).get('compute');

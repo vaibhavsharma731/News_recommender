@@ -300,3 +300,9 @@
 .vc-map-scroll>p { line-height:1.55; margin:10px 0; max-width:90ch; overflow-wrap:anywhere; }
 #vc-map-story { font:600 1.3rem/1.25 var(--font-serif); margin-top:22px; }
 #vc-map .guide-toolbar { justify-content:center; }
+
+.vc-modes { display:flex; background:#edf1eb; border-radius:9px; padding:3px; margin-bottom:10px; }
+#v2c-view .vc-modes button { flex:1; border:0; background:transparent; color:#345448; border-radius:7px; padding:10px 3px; font-size:.8rem; }
+#v2c-view .vc-modes [aria-pressed=true] { background:var(--vc-green); color:white; }
+#vc-list .vc-option { content-visibility:auto; contain-intrinsic-size:auto 92px; }
+#vc-list { overscroll-behavior-y:contain; }

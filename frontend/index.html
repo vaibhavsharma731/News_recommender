@@ -111,6 +111,7 @@
           <button type="button" class="wb-nav-tab" id="role-btn-reader" data-wb-section="reader" aria-controls="reader-view"><svg class="desk-icon" aria-hidden="true"><use href="#desk-layers"/></svg>Precompute</button>
           <button type="button" class="wb-nav-tab" id="role-btn-live" data-wb-section="live" aria-controls="live-view"><svg class="desk-icon" aria-hidden="true"><use href="#desk-radio"/></svg>Live</button>
           <button type="button" class="wb-nav-tab" id="role-btn-v2c" data-wb-section="v2c" aria-controls="v2c-view"><svg class="desk-icon" aria-hidden="true"><use href="#desk-network"/></svg>Live V2-C</button>
+          <button type="button" class="wb-nav-tab" data-wb-section="design" aria-controls="design-view"><svg class="desk-icon" aria-hidden="true"><use href="#desk-network"/></svg>Design</button>
           <button type="button" class="wb-nav-tab" id="nav-btn-search" data-wb-section="search" aria-controls="search-view"><svg class="desk-icon" aria-hidden="true"><use href="#desk-search"/></svg>Search</button>
           <button type="button" class="wb-nav-tab" id="role-btn-editor" data-wb-section="editor"><svg class="desk-icon" aria-hidden="true"><use href="#desk-data"/></svg>Computation</button>
           <button type="button" class="wb-nav-tab" id="role-btn-monitor" data-wb-section="monitor"><svg class="desk-icon" aria-hidden="true"><use href="#desk-activity"/></svg>Monitoring<span id="mon-job-count" hidden></span></button>
@@ -606,6 +607,7 @@
         </div>
       </section>
 
+      <section id="design-view" class="role-view hidden" aria-label="Pipeline design"></section>
       <section id="v2c-view" class="role-view hidden" aria-label="Live V2-C recommendations">
         <header class="vc-cover">
           <svg class="vc-art" viewBox="0 0 470 180" fill="none" aria-hidden="true">
@@ -639,6 +641,12 @@
         </header>
         <div id="vc-lab" class="vc-grid">
           <aside class="vc-box vc-picker" aria-labelledby="vc-picker-title">
+              <div class="vc-modes" role="group" aria-label="Article selection">
+                <button id="vc-all" type="button" aria-pressed="true">Pool Selection</button>
+                <button id="vc-filtered" type="button" aria-pressed="false">Filtering Selection</button>
+              </div>
+              <p id="vc-all-note" class="vc-filter-note">All articles, newest first. Scroll to load more.</p>
+              <div id="vc-filter-panel" hidden>
               <div class="vc-row vc-picker-head">
                 <h2 id="vc-picker-title">Articles</h2>
                 <div class="vc-tools">
@@ -674,6 +682,7 @@
               </div>
               <p id="vc-range" class="vc-filter-note"></p>
               <p id="vc-pool-note" class="vc-filter-note" role="status" hidden></p>
+              </div>
               <div id="vc-options">
                 <div id="vc-list" aria-label="Article matches" aria-live="polite">Checking articles…</div>
                 <button id="vc-more" class="vc-link" type="button" hidden>Show more articles ↓</button>

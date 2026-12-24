@@ -201,7 +201,7 @@
   #app[data-masthead] .wb-subnav-links .wb-nav-tab {
     grid-column:span 3; height:36px; padding:0; gap:5px; font-size:.8rem; min-width:0; border-color:transparent;
   }
-  #app[data-masthead] .wb-subnav-links .wb-nav-tab:nth-child(n+5) { grid-column:span 4; }
+
   #app[data-masthead] .wb-subnav-links .wb-nav-tab.active { background:var(--accent-tint); border-radius:5px; }
   #app[data-masthead] .wb-subnav-links .desk-icon { width:14px; height:14px; }
   #app[data-masthead] .wb-subnav-meta:has(.header-dataset-wrap:not([style*="none"])) { padding-bottom: 6px; }
