@@ -377,3 +377,11 @@ Verified the private bucket, controller permissions by IAM simulation, and a pen
 ## 2026-12-14 AWS GPU retirement
 
 Removed the AWS Processing integration, empty bootstrap bucket, execution role and dedicated controller policy after confirming no jobs. RDS remained available. The quota support case was still open. A quota alone does not launch compute. Standalone Kaggle attachment uses the local backend.
+
+## 24 December 2026 - Local Design component check
+
+Headless Chrome exercised all 90 steps across the three diagrams in isolation. Each selected title matched the explanation heading. Dashboard tests used mocked article responses.
+
+## 24 December 2026 - Render Design and article picker
+
+Render deployed 40a4cb2 as dep-dcmddeeq1p3s73cu3u10. The homepage included design-view and vc-all. Both scripts returned HTTP 200 with mountDesign and switchPicker respectively. The paired_200k articles endpoint returned 12 rows for size=12.

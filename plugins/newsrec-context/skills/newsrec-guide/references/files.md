@@ -366,15 +366,15 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/css/layout.css | Workbench layout, Overview activity and shortcuts, and responsive workspace grids. |
 | frontend/css/monitoring.css | Responsive pipeline progress, measured values, server resources, storage, reader requests and expandable run history. |
 | frontend/css/operations.css | Computation tabs, matching backend and Kaggle job panels, datasets, request traffic, stages, stale server readings and reduced motion. |
-| frontend/css/pipeline_guide.css | Responsive grouped Overview diagrams, sticky walkthrough controls, step reveals, compact layout and detail dialog. |
+| frontend/css/pipeline_guide.css | Animated Design steps and responsive grouped Overview diagrams, sticky walkthrough controls, step reveals, compact layout and detail dialog. |
 | frontend/css/rightpanel.css | Styles for rightpanel. |
 | frontend/css/search.css | Styles for search. |
 | frontend/css/sidebar.css | Styles for sidebar. |
 | frontend/css/tabs.css | Precompute and Search controls and discovery styling. |
 | frontend/css/toast.css | Styles for toast. |
-| frontend/css/v2c.css | Shared Live and V2-C cover and panels, V2-C three-column dashboard, anchor list, early matches, signal details, sticky review bar, inline history, mobile layout and Computation form. |
+| frontend/css/v2c.css | Shared Live and V2-C cover and panels, V2-C three-column dashboard, pool and filtering panels, early matches, signal details, sticky review bar, inline history, mobile layout and Computation form. |
 | frontend/css/variables.css | Styles for variables. |
-| frontend/css/workspace.css | Shared palette and navigation across eight views, Overview cover and activity panels, Monitoring badge and header, Settings and reduced motion. |
+| frontend/css/workspace.css | Shared palette and navigation across nine views, Overview cover and activity panels, Monitoring badge and header, Settings and reduced motion. |
 
 ## frontend/css/media
 
@@ -387,7 +387,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | Path | Contents |
 | --- | --- |
 | frontend/favicon.svg | Application favicon. |
-| frontend/index.html | Overview pipeline architecture controls and detail dialog, separate Precompute, Live, Live V2-C and Search views, backend, Kaggle and Colab tabs, named V2-C forms and event key filter, Kaggle power and expandable Monitoring sections, IDs, styles and scripts. |
+| frontend/index.html | Design tab, pool and filtering controls, Overview pipeline architecture controls and detail dialog, separate Precompute, Live, Live V2-C and Search views, backend, Kaggle and Colab tabs, named V2-C forms and event key filter, Kaggle power and expandable Monitoring sections, IDs, styles and scripts. |
 
 ## frontend/js
 
@@ -396,7 +396,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/js/activity.js | Active jobs, dataset-matched V2-C article counts, average rate, heartbeat age, worker status, index publication, idle summary, traffic and navigation badge. |
 | frontend/js/admin.js | Operator settings for connections, storage, named datasets, V2-C article counts, setup and build routing, workers and AWS actions. |
 | frontend/js/api.js | ConnectionManager, selected API origin, admin session, header and activity polling, lightweight dataset lists, V2-C setup and request helpers. |
-| frontend/js/app.js | Workspace navigation, V2-C direct startup, deferred loading of other desks, laptop compute and Overview diagram links, masthead, article shortcuts, connection labels and dataset selection. |
+| frontend/js/app.js | Workspace navigation and Design activation, V2-C direct startup, deferred loading of other desks, laptop compute and Overview diagram links, masthead, article shortcuts, connection labels and dataset selection. |
 | frontend/js/archive_navigator.js | Shared article filters and paging with optional Live search scopes and inclusive date controls. |
 | frontend/js/editor.js | Live dataset availability, three Computation routes, backend pipeline and dataset selection, CSV upload, Live publication, preprocessing and job polling. |
 | frontend/js/evaluator.js | Recommendation evaluation cards and comparison interactions. |
@@ -405,12 +405,12 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | frontend/js/hybrid_lab.js | Standalone Live article selection, result count, retrieval controls, coverage, timings and ranking evidence. |
 | frontend/js/monitoring.js | Visible-page polling, measured server resources, stale samples, storage tables, reader response times, run filters, trends and recorded stage details. |
 | frontend/js/overview.js | Overview registry counts, recent articles routed to Precompute or Live, processing history, navigation, architecture map startup and initial fragment alignment. |
-| frontend/js/pipeline_guide.js | Overview maps for Precompute, Live and Live V2-C with grouped steps, boost examples, detail dialogs and a narrated walkthrough. |
+| frontend/js/pipeline_guide.js | Interactive Design tab and Overview maps for Precompute, Live and Live V2-C with grouped steps, boost examples, detail dialogs and a narrated walkthrough. |
 | frontend/js/request_activity.js | Show overlapping browser API calls in the shared masthead and exclude intentional cancellations from failures. |
 | frontend/js/state.js | Shared browser session state and defaults. |
 | frontend/js/tabs.js | Saved article feed, pinned stories from Overview and Search, archive queries and Search dataset selection without storage scans. |
 | frontend/js/ui.js | Shared rendering and article evidence drawer. |
-| frontend/js/v2c.js | V2-C databases, filters, paired Live anchors, saved similarities switch and actual retrieval method, Run live, early matches, signal counts, GLiNER matches, first report comparisons, ratings, timing, export and Computation-only builds. |
+| frontend/js/v2c.js | V2-C databases, scrolling pool, filters, paired Live anchors, saved similarities switch and actual retrieval method, early matches, publication order, freshness, signal counts, GLiNER matches, group evidence, ratings, timing, export and Computation-only builds. |
 
 ## live_pipline_v2
 
@@ -567,7 +567,7 @@ Paths are relative to the project root. The catalog omits the navigator itself. 
 | Path | Contents |
 | --- | --- |
 | tests/conftest.py | Entry points include models_on. |
-| tests/gpu_dashboard.test.js | Node checks for V2-C anchor selection, saved and forced HNSW repeats, provisional and final results, cancellation, local article and batch counters, unavailable status, pipeline and provider selection, job controls, secondary status in the header and connectivity. |
+| tests/gpu_dashboard.test.js | Node checks for scrolling, filter restoration, V2-C anchor selection, saved and forced HNSW repeats, provisional and final results, cancellation, local article and batch counters, unavailable status, pipeline and provider selection, job controls, secondary status in the header and connectivity. |
 | tests/monitoring_dashboard.test.js | Node checks for the active V2-C dataset, running and paused jobs, request samples, missing values, stale resources and conditional history columns. |
 | tests/pipeline_guide.test.js | Node tests for the three Overview maps, nested groups, walkthrough controls, component coverage and boost arithmetic. |
 | tests/test_admin_control.py | Regression coverage includes test_admin_status_is_public, test_worker_status_available_without_aws_control. |
